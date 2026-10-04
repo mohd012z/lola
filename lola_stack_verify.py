@@ -29,6 +29,7 @@ _MODULES = (
     "lola_causal_codegraph",
     "lola_concurrent_learning",
     "lola_lks",
+    "lola_model_tiers",
 )
 
 
@@ -101,6 +102,14 @@ def _lks_ok() -> bool:
         return False
 
 
+def _model_tiers_ok() -> bool:
+    try:
+        from lola_model_tiers import run_model_tiers_smoke
+        return bool(run_model_tiers_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -111,6 +120,7 @@ def verify_merged_stack() -> dict:
         "causal_graph": _causal_graph_ok(),
         "concurrent_learning": _concurrent_learning_ok(),
         "lks": _lks_ok(),
+        "model_tiers": _model_tiers_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {

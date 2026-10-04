@@ -257,6 +257,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the LOLA Knowledge Store (LKS) smoke: form-invariant semantic dedup with repetition-as-counter, Law 1 at the storage boundary (only E3-E6 evidence may verify/falsify an atom), ConflictSets (contradictions never averaged away), export policy gate, LOLAKS container round-trip with CRC + version gating, and BASE + DELTA + compact equivalence — zero models.",
     )
     p.add_argument(
+        "--model-tiers-smoke",
+        action="store_true",
+        help="Run the model-tier dispatch contract smoke: registration = ladder visibility (unregistered tiers invisible to smallest_capability), cheapest-first ordering, same-rung-only fallback (never a higher rung), remote-requires-network, per-tier budget gate, zero model calls.",
+    )
+    p.add_argument(
         "--code-intel",
         help="Index a Python directory with the Code Intelligence layer and print the stats JSON (root path required; DB stored outside the root).",
     )
@@ -525,6 +530,15 @@ def main() -> int:
         from lola_lks import run_lks_smoke
 
         result = run_lks_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.model_tiers_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--model-tiers-smoke must run without target inputs.")
+        from lola_model_tiers import run_model_tiers_smoke
+
+        result = run_model_tiers_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
