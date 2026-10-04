@@ -81,6 +81,25 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var importState: String? = null   // null=done, else phase text
     @Volatile private var importPct = -1
     @Volatile private var chatPending = false
+
+    // -- HuggingFace recommended GGUF catalog + download ----------------------
+    data class RecModel(val id: String, val name: String, val repo: String,
+                        val file: String, val approxBytes: Long, val note: String)
+
+    /** Curated small models — all fit comfortably on a phone's storage;
+     *  recommended for local inference servers (Ollama/llama.cpp). */
+    val RECOMMENDED_MODELS: List<RecModel> = listOf(
+        RecModel("qwen25-coder-05b", "Qwen2.5-Coder 0.5B", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 380_000_000L, "fastest; code-capable; good on weak phones"),
+        RecModel("tinyllama-11b", "TinyLlama 1.1B (chat)", "TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF", "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf", 640_000_000L, "validated in CI; the reference 1.1B"),
+        RecModel("qwen25-15b-instruct", "Qwen2.5 1.5B Instruct", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf", 960_000_000L, "strong general chat; Q4_K_M"),
+        RecModel("llama32-1b", "Llama 3.2 1B", "lmstudio-community/Llama-3.2-1B-Instruct-GGUF", "llama-3.2-1b-instruct-q4_k_m.gguf", 700_000_000L, "Meta 3.2 small instruct"),
+        RecModel("phi4-mini-38b", "Phi-4-mini 3.8B", "microsoft/Phi-4-mini-instruct-gguf", "phi-4-mini-instruct-q4_k_m.gguf", 2_300_000_000L, "best small-model quality; ~2.3 GB")
+    )
+
+    @Volatile private var hfDownloadState: String? = null   // null=done, else phase
+    @Volatile private var hfDownloadPct = -1
+    @Volatile private var hfDownloadTotal = -1L
+    @Volatile private var hfDownloadBytes = 0L
     @Volatile private var chatError: String? = null
     private var splashOnLoad: (() -> Unit)? = null
 
@@ -221,6 +240,100 @@ class MainActivity : AppCompatActivity() {
     }
 
     // -- GGUF import with progress ---------------------------------------------------
+
+    /** The HuggingFace API token, if the user saved a 'huggingface' provider.
+     *  Used for authenticated model downloads (gated repos need it). */
+    private fun hfToken(): String {
+        val p = providerStore.list().firstOrNull { it.format == "huggingface" && it.enabled }
+            ?: providerStore.list().firstOrNull { it.format == "huggingface" }
+        return p?.apiKey?.takeIf { it.isNotBlank() } ?: ""
+    }
+
+    private fun hfUrl(repo: String, file: String): String =
+        "https://huggingface.co/$repo/resolve/main/$file"
+
+    /** Download a recommended model from HuggingFace (token-authenticated
+     *  when an huggingface provider is configured), then import it. */
+    private fun startHfDownload(rec: RecModel) {
+        if (hfDownloadState != null) {
+            toast("Already downloading a model — wait for it to finish")
+            return
+        }
+        if (!workGate.begin("hf-download", 0)) {
+            toast("Busy — wait for the current process, then retry")
+            return
+        }
+        hfDownloadState = "resolving"
+        hfDownloadPct = -1
+        Thread {
+            val tmp = try {
+                val url = hfUrl(rec.repo, rec.file)
+                val hdrs = mutableMapOf<String, String>()
+                val tok = hfToken()
+                if (tok.isNotBlank()) hdrs["Authorization"] = "Bearer $tok"
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 20_000
+                    readTimeout = 60_000
+                    instanceFollowRedirects = true
+                    hdrs.forEach { (k, v) -> setRequestProperty(k, v) }
+                }
+                val code = conn.responseCode
+                if (code == 401 || code == 403) {
+                    throw java.io.IOException("HuggingFace refused (HTTP $code) — is your hf_ token valid and does it have access to ${rec.repo}?")
+                }
+                if (code !in 200..299) {
+                    val err = conn.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""
+                    throw java.io.IOException("HuggingFace HTTP $code — $err")
+                }
+                val len = conn.contentLength.toLong()
+                hfDownloadTotal = if (len > 0) len else rec.approxBytes
+                val f = File(cacheDir, "hf_" + rec.file)
+                conn.inputStream.use { input ->
+                    f.outputStream().use { out ->
+                        val buf = ByteArray(1024 * 512)
+                        var got = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            got += n
+                            hfDownloadBytes = got
+                            if (len > 0) hfDownloadPct = (got * 100 / len).toInt() else hfDownloadPct = -1
+                        }
+                    }
+                }
+                conn.disconnect()
+                f
+            } catch (e: Exception) {
+                hfDownloadState = null; hfDownloadPct = -1; workGate.end()
+                toast("HF download failed: " + e.message)
+                return@Thread
+            }
+            try {
+                val rec2 = modelStore.importModel(
+                    tmp,
+                    modelId = rec.id,
+                    filename = rec.file,
+                    onProgress = { phase, pct -> hfDownloadState = phase; hfDownloadPct = pct },
+                    onYield = { workGate.maybeThrottle() }
+                )
+                tmp.delete()
+                ui {
+                    activeModelId = rec2.modelId
+                    ModelStore.saveActiveModelId(File(filesDir, "models"), rec2.modelId)
+                }
+                toast("Downloaded + imported " + rec2.modelId + " — set as active")
+            } catch (e: Exception) {
+                tmp.delete()
+                toast("Import failed: " + e.message)
+            } finally {
+                hfDownloadState = null
+                hfDownloadPct = -1
+                workGate.end()
+            }
+        }.start()
+    }
 
     private fun startImport(uri: Uri) {
         if (importState != null) return
@@ -640,6 +753,40 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun activateModel(id: String): Boolean = setActiveModel(id)
+
+        /** Recommended GGUF catalog (curated for phones). */
+        @android.webkit.JavascriptInterface
+        fun hfRecommendedJson(): String {
+            val arr = JSONArray()
+            RECOMMENDED_MODELS.forEach { r ->
+                arr.put(JSONObject()
+                    .put("id", r.id).put("name", r.name).put("repo", r.repo)
+                    .put("file", r.file).put("approx_bytes", r.approxBytes)
+                    .put("note", r.note))
+            }
+            val hasTok = hfToken().isNotBlank()
+            return JSONObject().put("models", arr).put("has_token", hasTok).toString()
+        }
+
+        /** Download a recommended model from HuggingFace (authenticated
+         *  when an huggingface provider with a token exists). */
+        @android.webkit.JavascriptInterface
+        fun hfDownload(recId: String) {
+            val rec = RECOMMENDED_MODELS.firstOrNull { it.id == recId }
+            if (rec == null) { toast("Unknown recommended model: $recId"); return }
+            ui { startHfDownload(rec) }
+        }
+
+        /** Polled by the UI: HF download progress. */
+        @android.webkit.JavascriptInterface
+        fun hfDownloadState(): String {
+            return JSONObject()
+                .put("state", hfDownloadState ?: "idle")
+                .put("pct", hfDownloadPct)
+                .put("total", hfDownloadTotal)
+                .put("bytes", hfDownloadBytes)
+                .toString()
+        }
 
         /** Polled by the UI: current session log + import/chat pending state. */
         @android.webkit.JavascriptInterface
