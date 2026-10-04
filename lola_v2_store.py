@@ -13,7 +13,7 @@ class VersionConflict(RuntimeError):
 
 
 class V2Store:
-    """Small transactional SQLite/FTS cold store for LOLA V2."""
+    """Transactional SQLite/FTS cold store for LOLA V2."""
 
     SCHEMA_VERSION = 1
 
@@ -37,7 +37,10 @@ class V2Store:
         return int(row[0]) if row is not None else 0
 
     def migrate(self) -> None:
-        with self.transaction():
+        # sqlite3.executescript owns transaction boundaries in autocommit mode;
+        # keep migration serialization under the lock rather than nesting it in
+        # transaction(), which would be implicitly committed by executescript.
+        with self._lock:
             self.db.executescript("""
             CREATE TABLE IF NOT EXISTS workspaces(
               id TEXT PRIMARY KEY, root TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0,
@@ -87,7 +90,7 @@ class V2Store:
                 self.db.execute("BEGIN IMMEDIATE")
             try:
                 yield self.db
-                if not nested:
+                if not nested and self.db.in_transaction:
                     self.db.execute("COMMIT")
             except Exception:
                 if not nested and self.db.in_transaction:
