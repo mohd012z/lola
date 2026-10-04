@@ -6,7 +6,6 @@ from lola_aura_mnn_bridge import SubprocessMNNBridge
 
 
 def test_shell_metacharacters_remain_prompt_data(tmp_path):
-    # Python fixture accepts arbitrary argv; if a shell were used the metacharacters could alter execution.
     bridge = SubprocessMNNBridge(sys.executable, ("-c", "import sys,pathlib; pathlib.Path(sys.argv[-1]).write_bytes(b'x')"), 2)
     req = MNNGenerationRequest("cat; echo SHOULD_NOT_RUN && $(whoami)", "model")
     out = tmp_path / "out.png"
