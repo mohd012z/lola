@@ -86,3 +86,43 @@ jobs:
             exit 1
           fi
           echo "HF token VALID — authenticated as: $user"
+
+  # Verifies the GROQ_TOKEN repo secret (used by the v0.2.9 Groq / mt4_ai
+  # provider). Same safe pattern as hf-token-check: the key is NEVER printed —
+  # only its format, length and a /models reachability check. Non-blocking and
+  # self-skips on fork PR events where secrets are not exposed.
+  groq-token-check:
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify GROQ_TOKEN
+        env:
+          GROQ_TOKEN: ${{ secrets.GROQ_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${GROQ_TOKEN:-}" ]; then
+            echo "SKIP: GROQ_TOKEN secret not available for this event (fork PRs do not expose secrets)."
+            exit 0
+          fi
+          case "$GROQ_TOKEN" in
+            gsk_*) echo "token format: gsk_… (standard)" ;;
+            *) echo "token format: non-standard prefix" ;;
+          esac
+          echo "token length: ${#GROQ_TOKEN} chars"
+          status="$(curl -sS --max-time 20 --output /tmp/groq.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $GROQ_TOKEN" https://api.groq.com/openai/v1/models)" || {
+            echo "Groq /models request failed"
+            exit 1
+          }
+          if [ "$status" = "401" ] || [ "$status" = "403" ]; then
+            echo "GROQ token INVALID (HTTP $status — expired / revoked / typo)."
+            exit 1
+          fi
+          if [ "$status" != "200" ]; then
+            echo "GROQ /models returned HTTP $status"
+            exit 1
+          fi
+          n="$(printf '%s' "$(cat /tmp/groq.json)" | jq -r '(.data | length) // 0')"
+          echo "GROQ token VALID — /models returned $n models"
+          rm -f /tmp/groq.json

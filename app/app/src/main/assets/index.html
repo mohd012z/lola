@@ -309,6 +309,7 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
         <button class="btn tiny ghost" onclick="presetProv('llama')">⚡ llama.cpp server</button>
         <button class="btn tiny ghost" onclick="presetProv('github')">🐙 GitHub Copilot API</button>
         <button class="btn tiny ghost" onclick="presetProv('huggingface')">🤗 HuggingFace (token)</button>
+        <button class="btn tiny ghost" onclick="presetProv('groq')">⚡ Groq (mt4_ai)</button>
       </div>
       <div id="provForm" style="display:none">
         <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
@@ -777,7 +778,8 @@ function presetProv(kind){
     ollama:{name:'ollama',base:'http://192.168.1.50:11434/v1',model:'llama3.2',fmt:'openai'},
     llama:{name:'llama-server',base:'http://192.168.1.50:8080/v1',model:'qwen2.5-coder',fmt:'openai'},
     github:{name:'github-copilot',base:'https://api.githubcopilot.com',model:'gpt-4o',fmt:'github'},
-    huggingface:{name:'huggingface',base:'https://api-inference.huggingface.co',model:'meta-llama/Llama-3.1-8B-Instruct',fmt:'huggingface'}
+    huggingface:{name:'huggingface',base:'https://api-inference.huggingface.co',model:'meta-llama/Llama-3.1-8B-Instruct',fmt:'huggingface'},
+    groq:{name:'mt4_ai (groq)',base:'https://api.groq.com/openai',model:'llama-3.3-70b-versatile',fmt:'openai'}
   }[kind];
   $('pvName').value=P.name;$('pvBase').value=P.base;$('pvModel').value=P.model;$('pvKey').value='';$('pvFormat').value=P.fmt;
 }
