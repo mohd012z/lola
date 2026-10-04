@@ -1,6 +1,8 @@
 package com.lola.aigentic
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -308,11 +310,26 @@ class MainActivity : AppCompatActivity() {
         val workId = activeWork ?: worksStore.createWork("Work ${worksStore.works().size + 1}")
         if (activeWork != workId) { activeWork = workId; saveActiveWork(workId) }
         try {
+            // CRITICAL: OpenDocumentTree does not persist access by itself —
+            // without this the saved reference stops working after the picker
+            // closes / the app is backgrounded.
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
+                .onFailure { runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             val name = DocumentFile.fromTreeUri(this, uri)?.name ?: "folder"
             val wf = worksStore.addFolder(workId, name, uri.toString())
-            toast("Folder \"$name\" added to \"$workId\" (referenced, not copied — files are read on demand)")
+            val canRead = DocumentFile.fromTreeUri(this, uri)?.listFiles()?.isNotEmpty()
+            toast(if (canRead == false) "Folder \"$name\" added but list is empty (check it has files)"
+                   else "Folder \"$name\" added (referenced — files readable on demand)")
         } catch (e: Exception) {
             toast("Folder import failed: " + e.message)
+        }
+    }
+
+    private fun releaseFolderUri(workId: String, folderId: String) {
+        runCatching {
+            val wf = worksStore.folders(workId).firstOrNull { it.folderId == folderId } ?: return@runCatching
+            contentResolver.releasePersistableUriPermission(Uri.parse(wf.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
 
@@ -689,7 +706,9 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun removeWorkFolder(fid: String): Boolean {
             val wid = activeWork ?: return false
-            return worksStore.removeFolder(wid, fid)
+            val ok = worksStore.removeFolder(wid, fid)
+            if (ok) releaseFolderUri(wid, fid)
+            return ok
         }
 
         @android.webkit.JavascriptInterface
@@ -744,6 +763,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Bind the active session to a provider ("" or null = follow the
          *  globally active provider). Feature: per-chat model. */
+        @android.webkit.JavascriptInterface
         fun bindProviderForSession(providerId: String): Boolean {
             val sid = activeSession ?: return false
             return runCatching {
@@ -753,6 +773,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Feature: voice chat — on-device speech recognition; the transcript
          *  is sent as a normal (L0/L7) message. Requires RECORD_AUDIO. */
+        @android.webkit.JavascriptInterface
         fun startVoiceInput(): Boolean {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED) {
@@ -764,12 +785,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         /** Stop a listening voice session (user tapped the mic again). */
+        @android.webkit.JavascriptInterface
         fun stopVoiceInput() {
             voiceListening = false
             runCatching { speechRecognizer?.stopListening() }
         }
 
         /** Pollable voice state (drives the mic button UI). */
+        @android.webkit.JavascriptInterface
         fun voiceState(): String {
             val sr = speechRecognizer
             return JSONObject().put("listening", voiceListening && sr != null)
@@ -778,6 +801,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Feature: share chat — export the active session to the Android
          *  system share sheet (works with Telegram/WhatsApp/email, etc.). */
+        @android.webkit.JavascriptInterface
         fun shareChat(): Boolean {
             val sid = activeSession ?: return false
             val text = runCatching { chatSessions.exportText(sid) }.getOrNull() ?: return false
@@ -793,6 +817,50 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             return true
+        }
+
+        /** Feature: easy copy — put text on the Android clipboard (per-answer
+         *  copy button in the chat). */
+        @android.webkit.JavascriptInterface
+        fun copyText(text: String): Boolean {
+            ui {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("lola", text))
+                toast("Copied to clipboard")
+            }
+            return true
+        }
+
+        /** Feature: code/HTML preview — read a work file (capped at 256 KB)
+         *  so the WebView can render it in the preview modal. */
+        @android.webkit.JavascriptInterface
+        fun readFilePreview(workId: String, fileId: String): String {
+            val wf = worksStore.files(workId).firstOrNull { it.fileId == fileId }
+                ?: return JSONObject().put("error", "file not found in this work").toString()
+            val f = File(wf.path)
+            if (!f.isFile) return JSONObject().put("error", "file missing on disk").toString()
+            val cap = 256 * 1024
+            val content = try {
+                // bounded read (Kotlin 1.9 has no readText(limit)): at most cap+1 chars
+                f.inputStream().bufferedReader().use { r ->
+                    val sb = StringBuilder()
+                    val buf = CharArray(64 * 1024)
+                    while (sb.length < cap + 1) {
+                        val n = r.read(buf)
+                        if (n < 0) break
+                        sb.append(buf, 0, n)
+                    }
+                    sb.toString()
+                }
+            } catch (e: Exception) {
+                return JSONObject().put("error", "read failed: " + e.message).toString()
+            }
+            return JSONObject()
+                .put("name", wf.filename)
+                .put("size", f.length())
+                .put("truncated", content.length > cap)
+                .put("content", if (content.length > cap) content.substring(0, cap) else content)
+                .toString()
         }
 
         @android.webkit.JavascriptInterface
