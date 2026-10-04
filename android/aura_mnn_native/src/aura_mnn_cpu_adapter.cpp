@@ -129,3 +129,11 @@ extern "C" void aura_mnn_destroy(int64_t handle) {
 extern "C" const char* aura_mnn_runtime_version(void) {
     return "MNN-3.6.1-d407447ed56c4121a11ccbd266dc184ca1ead0c2";
 }
+
+extern "C" int32_t aura_mnn_abi_version(void) {
+    return AURA_MNN_ABI_VERSION;
+}
+
+extern "C" const char* aura_mnn_backend_name(int64_t handle) {
+    return lookup(handle) ? "CPU" : "UNAVAILABLE";
+}
