@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  LOLA brand foreground (adaptive-icon foreground layer).
+  The mark: a confident rounded "L" (the LOLA letter) in brand blue, with a
+  small green "evidence dot" — the brand's honesty signal.
+  Geometry is centered on 54,54 inside the 72dp adaptive safe zone.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- "L" stem + foot, rounded terminals, drawn as one filled path -->
+    <path android:fillColor="#77A9FF" android:pathData="
+        M38,30
+        a4,4 0 0 1 8,0
+        l0,30
+        l18,0
+        a4,4 0 0 1 0,8
+        l-22,0
+        a4,4 0 0 1 -4,-4
+        z
+    "/>
+    <!-- evidence dot (green) top-right of the mark -->
+    <path android:fillColor="#58D7A7" android:pathData="
+        M70,34 m-6,0
+        a6,6 0 1 0 12,0
+        a6,6 0 1 0 -12,0
+    "/>
+</vector>

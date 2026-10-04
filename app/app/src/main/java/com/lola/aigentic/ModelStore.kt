@@ -47,9 +47,15 @@ class ModelStore(private val root: File) {
         return b.trim('-', '.')
     }
 
-    /** Import [src] (a GGUF already on disk). [modelId] null => auto-derived. */
-    fun importModel(src: File, modelId: String? = null, filename: String? = null): StoredModel {
+    /** Import [src] (a GGUF already on disk). [modelId] null => auto-derived.
+     *  [onProgress] (optional) receives (phase, percent) with phase in
+     *  validating | hashing | storing and percent 0..100 (percent -1 =
+     *  indeterminate). It is invoked on the importing thread. */
+    fun importModel(src: File, modelId: String? = null, filename: String? = null,
+                    onProgress: ((String, Int) -> Unit)? = null,
+                    onYield: (() -> Boolean)? = null): StoredModel {
         if (!src.isFile) throw StoreError("source GGUF not found: " + src.path)
+        onProgress?.invoke("validating", 0)
         val model = Gguf.parseHeader(src)
         if (model.version !in Gguf.KNOWN_VERSIONS)
             throw StoreError("refusing to import unsupported GGUF version ${model.version}")
@@ -74,27 +80,33 @@ class ModelStore(private val root: File) {
         }
 
         val existing = get(fid)
-        val srcHash = sha256File(src)
+        onProgress?.invoke("hashing", -1)
+        val srcHash = sha256File(file = src, onProgress = { pc -> onProgress?.invoke("hashing", pc) }, onYield = { onYield?.invoke() == true })
         if (existing != null && existing.sha256 == srcHash)
             throw StoreError("identical model already imported as $fid")
 
         root.mkdirs()
         val tmp = File(root, "$fid.gguf.part")
+        val total = src.length()
+        onProgress?.invoke("storing", 0)
         src.inputStream().use { fin ->
             tmp.outputStream().use { fout ->
                 val buf = ByteArray(1024 * 1024)
-                val digest = MessageDigest.getInstance("SHA-256")
                 var size = 0L
                 while (true) {
                     val n = fin.read(buf)
                     if (n <= 0) break
-                    digest.update(buf, 0, n)
-                    size += n
                     fout.write(buf, 0, n)
+                    size += n
+                    if (total > 0 && size % (4L * 1024 * 1024) == 0L) {
+                        onProgress?.invoke("storing", (100L * size / total).toInt().coerceIn(0, 99))
+                        onYield?.invoke()
+                    }
                 }
             }
         }
         tmp.renameTo(idPath(fid))
+        onProgress?.invoke("storing", 100)
 
         val record = StoredModel(
             modelId = fid,
@@ -181,19 +193,41 @@ class ModelStore(private val root: File) {
     }
 
     companion object {
-        fun sha256File(file: File, maxBytes: Long = Long.MAX_VALUE): String {
+        fun sha256File(file: File, maxBytes: Long = Long.MAX_VALUE,
+                       onProgress: ((Int) -> Unit)? = null,
+                       onYield: (() -> Unit)? = null): String {
             val digest = MessageDigest.getInstance("SHA-256")
+            val total = file.length()
             file.inputStream().use { f ->
                 val buf = ByteArray(1024 * 1024)
                 var remaining = if (maxBytes > Int.MAX_VALUE) Int.MAX_VALUE.toLong() else maxBytes
+                var read = 0L
                 while (remaining > 0) {
                     val n = f.read(buf, 0, Math.min(buf.size, remaining.toInt()))
                     if (n <= 0) break
                     digest.update(buf, 0, n)
+                    read += n
                     remaining -= n
+                    if (total > 0 && read % (4L * 1024 * 1024) == 0L) {
+                        onProgress?.invoke((100L * read / total).toInt().coerceIn(0, 99))
+                        onYield?.invoke()
+                    }
                 }
             }
+            onProgress?.invoke(100)
             return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /** Persist/restore the ACTIVE model (the one the envelope's local
+         *  rungs bind to). Null = none active. Pure JVM; stored as the plain
+         *  file <root>/.active (empty content when none). */
+        fun loadActiveModelId(root: File): String? =
+            File(root, ".active").takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+
+        fun saveActiveModelId(root: File, modelId: String?) {
+            root.mkdirs()
+            if (modelId == null) File(root, ".active").delete()
+            else File(root, ".active").writeText(modelId.trim())
         }
     }
 }

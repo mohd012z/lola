@@ -9,7 +9,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="LOLA Aigentic"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.NoActionBar">
+        android:theme="@style/Theme.Lola">
 
         <activity
             android:name="com.lola.aigentic.MainActivity"

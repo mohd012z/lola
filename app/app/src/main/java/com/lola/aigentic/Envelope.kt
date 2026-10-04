@@ -49,6 +49,7 @@ object Envelope {
         val humanAvailable: Boolean,
         val budgetTokens: Int,
         val localModelCount: Int,
+        val activeModel: String? = null,
         val protocol: String = PROTOCOL_VERSION,
         val memoryModel: String = MEMORY_MODEL,
         val evidenceClasses: List<String> = EVIDENCE_CLASSES
@@ -68,6 +69,7 @@ object Envelope {
                 append(",\"human_available\":").append(humanAvailable)
                 append(",\"budget_tokens\":").append(budgetTokens)
                 append(",\"local_model_count\":").append(localModelCount)
+            append(",\"active_model\":").append(activeModel?.let { "\"$it\"" } ?: "null")
                 append(",\"protocol\":\"").append(protocol).append('"')
                 append(",\"memory_model\":\"").append(memoryModel).append('"')
                 append(",\"evidence_classes\":[").append(arr(evidenceClasses)).append("]")
@@ -79,12 +81,16 @@ object Envelope {
     /**
      * [models] is model id -> total params (null when the header had no dims;
      * such models are treated as the small rung — the conservative choice).
+     * [activeModelId] selects WHICH imported model the local rungs bind to
+     * (the user's explicit activation). Null = fall back to "any imported"
+     * (documented in reasons as fallback binding).
      */
     fun build(
         runtime: String,
         models: Map<String, Long?> = emptyMap(),
         hasNetwork: Boolean = runtime != RUNTIME_ANDROID,
         humanAvailable: Boolean = true,
+        activeModelId: String? = null,
         budgetTokens: Int = when (runtime) {
             RUNTIME_WEB -> BASE_BUDGET_WEB
             RUNTIME_DESKTOP -> BASE_BUDGET_DESKTOP
@@ -95,8 +101,19 @@ object Envelope {
         val excluded = mutableSetOf<String>()
         val reasons = mutableListOf<String>()
 
-        val small = models.filter { it.value == null || it.value!! < TINY_PARAM_CUTOFF }.keys
-        val large = models.filter { it.value != null && it.value!! >= TINY_PARAM_CUTOFF }.keys
+        val scoped: Map<String, Long?> =
+            if (activeModelId != null && models.containsKey(activeModelId))
+                mapOf(activeModelId to models[activeModelId])
+            else models
+
+        if (activeModelId != null && models.containsKey(activeModelId)) {
+            reasons += "binding: active model $activeModelId"
+        } else if (models.isNotEmpty()) {
+            reasons += "binding: fallback (no active model set; any imported counts)"
+        }
+
+        val small = scoped.filter { it.value == null || it.value!! < TINY_PARAM_CUTOFF }.keys
+        val large = scoped.filter { it.value != null && it.value!! >= TINY_PARAM_CUTOFF }.keys
 
         if (small.isNotEmpty() || large.isNotEmpty()) {
             if (small.isNotEmpty()) {
@@ -149,7 +166,8 @@ object Envelope {
             hasNetwork = hasNetwork,
             humanAvailable = humanAvailable,
             budgetTokens = budgetTokens,
-            localModelCount = models.size
+            localModelCount = models.size,
+            activeModel = activeModelId?.takeIf { models.containsKey(it) }
         )
     }
 }

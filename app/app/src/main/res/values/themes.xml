@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- LOLA Aigentic app theme. The splash screen identifies LOLA on launch:
+         API 31+ uses the system splash screen (see values-v31), API 24-30 uses
+         windowBackground = the full-bleed brand mark. -->
+    <style name="Theme.Lola" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@drawable/ic_lola</item>
+        <item name="android:colorBackground">#08111F</item>
+        <item name="android:statusBarColor">#08111F</item>
+        <item name="android:navigationBarColor">#08111F</item>
+    </style>
+</resources>
