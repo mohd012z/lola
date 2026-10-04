@@ -88,18 +88,44 @@ class MainActivity : AppCompatActivity() {
 
     /** Curated small models — all fit comfortably on a phone's storage;
      *  recommended for local inference servers (Ollama/llama.cpp). */
+    // Every URL here verified live against huggingface.co (resolve/main)
+    // with a ranged GET (206) on 2026-10-04; sizes are the exact
+    // content-lengths from the HF API — not estimates.
     val RECOMMENDED_MODELS: List<RecModel> = listOf(
-        RecModel("qwen25-coder-05b", "Qwen2.5-Coder 0.5B", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 380_000_000L, "fastest; code-capable; good on weak phones"),
-        RecModel("tinyllama-11b", "TinyLlama 1.1B (chat)", "TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF", "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf", 640_000_000L, "validated in CI; the reference 1.1B"),
-        RecModel("qwen25-15b-instruct", "Qwen2.5 1.5B Instruct", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf", 960_000_000L, "strong general chat; Q4_K_M"),
-        RecModel("llama32-1b", "Llama 3.2 1B", "lmstudio-community/Llama-3.2-1B-Instruct-GGUF", "llama-3.2-1b-instruct-q4_k_m.gguf", 700_000_000L, "Meta 3.2 small instruct"),
-        RecModel("phi4-mini-38b", "Phi-4-mini 3.8B", "microsoft/Phi-4-mini-instruct-gguf", "phi-4-mini-instruct-q4_k_m.gguf", 2_300_000_000L, "best small-model quality; ~2.3 GB")
+        RecModel("qwen25-coder-05b", "Qwen2.5-Coder 0.5B", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 491_400_064L, "code-capable; fits most phones"),
+        RecModel("tinyllama-11b", "TinyLlama 1.1B (chat)", "TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF", "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf", 668_788_096L, "validated in CI; the reference 1.1B"),
+        RecModel("llama32-1b", "Llama 3.2 1B", "lmstudio-community/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", 807_690_688L, "Meta 3.2 small instruct"),
+        RecModel("qwen25-15b-instruct", "Qwen2.5 1.5B Instruct", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf", 1_117_320_736L, "strong general chat; Q4_K_M"),
+        RecModel("gemma3-4b-it", "Gemma 3 4B IT", "ggml-org/gemma-3-4b-it-GGUF", "gemma-3-4b-it-Q4_K_M.gguf", 2_489_757_856L, "best quality here; official ggml-org build")
     )
 
     @Volatile private var hfDownloadState: String? = null   // null=done, else phase
     @Volatile private var hfDownloadPct = -1
     @Volatile private var hfDownloadTotal = -1L
     @Volatile private var hfDownloadBytes = 0L
+
+    // -- Bundled in-repo model (GitHub LFS, public repo, no token needed) ------
+    data class BundledModel(val id: String, val name: String, val repo: String,
+                            val path: String, val sha256: String, val sizeBytes: Long)
+    /** Qwen2.5-Coder 0.5B (Q4_K_M) committed to the repo via Git LFS.
+     *  Public repo => downloadable from the phone unauthenticated via the
+     *  GitHub LFS media URL. sha256 verified after download (never trust the
+     *  wire). Branch order: main first, then the PR branch until merged. */
+    val BUNDLED_MODELS: List<BundledModel> = listOf(
+        BundledModel(
+            id = "qwen25-coder-05b",
+            name = "Qwen2.5-Coder 0.5B (bundled in repo)",
+            repo = "mohd012z/lola",
+            path = "app/models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+            sha256 = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32",
+            sizeBytes = 491_400_064L
+        )
+    )
+    private val BUNDLED_BRANCHES = listOf("main", "feat/portable-apk-v1")
+
+    @Volatile private var bundledState: String? = null
+    @Volatile private var bundledPct = -1
+    @Volatile private var bundledBytes = 0L
     @Volatile private var chatError: String? = null
     private var splashOnLoad: (() -> Unit)? = null
 
@@ -753,6 +779,124 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun activateModel(id: String): Boolean = setActiveModel(id)
+
+        /** Bundled in-repo model metadata (for the UI card). */
+        @android.webkit.JavascriptInterface
+        fun bundledModelJson(): String {
+            val arr = JSONArray()
+            BUNDLED_MODELS.forEach { b ->
+                val imported = modelStore.get(b.id) != null
+                arr.put(JSONObject()
+                    .put("id", b.id).put("name", b.name).put("repo", b.repo)
+                    .put("path", b.path).put("size_bytes", b.sizeBytes)
+                    .put("sha256", b.sha256).put("imported", imported))
+            }
+            return JSONObject().put("models", arr).toString()
+        }
+
+        /** Download the bundled model from GitHub LFS (no token needed) and
+         *  import it. sha256-verified against the committed digest. */
+        @android.webkit.JavascriptInterface
+        fun bundledModelDownload(id: String) {
+            val b = BUNDLED_MODELS.firstOrNull { it.id == id }
+            if (b == null) { toast("Unknown bundled model: $id"); return }
+            if (modelStore.get(b.id) != null) {
+                // already present — just activate it
+                ui { setActiveModel(b.id) }
+                toast("Already imported — set as active")
+                return
+            }
+            if (bundledState != null) { toast("Already downloading"); return }
+            if (!workGate.begin("bundled-download", 0)) {
+                toast("Busy — wait for the current process, then retry"); return
+            }
+            bundledState = "resolving"; bundledPct = -1
+            Thread {
+                val tmp = File(cacheDir, "bundled_" + b.id + ".gguf")
+                val sha = java.security.MessageDigest.getInstance("SHA-256")
+                var lastErr: String? = null
+                var ok = false
+                for (branch in BUNDLED_BRANCHES) {
+                    val url = "https://media.githubusercontent.com/media/${b.repo}/${branch}/${b.path}"
+                    var conn: java.net.HttpURLConnection? = null
+                    try {
+                        val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 20_000
+                            readTimeout = 60_000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "lola-aigentic")
+                        }
+                        conn = c
+                        val code = c.responseCode
+                        if (code == 404) { c.disconnect(); lastErr = "not on branch $branch"; continue }
+                        if (code !in 200..299) {
+                            val e = c.errorStream?.bufferedReader()?.readText()?.take(160) ?: ""
+                            c.disconnect(); lastErr = "HTTP $code on $branch — $e"; continue
+                        }
+                        val len = c.contentLength.toLong()
+                        bundledState = "downloading"
+                        c.inputStream.use { input ->
+                            tmp.outputStream().use { out ->
+                                val buf = ByteArray(1024 * 512)
+                                var got = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    sha.update(buf, 0, n)
+                                    got += n
+                                    bundledBytes = got
+                                    bundledPct = if (len > 0) (got * 100 / len).toInt() else -1
+                                }
+                            }
+                        }
+                        c.disconnect()
+                        val digest = sha.digest().joinToString("") { "%02x".format(it) }
+                        if (digest != b.sha256) {
+                            tmp.delete()
+                            lastErr = "sha256 mismatch (got $digest) — refusing to import"
+                            continue
+                        }
+                        ok = true
+                        break
+                    } catch (e: Exception) {
+                        lastErr = e.message
+                        try { conn?.disconnect() } catch (_: Exception) {}
+                    }
+                }
+                if (!ok) {
+                    bundledState = null; bundledPct = -1; workGate.end()
+                    toast("Bundled download failed: " + (lastErr ?: "unknown") + " — you can also download from HuggingFace below")
+                    return@Thread
+                }
+                try {
+                    val rec = modelStore.importModel(
+                        tmp, modelId = b.id, filename = b.path.substringAfterLast('/'),
+                        onProgress = { phase, pct -> bundledState = phase; bundledPct = pct },
+                        onYield = { workGate.maybeThrottle() }
+                    )
+                    tmp.delete()
+                    ui {
+                        activeModelId = rec.modelId
+                        ModelStore.saveActiveModelId(File(filesDir, "models"), rec.modelId)
+                    }
+                    toast("Bundled model imported + set active: " + rec.modelId)
+                } catch (e: Exception) {
+                    tmp.delete()
+                    toast("Bundled import failed: " + e.message)
+                } finally {
+                    bundledState = null; bundledPct = -1; workGate.end()
+                }
+            }.start()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun bundledDownloadState(): String = JSONObject()
+            .put("state", bundledState ?: "idle")
+            .put("pct", bundledPct)
+            .put("bytes", bundledBytes)
+            .toString()
 
         /** Recommended GGUF catalog (curated for phones). */
         @android.webkit.JavascriptInterface

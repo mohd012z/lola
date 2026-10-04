@@ -11,8 +11,8 @@ android {
         applicationId = "com.lola.aigentic"
         minSdk = 24
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.2.9"
+        versionCode = 13
+        versionName = "0.2.11"
     }
 
     buildTypes {
