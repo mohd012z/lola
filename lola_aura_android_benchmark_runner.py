@@ -1,27 +1,32 @@
-"""Real-device benchmark orchestration for Android MNN.
+"""Diffusion-aware real-device benchmark orchestration for Android MNN.
 
-This runner does not implement JNI or validation. It composes the existing
-bridge/provider/runtime authorities and emits a portable benchmark manifest.
+The runner records facts after the existing validated execution authority has
+made its decision. It does not implement JNI, inference, or validation.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Callable
 
 from lola_aura_android_jni_bridge import AndroidJniMNNBridge
-from lola_aura_device_benchmark import (
-    BenchmarkMeasurement, DeviceBenchmarkManifest, DeviceIdentity,
-    EngineIdentity, GenerationParameters, sha256_file,
+from lola_aura_device_benchmark import BenchmarkMeasurement, DeviceIdentity, GenerationParameters, sha256_file
+from lola_aura_device_benchmark_v2 import (
+    DeviceBenchmarkManifestV2, DiffusionEngineIdentity, DiffusionExecutionConfig,
 )
+from lola_aura_diffusion_resources import identify_resource_set
 
 
 @dataclass(frozen=True)
 class AndroidBenchmarkRequest:
     device: DeviceIdentity
     engine_id: str
-    model_name: str
-    model_path: str
+    resource_root: str
+    model_family: str
+    required_resources: tuple[str, ...]
+    runtime_revision: str
+    precision: str
+    memory_mode: str
+    transformer_fuse: bool | None
     width: int
     height: int
     steps: int
@@ -29,7 +34,7 @@ class AndroidBenchmarkRequest:
 
 
 class AndroidMNNBenchmarkRunner:
-    """Build manifest from an already-authoritative validated execution."""
+    """Build v2 manifest from an already-authoritative validated execution."""
 
     def __init__(self, bridge: AndroidJniMNNBridge,
                  available_ram_mb: Callable[[], int | None],
@@ -39,8 +44,8 @@ class AndroidMNNBenchmarkRunner:
         self.available_storage_mb = available_storage_mb
 
     def run(self, request: AndroidBenchmarkRequest,
-            execute_validated: Callable[[], tuple[bool, str, int, str]]) -> DeviceBenchmarkManifest:
-        model_hash, model_bytes = sha256_file(request.model_path)
+            execute_validated: Callable[[], tuple[bool, str, int, str]]) -> DeviceBenchmarkManifestV2:
+        resources = identify_resource_set(request.resource_root, request.model_family, request.required_resources)
         runtime_version, backend = self.bridge.runtime_identity()
         ram_before = self.available_ram_mb()
         storage_before = self.available_storage_mb()
@@ -56,15 +61,19 @@ class AndroidMNNBenchmarkRunner:
                 raise ValueError("validated success requires artifact path")
             artifact_hash, artifact_bytes = sha256_file(artifact_path)
 
-        return DeviceBenchmarkManifest(
+        return DeviceBenchmarkManifestV2(
             device=request.device,
-            engine=EngineIdentity(
+            engine=DiffusionEngineIdentity(
                 engine_id=request.engine_id,
                 runtime_version=runtime_version,
-                backend=backend,
-                model_name=request.model_name,
-                model_sha256=model_hash,
-                model_bytes=model_bytes,
+                resource_set=resources,
+                execution=DiffusionExecutionConfig(
+                    runtime_revision=request.runtime_revision,
+                    backend=backend,
+                    precision=request.precision,
+                    memory_mode=request.memory_mode,
+                    transformer_fuse=request.transformer_fuse,
+                ),
             ),
             parameters=GenerationParameters(request.width, request.height, request.steps, request.seed),
             measurement=BenchmarkMeasurement(
