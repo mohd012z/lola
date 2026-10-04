@@ -29,3 +29,10 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+
+# Secrets / local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
