@@ -6,6 +6,8 @@ on:
       - "app/**"
       - ".github/workflows/android-build.yml"
   workflow_dispatch:
+    # manual run — also where the hf-token-check job gets the secret
+    # (fork PRs never expose secrets)
 
 permissions:
   contents: read
