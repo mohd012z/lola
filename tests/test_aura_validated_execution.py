@@ -18,8 +18,11 @@ class FakeBridge:
         return self.result
 
 
-def png_header(width=512, height=512):
-    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width, height) + b"12345678"
+def png_fixture(width=512, height=512):
+    # The production validator rejects trivially small artifacts before decode.
+    # Keep this fixture large enough to exercise the later validation gates.
+    header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width, height)
+    return header + (b"\x00" * 64)
 
 
 class AuraValidatedExecutionTests(unittest.TestCase):
@@ -40,13 +43,18 @@ class AuraValidatedExecutionTests(unittest.TestCase):
         result = self.run_case(FakeBridge(BridgeResult(True, "x", 9, "jni_native_exit_0")))
         self.assertEqual(result[3], "artifact_missing")
 
+    def test_trivially_small_artifact_fails_before_decode(self):
+        bridge = FakeBridge(BridgeResult(True, "x", 9, "jni_native_exit_0"), b"tiny")
+        result = self.run_case(bridge)
+        self.assertEqual(result[3], "artifact_too_small")
+
     def test_wrong_dimensions_fail_closed(self):
-        bridge = FakeBridge(BridgeResult(True, "x", 9, "jni_native_exit_0"), png_header(256, 256))
+        bridge = FakeBridge(BridgeResult(True, "x", 9, "jni_native_exit_0"), png_fixture(256, 256))
         result = self.run_case(bridge)
         self.assertEqual(result[3], "artifact_dimension_mismatch")
 
     def test_valid_png_is_promoted(self):
-        bridge = FakeBridge(BridgeResult(True, "x", 9, "jni_native_exit_0"), png_header())
+        bridge = FakeBridge(BridgeResult(True, "x", 9, "jni_native_exit_0"), png_fixture())
         result = self.run_case(bridge)
         self.assertTrue(result[0])
         self.assertTrue(result[1].endswith("out.png"))
@@ -54,7 +62,7 @@ class AuraValidatedExecutionTests(unittest.TestCase):
         self.assertEqual(result[3], "validated_artifact")
 
     def test_probe_failure_fails_closed(self):
-        bridge = FakeBridge(BridgeResult(True, "x", 9, "jni_native_exit_0"), png_header())
+        bridge = FakeBridge(BridgeResult(True, "x", 9, "jni_native_exit_0"), png_fixture())
         result = self.run_case(bridge, lambda _: (_ for _ in ()).throw(ValueError("bad")))
         self.assertEqual(result[3], "artifact_decode_failed")
 
