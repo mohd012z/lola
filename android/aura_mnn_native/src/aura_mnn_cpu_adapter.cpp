@@ -18,6 +18,8 @@ using MNN::DIFFUSION::DiffusionModelType;
 struct AuraContext {
     std::unique_ptr<Diffusion> diffusion;
     std::atomic<bool> cancel_requested{false};
+    std::mutex cancel_mutex;
+    bool generation_active = false;
     std::mutex run_mutex;
 };
 
@@ -74,18 +76,32 @@ extern "C" int32_t aura_mnn_generate(int64_t handle,
     auto ctx = lookup(handle);
     if (!ctx) return AURA_MNN_ERR_CONTEXT_NOT_FOUND;
     std::lock_guard<std::mutex> run_lock(ctx->run_mutex);
-    if (ctx->cancel_requested.exchange(false)) return AURA_MNN_ERR_CANCEL_REQUESTED;
+
+    {
+        std::lock_guard<std::mutex> cancel_lock(ctx->cancel_mutex);
+        ctx->cancel_requested.store(false);
+        ctx->generation_active = true;
+    }
 
     const bool ok = ctx->diffusion->run(
         prompt, output_path, steps, static_cast<int>(seed),
         [ctx](int) { return !ctx->cancel_requested.load(); });
-    if (ctx->cancel_requested.exchange(false)) return AURA_MNN_ERR_CANCEL_REQUESTED;
+
+    bool cancelled = false;
+    {
+        std::lock_guard<std::mutex> cancel_lock(ctx->cancel_mutex);
+        cancelled = ctx->cancel_requested.exchange(false);
+        ctx->generation_active = false;
+    }
+    if (cancelled) return AURA_MNN_ERR_CANCEL_REQUESTED;
     return ok ? AURA_MNN_OK : AURA_MNN_ERR_RUN_FAILED;
 }
 
 extern "C" void aura_mnn_cancel(int64_t handle) {
     auto ctx = lookup(handle);
-    if (ctx) ctx->cancel_requested.store(true);
+    if (!ctx) return;
+    std::lock_guard<std::mutex> cancel_lock(ctx->cancel_mutex);
+    if (ctx->generation_active) ctx->cancel_requested.store(true);
 }
 
 extern "C" void aura_mnn_destroy(int64_t handle) {
@@ -97,8 +113,16 @@ extern "C" void aura_mnn_destroy(int64_t handle) {
         removed = std::move(it->second);
         g_registry.erase(it);
     }
-    removed->cancel_requested.store(true);
+    {
+        std::lock_guard<std::mutex> cancel_lock(removed->cancel_mutex);
+        if (removed->generation_active) removed->cancel_requested.store(true);
+    }
     std::lock_guard<std::mutex> run_lock(removed->run_mutex);
+    {
+        std::lock_guard<std::mutex> cancel_lock(removed->cancel_mutex);
+        removed->generation_active = false;
+        removed->cancel_requested.store(false);
+    }
     removed->diffusion.reset();
 }
 
