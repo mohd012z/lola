@@ -40,6 +40,7 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
         self.assertEqual(
             result["production_workflows"],
             [
+                "AURA MNN Native Build Proof",
                 "LLM Guardrail CI",
                 "Lola Bot Health",
                 "Lola Code Doctor",
