@@ -52,7 +52,11 @@ if(AURA_MNN_ENABLE_REAL)
     ${AURA_MNN_SOURCE_DIR}/tools/cv/include)
 
   add_library(aura_mnn_native SHARED src/aura_mnn_cpu_adapter.cpp)
-  target_include_directories(aura_mnn_native PRIVATE
+
+  # Treat audited third-party MNN headers as SYSTEM includes. AURA keeps strict
+  # -Werror for its own implementation, but must not promote warnings inside
+  # the pinned dependency's public headers to AURA compilation failures.
+  target_include_directories(aura_mnn_native SYSTEM PRIVATE
     ${AURA_MNN_SOURCE_DIR}/include
     ${AURA_MNN_SOURCE_DIR}/transformers/diffusion/engine/include)
   target_link_libraries(aura_mnn_native PRIVATE diffusion MNN)
