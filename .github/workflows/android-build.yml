@@ -48,3 +48,39 @@ jobs:
         with:
           name: lola-aigentic-apk
           path: app/app/build/outputs/apk/debug/app-debug.apk
+
+  # Verifies the HF_TOKEN repo secret (used by the v0.2.7 HuggingFace
+  # provider). The token is NEVER printed — only its format, length and
+  # the authenticated account name. Non-blocking (continue-on-error): on
+  # pull_request events from forks GitHub does not expose secrets, so the
+  # job skips cleanly there; it performs the real check on
+  # workflow_dispatch and on runs where the secret is available.
+  hf-token-check:
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify HF_TOKEN
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "SKIP: HF_TOKEN secret not available for this event (fork PRs do not expose secrets). Use workflow_dispatch to verify."
+            exit 0
+          fi
+          case "$HF_TOKEN" in
+            hf_*) echo "token format: hf_… (standard)" ;;
+            *) echo "token format: non-standard prefix (fine-grained tokens are ok)" ;;
+          esac
+          echo "token length: ${#HF_TOKEN} chars"
+          resp="$(curl -sS --max-time 20 -H "Authorization: Bearer $HF_TOKEN" https://huggingface.co/api/whoami-v2)" || {
+            echo "HF token INVALID — whoami request failed (network or expired token)."
+            exit 1
+          }
+          user="$(printf '%s' "$resp" | jq -r '.name // "PARSE_FAIL"')"
+          if [ "$user" = "PARSE_FAIL" ] || [ "$user" = "null" ]; then
+            echo "HF token INVALID — whoami did not return a user (expired / revoked / typo)."
+            exit 1
+          fi
+          echo "HF token VALID — authenticated as: $user"
