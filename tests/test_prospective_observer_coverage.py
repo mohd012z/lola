@@ -41,6 +41,7 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
             result["production_workflows"],
             [
                 "AURA MNN Native Build Proof",
+                "Android APK build",
                 "LLM Guardrail CI",
                 "Lola Bot Health",
                 "Lola Code Doctor",
