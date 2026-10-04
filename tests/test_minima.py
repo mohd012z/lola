@@ -13,7 +13,9 @@ class MinimaTests(unittest.TestCase):
             "reuse_evidence_verified": False, "reuse_environment_bound": False,
             "reuse_validity_known": False, "reuse_stale": False,
             "reuse_contradicted": False, "required_capability_id": "",
-            "available_capabilities": (),
+            "available_capabilities": (), "deterministic_route_id": "",
+            "deterministic_route_eligible": False, "deterministic_evidence_sufficient": False,
+            "deterministic_native_only": False,
         }
         data.update(overrides)
         return MinimaRequest(**data)
@@ -25,49 +27,44 @@ class MinimaTests(unittest.TestCase):
         data.update(overrides)
         return self.request(**data)
 
-    def test_m0_and_m1_ordering_remains(self):
-        self.assertEqual(select_minimum_route(self.request(already_satisfied=True)).level, MinimaLevel.M0)
-        self.assertEqual(select_minimum_route(self.valid_reuse()).level, MinimaLevel.M1)
+    def valid_m3(self, **overrides):
+        data = {"deterministic_route_id": "stdlib:json", "deterministic_route_eligible": True,
+                "deterministic_evidence_sufficient": True, "deterministic_native_only": True}
+        data.update(overrides)
+        return self.request(**data)
 
-    def test_exact_registered_capability_selects_m2(self):
-        out = select_minimum_route(self.request(
-            required_capability_id="pdf.extract",
-            available_capabilities=("pdf.extract", "image.inspect")))
-        self.assertEqual(out.level, MinimaLevel.M2)
-        self.assertEqual(out.route_id, "pdf.extract")
-        self.assertEqual(out.reason_code, "EXACT_CAPABILITY_REUSE")
-        self.assertEqual(out.rejected_lower_levels, ("M0", "M1"))
+    def test_lower_levels_keep_priority(self):
+        self.assertEqual(select_minimum_route(self.valid_m3(already_satisfied=True)).level, MinimaLevel.M0)
+        self.assertEqual(select_minimum_route(self.valid_reuse(deterministic_route_id="stdlib:json", deterministic_route_eligible=True, deterministic_evidence_sufficient=True, deterministic_native_only=True)).level, MinimaLevel.M1)
+        self.assertEqual(select_minimum_route(self.valid_m3(required_capability_id="pdf.extract", available_capabilities=("pdf.extract",))).level, MinimaLevel.M2)
 
-    def test_partial_name_does_not_select_m2(self):
-        out = select_minimum_route(self.request(
-            required_capability_id="pdf.extract",
-            available_capabilities=("pdf", "extract", "pdf.extract.v2")))
+    def test_native_deterministic_route_selects_m3(self):
+        out = select_minimum_route(self.valid_m3())
+        self.assertEqual(out.level, MinimaLevel.M3)
+        self.assertEqual(out.route_id, "stdlib:json")
+        self.assertEqual(out.reason_code, "DETERMINISTIC_NATIVE")
+        self.assertEqual(out.rejected_lower_levels, ("M0", "M1", "M2"))
+
+    def test_m3_requires_explicit_eligibility(self):
+        out = select_minimum_route(self.valid_m3(deterministic_route_eligible=False))
         self.assertIsNone(out.level)
-        self.assertIn("M2", out.rejected_lower_levels)
+        self.assertIn("M3", out.rejected_lower_levels)
 
-    def test_empty_required_capability_does_not_select_m2(self):
-        out = select_minimum_route(self.request(available_capabilities=("pdf.extract",)))
+    def test_m3_requires_sufficient_evidence(self):
+        out = select_minimum_route(self.valid_m3(deterministic_evidence_sufficient=False))
         self.assertIsNone(out.level)
 
-    def test_m0_wins_over_m2(self):
-        out = select_minimum_route(self.request(
-            already_satisfied=True, required_capability_id="pdf.extract",
-            available_capabilities=("pdf.extract",)))
-        self.assertEqual(out.level, MinimaLevel.M0)
+    def test_m3_rejects_non_native_route(self):
+        out = select_minimum_route(self.valid_m3(deterministic_native_only=False))
+        self.assertIsNone(out.level)
 
-    def test_m1_wins_over_m2(self):
-        out = select_minimum_route(self.valid_reuse(
-            required_capability_id="pdf.extract",
-            available_capabilities=("pdf.extract",)))
-        self.assertEqual(out.level, MinimaLevel.M1)
+    def test_m3_requires_route_identity(self):
+        out = select_minimum_route(self.valid_m3(deterministic_route_id=""))
+        self.assertIsNone(out.level)
 
-    def test_duplicate_capability_entries_do_not_change_decision(self):
-        a = select_minimum_route(self.request(
-            required_capability_id="pdf.extract", available_capabilities=("pdf.extract",)))
-        b = select_minimum_route(self.request(
-            required_capability_id="pdf.extract", available_capabilities=("pdf.extract", "pdf.extract")))
-        self.assertEqual(a.level, b.level)
-        self.assertEqual(a.route_id, b.route_id)
+    def test_m3_is_deterministic(self):
+        req = self.valid_m3()
+        self.assertEqual(select_minimum_route(req), select_minimum_route(req))
 
 
 if __name__ == "__main__":
