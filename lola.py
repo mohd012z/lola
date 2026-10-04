@@ -262,6 +262,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the model-tier dispatch contract smoke: registration = ladder visibility (unregistered tiers invisible to smallest_capability), cheapest-first ordering, same-rung-only fallback (never a higher rung), remote-requires-network, per-tier budget gate, zero model calls.",
     )
     p.add_argument(
+        "--gguf-smoke",
+        action="store_true",
+        help="Run the GGUF reader + model store smoke: header/metadata/tensor-descriptor parse (201 tensors), bad-magic and truncation rejection, deterministic writer inverse, and the import/list/get/remove store round-trip with sha256 provenance — zero model calls.",
+    )
+    p.add_argument(
+        "--envelope-smoke",
+        action="store_true",
+        help="Run the capability envelope smoke: one kernel / same protocol / same evidence / same memory model across the portable (android), universal (web) and heavy (desktop) runtimes; the envelope changes reachable ladder rungs with what the runtime registers (imported GGUF, network, human) and composes with the shared smallest_capability ladder — zero model calls.",
+    )
+    p.add_argument(
+        "--preferences-smoke",
+        action="store_true",
+        help="Run the preferences + profiles smoke: range-checked editable parameters (font size, TTS, template, instruction, chat style), named save/list/get/remove profiles with atomic writes, active-profile fallback, corrupt-file tolerance — zero model calls.",
+    )
+    p.add_argument(
         "--code-intel",
         help="Index a Python directory with the Code Intelligence layer and print the stats JSON (root path required; DB stored outside the root).",
     )
@@ -539,6 +554,33 @@ def main() -> int:
         from lola_model_tiers import run_model_tiers_smoke
 
         result = run_model_tiers_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.gguf_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--gguf-smoke must run without target inputs.")
+        from lola_gguf import run_gguf_smoke
+
+        result = run_gguf_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.envelope_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--envelope-smoke must run without target inputs.")
+        from lola_capability_envelope import run_envelope_smoke
+
+        result = run_envelope_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.preferences_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--preferences-smoke must run without target inputs.")
+        from lola_preferences import run_preferences_smoke
+
+        result = run_preferences_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

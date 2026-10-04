@@ -30,6 +30,9 @@ _MODULES = (
     "lola_concurrent_learning",
     "lola_lks",
     "lola_model_tiers",
+    "lola_gguf",
+    "lola_capability_envelope",
+    "lola_preferences",
 )
 
 
@@ -109,6 +112,29 @@ def _model_tiers_ok() -> bool:
     except Exception:
         return False
 
+def _gguf_ok() -> bool:
+    try:
+        from lola_gguf import run_gguf_smoke
+        return bool(run_gguf_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _envelope_ok() -> bool:
+    try:
+        from lola_capability_envelope import run_envelope_smoke
+        return bool(run_envelope_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _preferences_ok() -> bool:
+    try:
+        from lola_preferences import run_preferences_smoke
+        return bool(run_preferences_smoke()["passed"])
+    except Exception:
+        return False
+
 
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
@@ -121,6 +147,9 @@ def verify_merged_stack() -> dict:
         "concurrent_learning": _concurrent_learning_ok(),
         "lks": _lks_ok(),
         "model_tiers": _model_tiers_ok(),
+        "gguf": _gguf_ok(),
+        "envelope": _envelope_ok(),
+        "preferences": _preferences_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {

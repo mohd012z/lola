@@ -28,6 +28,9 @@ from lola_library import catalog, register_target, set_plan, complete_scan, list
 from android_code_reader import build_reader, search_reader
 from frida_library import catalog as frida_catalog
 from lola_toolchain import status as toolchain_status, install as toolchain_install, remove as toolchain_remove
+from lola_gguf import ModelStore, read_gguf_header, GgufError
+from lola_capability_envelope import portable_envelope, universal_envelope, heavy_envelope, build_envelope, RuntimeProfile
+from lola_preferences import ProfileStore, Preferences, Profile, ProfileError, CHAT_STYLES
 
 ROOT = Path(__file__).resolve().parent
 UPLOAD_DIR = ROOT / ".lola-mobile" / "uploads"
@@ -44,6 +47,75 @@ FRIDA_EVENTS = ROOT / "frida-events.jsonl"
 HOST = "127.0.0.1"
 PORT = 8766
 MAX_UPLOAD = 2 * 1024 * 1024 * 1024  # 2 GB hard safety cap
+GGUF_UPLOAD_MAX = 10 * 1024 * 1024 * 1024  # 10 GB cap for model import
+MODEL_DIR = ROOT / ".lola-mobile" / "models"
+PROFILE_DIR = ROOT / ".lola-mobile" / "profiles"
+MODEL_STORE = ModelStore(MODEL_DIR)
+PROFILE_STORE = ProfileStore(PROFILE_DIR)
+
+# -- pure handlers (unit-testable without HTTP) ------------------------------
+
+def models_list() -> dict:
+    """The model-store listing payload for /api/models."""
+    out = []
+    for m in MODEL_STORE.list_models():
+        out.append({"id": m.model_id, "filename": m.filename, "sha256": m.sha256,
+                    "version": m.version, "architecture": m.architecture,
+                    "basename": m.basename, "tensor_count": m.tensor_count,
+                    "total_params": m.total_params, "context_length": m.context_length,
+                    "size_bytes": m.size_bytes, "imported_at": m.imported_at,
+                    "issues": list(m.issues)})
+    return {"models": out, "store": str(MODEL_DIR)}
+
+
+def envelope_for(runtime: str) -> dict:
+    """The capability envelope payload for a runtime (models come from the store)."""
+    models = {m.model_id: m.total_params for m in MODEL_STORE.list_models()}
+    if runtime == "web":
+        env = universal_envelope(models=models, has_network=True)
+    elif runtime == "desktop":
+        env = heavy_envelope(models=models, has_network=True)
+    else:
+        env = portable_envelope(models=models, has_network=False)
+    return env.to_dict()
+
+
+def models_import_from_upload(raw_path: Path | str, filename: str | None = None) -> dict:
+    """Import a GGUF already staged as a raw upload file (binary POST body)."""
+    src = Path(raw_path)
+    rec = MODEL_STORE.import_model(src, model_id=None, filename=filename)
+    return {"ok": True, "model": rec.model_id, "sha256": rec.sha256,
+            "size_bytes": rec.size_bytes}
+
+
+def models_import_by_path(path: str, model_id: str | None = None) -> dict:
+    """Import a GGUF referenced by an absolute path (must live in a Lola dir)."""
+    sp = Path(path).resolve()
+    allowed_roots = [d.resolve() for d in (UPLOAD_DIR, MODEL_DIR, STATE_DIR)]
+    if not any(sp.is_relative_to(r) for r in allowed_roots):
+        raise GgufError("GGUF source must be within the Lola mobile dirs")
+    rec = MODEL_STORE.import_model(sp, model_id=model_id)
+    return {"ok": True, "model": rec.model_id, "sha256": rec.sha256,
+            "size_bytes": rec.size_bytes}
+
+
+def models_remove(model_id: str) -> dict:
+    if not model_id or not MODEL_STORE.remove(model_id):
+        raise GgufError("model not found: " + str(model_id))
+    return {"ok": True}
+
+
+def profiles_payload() -> dict:
+    """The /api/profiles payload (list + active + chat styles)."""
+    return {"profiles": PROFILE_STORE.list_profiles(),
+            "active": PROFILE_STORE.active_profile().to_dict(),
+            "chatStyles": list(CHAT_STYLES)}
+
+
+def profiles_save(name: str, preferences: dict) -> dict:
+    prefs = Preferences.from_dict(preferences or {})
+    saved = PROFILE_STORE.save(Profile(name=name or "default", preferences=prefs), activate=True)
+    return {"ok": True, "profile": saved.name, "active": saved.name}
 
 STATE = {
     "status": "idle",
@@ -361,12 +433,12 @@ INDEX_HTML = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#08111f">
 <title>Lola Mobile APK Scanner</title>
 <style>
-:root{color-scheme:dark;--bg:#07101c;--panel:#101a2d;--panel2:#0b1526;--line:#273a59;--text:#edf4ff;--muted:#9fb1cc;--accent:#77a9ff;--ok:#58d7a7;--warn:#ffc45e;--bad:#ff6b80}
-*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}.wrap{max-width:1000px;margin:auto;padding:12px;padding-bottom:90px}
+:root{color-scheme:dark;--bg:#07101c;--panel:#101a2d;--panel2:#0b1526;--line:#273a59;--text:#edf4ff;--muted:#9fb1cc;--accent:#77a9ff;--ok:#58d7a7;--warn:#ffc45e;--bad:#ff6b80;--fs:16px}
+*{box-sizing:border-box}html{font-size:var(--fs)}html,body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}.wrap{max-width:1000px;margin:auto;padding:12px;padding-bottom:90px}
 header{position:sticky;top:0;z-index:20;background:rgba(7,16,28,.94);backdrop-filter:blur(14px);padding:10px 0 8px}h1{font-size:22px;margin:0}.sub{color:var(--muted);font-size:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:13px;margin:10px 0}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 button,.btn,select,input[type=text]{border:1px solid var(--line);background:#13223c;color:var(--text);border-radius:12px;padding:11px 13px;font:inherit}button{cursor:pointer;font-weight:700}.primary{background:#285fc5}.danger{background:#57202d}.ghost{background:#0b1526}
@@ -382,7 +454,48 @@ button,.btn,select,input[type=text]{border:1px solid var(--line);background:#132
 </head>
 <body>
 <div class="wrap">
-<header><h1>📦 Lola Mobile</h1><div class="sub">Android APK deep scanner · localhost only</div></header>
+<header><h1>📦 Lola Mobile</h1><div class="sub" id="runtimeLine">Android APK deep scanner · localhost only</div></header>
+
+<div class="card" id="modelCard">
+  <div class="row" style="justify-content:space-between"><b>🧠 Model Store (GGUF)</b><span class="sub" id="modelCount">0 models</span></div>
+  <div class="sub">Import a GGUF file into this device's storage. Lola validates the header (magic, version, tensors, params) before storing it and never runs the weights. Imported models change this runtime's capability envelope (L5/L6 rungs appear only when a model is present).</div>
+  <label class="filebtn" style="margin-top:9px">
+    <input id="gguf" type="file" accept=".gguf">
+    <div>📂 Tap to choose GGUF model</div>
+    <div id="ggufName" class="fileName sub">No model selected</div>
+  </label>
+  <div class="presetbar">
+    <button class="primary" onclick="importGguf()">Import model</button>
+  </div>
+  <div id="modelStatus" class="sub" style="margin-top:7px"></div>
+  <div class="libgrid" id="modelList" style="margin-top:9px"></div>
+  <div class="row" style="margin-top:9px" id="envelopeLine"></div>
+</div>
+
+<div class="card" id="settingsCard">
+  <div class="row" style="justify-content:space-between"><b>⚙ Display & Assistant</b><button class="ghost" onclick="saveProfile()">Save profile</button></div>
+  <div class="sub">Per-device look for the same kernel. Profile name: <input id="profileName" class="search" style="width:auto;max-width:130px;display:inline-block;vertical-align:middle" value="default"></div>
+  <div class="row" style="margin-top:9px;align-items:center">
+    <b>Font size</b>
+    <input id="fontSize" type="range" min="10" max="40" step="1" value="16" style="flex:1">
+    <span class="sub" id="fontSizeLabel" style="min-width:38px;text-align:right">16px</span>
+  </div>
+  <div class="row" style="margin-top:9px;align-items:center">
+    <label class="check" style="flex:0 1 auto"><input id="ttsEnabled" type="checkbox"><span><b>TTS (read answers aloud)</b></span></label>
+    <b style="margin-left:8px">Rate</b>
+    <input id="ttsRate" type="range" min="0.5" max="2" step="0.1" value="1" style="flex:1;max-width:130px">
+    <span class="sub" id="ttsRateLabel" style="min-width:34px;text-align:right">1.0</span>
+  </div>
+  <div class="row" style="margin-top:9px;align-items:center">
+    <b>Chat style</b>
+    <select id="chatStyle" style="flex:1"><option>concise</option><option>detailed</option><option>formal</option><option>casual</option><option>technical</option></select>
+  </div>
+  <div style="margin-top:9px"><b>System template</b>
+    <textarea id="tplTemplate" class="search" rows="2" style="width:100%;resize:vertical"></textarea></div>
+  <div style="margin-top:9px"><b>Standing instruction</b>
+    <textarea id="tplInstruction" class="search" rows="2" style="width:100%;resize:vertical"></textarea></div>
+  <div id="settingsStatus" class="sub" style="margin-top:7px"></div>
+</div>
 
 <div class="card">
   <b>1. Select APK</b>
@@ -1003,7 +1116,108 @@ async function poll(){
   }catch{}
   setTimeout(poll,700);
 }
-renderModes();initLibrary();poll();pollRuntime();pollFrida();pollToolchain();
+// ---- Model store (GGUF) ----
+function fmtParams(n){if(n==null)return'?';if(n>=1e9)return(n/1e9).toFixed(n<1e10?1:0)+'B';if(n>=1e6)return Math.round(n/1e6)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(n)}
+async function refreshModels(){
+  try{
+    const r=await fetch('/api/models?t='+Date.now(),{cache:'no-store'});const j=await r.json();
+    const root=$('modelList');root.replaceChildren();
+    const models=j.models||[];
+    $('modelCount').textContent=models.length+' model'+(models.length===1?'':'s');
+    if(!models.length){root.innerHTML='<div class="libitem sub">No GGUF models imported yet.</div>'}
+    models.forEach(m=>{
+      const d=document.createElement('div');d.className='libitem';
+      const size=(m.size_bytes/1048576).toFixed(1)+' MB';
+      const name=m.architecture?(m.basename||m.architecture):m.id;
+      const del=document.createElement('button');del.className='danger';del.style.marginTop='7px';del.textContent='Remove';
+      del.onclick=async()=>{if(confirm('Remove '+m.id+' from device storage?')){await fetch('/api/models/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model_id:m.id})});refreshModels();refreshEnvelope()}};
+      const archTxt=m.architecture||'unknown arch';
+      d.innerHTML='<b>'+name+' <span class="sub">'+m.id+'</span></b>'+
+        '<div>'+archTxt+' · '+fmtParams(m.total_params)+' params · v'+m.version+'</div>'+
+        '<div class="sub">'+size+' · sha256 '+String(m.sha256).slice(0,12)+'…'+(m.issues&&m.issues.length?' · ⚠ '+m.issues.length+' issue(s)':'')+'</div>';
+      d.appendChild(del);root.appendChild(d);
+    });
+  }catch{}
+}
+function currentGgufFile(){return $('gguf').files&&$('gguf').files[0]||null}
+async function importGguf(){
+  const f=currentGgufFile();
+  if(!f){$('modelStatus').textContent='Choose a .gguf file first.';return}
+  $('modelStatus').textContent='Uploading '+f.name+' ('+(f.size/1048576).toFixed(1)+' MB)… this can take a while for large models.';
+  try{
+    const r=await fetch('/api/models/import',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(f.name),'X-Size':String(f.size)},body:f});
+    const j=await r.json();
+    if(!r.ok){$('modelStatus').textContent='⚠ '+(j.error||'Import failed');return}
+    $('modelStatus').textContent='✔ Imported '+j.model+' ('+j.size_bytes+' bytes, sha256 '+String(j.sha256).slice(0,12)+'…)';
+    $('ggufName').textContent='Imported: '+f.name;
+    $('gguf').value='';
+    refreshModels();refreshEnvelope();
+  }catch(e){$('modelStatus').textContent='⚠ '+(e.message||'Import failed')}
+}
+function runtimeLabel(){
+  const ua=navigator.userAgent.toLowerCase();
+  if(ua.includes('android'))return 'android';
+  if(ua.includes('mobile')||ua.includes('iphone')||ua.includes('ipad'))return 'web';
+  if(window.innerWidth>=1024||ua.includes('desktop'))return 'desktop';
+  return 'web';
+}
+async function refreshEnvelope(){
+  try{
+    const rt=runtimeLabel();
+    const r=await fetch('/api/envelope?runtime='+rt,{cache:'no-store'});const j=await r.json();
+    $('runtimeLine').textContent=(rt==='android'?'Android · portable':rt==='web'?'Web · universal':'Desktop · heavy')+' LOLA · localhost only';
+    const line=$('envelopeLine');line.replaceChildren();
+    const tag=document.createElement('span');tag.className='sub';
+    tag.textContent='Envelope '+rt+': '+j.reachable_levels.join('→');
+    line.appendChild(tag);
+    if(j.excluded&&j.excluded.length){const x=document.createElement('span');x.className='sub';x.style.marginLeft='8px';x.textContent='excluded '+j.excluded.join(', ');line.appendChild(x)}
+    if(rt==='android'&&!j.reachable_levels.includes('L5')){const h=document.createElement('span');h.className='sub';h.style.marginLeft='8px';h.textContent='· import a GGUF to unlock L5/L6 local rungs';line.appendChild(h)}
+  }catch{}
+}
+// ---- Settings / profiles ----
+function applyFontSize(px){
+  px=Math.max(10,Math.min(40,parseInt(px)||16));
+  document.documentElement.style.setProperty('--fs',px+'px');
+  $('fontSize').value=px;$('fontSizeLabel').textContent=px+'px';
+}
+function speak(text){
+  if(!$('ttsEnabled').checked||!('speechSynthesis'in window))return;
+  try{
+    const u=new SpeechSynthesisUtterance(text);
+    u.rate=parseFloat($('ttsRate').value)||1.0;
+    window.speechSynthesis.cancel();window.speechSynthesis.speak(u);
+  }catch{}
+}
+async function loadProfile(){
+  try{
+    const r=await fetch('/api/profiles?t='+Date.now(),{cache:'no-store'});const j=await r.json();
+    const a=j.active&&j.active.preferences?j.active.preferences:{};
+    $('profileName').value=(j.active&&j.active.name)||'default';
+    applyFontSize(a.font_size||16);
+    $('ttsEnabled').checked=!!a.tts_enabled;
+    $('ttsRate').value=a.tts_rate||1;$('ttsRateLabel').textContent=(a.tts_rate||1).toFixed(1);
+    $('chatStyle').value=a.chat_style||'concise';
+    $('tplTemplate').value=a.template||'';
+    $('tplInstruction').value=a.instruction||'';
+  }catch{}
+}
+async function saveProfile(){
+  try{
+    const name=$('profileName').value.trim()||'default';
+    const prefs={font_size:parseInt($('fontSize').value)||16,tts_enabled:$('ttsEnabled').checked,
+      tts_rate:parseFloat($('ttsRate').value)||1,tts_voice:'',
+      template:$('tplTemplate').value,instruction:$('tplInstruction').value,
+      chat_style:$('chatStyle').value};
+    const r=await fetch('/api/profiles/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name,preferences:prefs})});
+    const j=await r.json();
+    $('settingsStatus').textContent=r.ok?('✔ Profile '+name+' saved'):'⚠ '+(j.error||'Save failed');
+    if(r.ok)loadProfile();
+  }catch(e){$('settingsStatus').textContent='⚠ '+(e.message||'Save failed')}
+}
+$('fontSize').oninput=()=>applyFontSize($('fontSize').value);
+$('ttsRate').oninput=()=>{$('ttsRateLabel').textContent=(parseFloat($('ttsRate').value)||1).toFixed(1)};
+$('gguf').onchange=()=>$('ggufName').textContent=($('gguf').files&&$('gguf').files[0]?'Selected: '+$('gguf').files[0].name:'No model selected');
+renderModes();initLibrary();poll();pollRuntime();pollFrida();pollToolchain();refreshModels();refreshEnvelope();loadProfile();
 </script>
 </body></html>
 """.replace("__MODES__", json.dumps(APK_MODES))
@@ -1134,6 +1348,24 @@ class Handler(BaseHTTPRequestHandler):
             if not p.exists():
                 return self.send_json({"error":"Analysis not ready"},404)
             return self.send_bytes(p.read_bytes(),"application/json; charset=utf-8")
+        if path == "/api/models":
+            try:
+                return self.send_json(models_list())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, 500)
+        if path == "/api/envelope":
+            try:
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                runtime = (qs.get("runtime") or ["android"])[0]
+                return self.send_json(envelope_for(runtime))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, 500)
+        if path == "/api/profiles":
+            try:
+                return self.send_json(profiles_payload())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, 500)
+
         return self.send_json({"error":"Not found"},404)
 
     def do_POST(self):
@@ -1362,6 +1594,70 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     return self.send_json({"error":str(exc)},500)
             return self.send_json({"ok":True})
+
+        if path == "/api/models/import":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if size <= 0 or size > GGUF_UPLOAD_MAX:
+                    return self.send_json({"error": "Invalid or oversized GGUF upload"}, 413)
+                raw = self.headers.get("X-Filename", "")
+                if raw:
+                    # raw binary upload from the mobile file picker
+                    name = safe_name(urllib.parse.unquote(raw))
+                    if not name.lower().endswith(".gguf"):
+                        return self.send_json({"error": "Please choose a .gguf file"}, 400)
+                    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                    tmp = UPLOAD_DIR / ("gguf_" + str(time.time_ns()) + ".part")
+                    with tmp.open("wb") as f:
+                        remaining = size
+                        while remaining:
+                            chunk = self.rfile.read(min(1024*1024, remaining))
+                            if not chunk:
+                                break
+                            f.write(chunk); remaining -= len(chunk)
+                    if remaining != 0:
+                        tmp.unlink(missing_ok=True)
+                        return self.send_json({"error": "Upload incomplete"}, 400)
+                    result = models_import_from_upload(tmp, filename=name)
+                    tmp.unlink(missing_ok=True)
+                else:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    req = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                    src = req.get("path") or ""
+                    mid = req.get("model_id") or None
+                    if not src:
+                        return self.send_json({"error": "Missing path or upload body"}, 400)
+                    result = models_import_by_path(src, model_id=mid)
+                log("GGUF imported: " + result["model"])
+                return self.send_json(result)
+            except GgufError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, 500)
+        if path == "/api/models/remove":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                mid = str(req.get("model_id") or "")
+                try:
+                    result = models_remove(mid)
+                except GgufError:
+                    return self.send_json({"error": "Model not found"}, 404)
+                log("GGUF removed: " + mid)
+                return self.send_json(result)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, 500)
+        if path == "/api/profiles/save":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                prefs = req.get("preferences") or {}
+                name = req.get("name") or "default"
+                return self.send_json(profiles_save(name, prefs))
+            except ProfileError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, 500)
 
         return self.send_json({"error":"Not found"},404)
 
