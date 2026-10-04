@@ -23,23 +23,32 @@ class AuraDeviceProofTests(unittest.TestCase):
     def test_validated_generation_is_bound_to_manifest_parameters(self):
         bridge = FakeBridge()
         runner = AndroidMNNBenchmarkRunner(bridge, lambda: 4096, lambda: 8192)
-        request = AndroidBenchmarkRequest(
-            device=DeviceIdentity("test-device", "arm64-v8a", "android-test"),
-            engine_id="aura-mnn-cpu",
-            resource_root="/model",
-            model_family="sd15",
-            required_resources=(),
-            runtime_revision="test-rev",
-            precision="fp32",
-            memory_mode="balanced",
-            transformer_fuse=True,
-            width=512,
-            height=512,
-            steps=20,
-            seed=7,
-        )
         with tempfile.TemporaryDirectory() as tmp:
-            manifest = run_device_proof(runner, request, prompt="test prompt", output_path=Path(tmp) / "out.png")
+            root = Path(tmp) / "model"
+            root.mkdir()
+            resource = root / "test-resource.mnn"
+            resource.write_bytes(b"fixture-model-resource")
+            request = AndroidBenchmarkRequest(
+                device=DeviceIdentity("test-device", "arm64-v8a", "android-test"),
+                engine_id="aura-mnn-cpu",
+                resource_root=str(root),
+                model_family="sd15",
+                required_resources=(resource.name,),
+                runtime_revision="test-rev",
+                precision="fp32",
+                memory_mode="balanced",
+                transformer_fuse=True,
+                width=512,
+                height=512,
+                steps=20,
+                seed=7,
+            )
+            manifest = run_device_proof(
+                runner,
+                request,
+                prompt="test prompt",
+                output_path=Path(tmp) / "out.png",
+            )
 
         self.assertTrue(manifest.measurement.success)
         self.assertEqual(manifest.measurement.elapsed_ms, 123)
@@ -51,6 +60,10 @@ class AuraDeviceProofTests(unittest.TestCase):
         self.assertTrue(manifest.measurement.artifact_sha256)
         self.assertGreater(manifest.measurement.artifact_bytes, 32)
         self.assertEqual(manifest.engine.execution.backend, "CPU")
+        self.assertEqual(len(manifest.engine.resource_set.resources), 1)
+        self.assertEqual(manifest.engine.resource_set.resources[0].relative_path, "test-resource.mnn")
+        self.assertEqual(manifest.engine.resource_set.resources[0].byte_length, len(b"fixture-model-resource"))
+        self.assertTrue(manifest.engine.resource_set.resources[0].sha256)
 
 
 if __name__ == "__main__":
