@@ -1,0 +1,31 @@
+name: LOLA V3 R1 Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - repair/lola-v3-r1-isolated
+    paths:
+      - "lola_v3_store.py"
+      - "lola_v3_session.py"
+      - "tests/test_lola_v3_store_session.py"
+      - ".github/workflows/lola-v3-r1.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  r1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install test dependency
+        run: python -m pip install -r requirements-test.txt
+      - name: Compile R1 modules
+        run: python -m py_compile lola_v3_store.py lola_v3_session.py tests/test_lola_v3_store_session.py
+      - name: Run R1 persistence tests
+        run: python -m pytest -q tests/test_lola_v3_store_session.py
