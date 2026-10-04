@@ -10,10 +10,10 @@ from lola_aura_device_qualification import DeviceQualificationPolicy, qualify_de
 from lola_aura_diffusion_resources import DiffusionResource, DiffusionResourceSet
 
 
-def manifest(*, success=True, diagnostic="validated_artifact", backend="CPU", width=512, height=512, elapsed=100, ram=1024):
+def manifest(*, success=True, diagnostic="validated_artifact", backend="CPU", width=512, height=512, elapsed=100, ram_after=1024):
     resources = DiffusionResourceSet("sd15", (DiffusionResource("unet.mnn", "a" * 64, 10),))
     return DeviceBenchmarkManifestV2(
-        device=DeviceIdentity("device", "arm64-v8a", "android"),
+        device=DeviceIdentity("android", "test", "arm64-v8a", "device"),
         engine=DiffusionEngineIdentity(
             "aura-mnn-cpu",
             "MNN-3.6.1-test",
@@ -23,14 +23,14 @@ def manifest(*, success=True, diagnostic="validated_artifact", backend="CPU", wi
         parameters=GenerationParameters(width, height, 20, 7),
         measurement=BenchmarkMeasurement(
             success=success,
-            diagnostic=diagnostic,
-            ram_before_bytes=ram,
-            ram_after_bytes=ram,
-            storage_before_bytes=4096,
-            storage_after_bytes=4000,
             elapsed_ms=elapsed,
             artifact_sha256=("b" * 64) if success else "",
             artifact_bytes=128 if success else 0,
+            available_ram_mb_before=2048,
+            available_ram_mb_after=ram_after,
+            available_storage_mb_before=4096,
+            available_storage_mb_after=4000,
+            diagnostic=diagnostic,
         ),
     )
 
@@ -61,10 +61,15 @@ class AuraDeviceQualificationTests(unittest.TestCase):
         self.assertIn("dimensions_not_qualified", result.reasons)
 
     def test_optional_budgets_fail_closed(self):
-        policy = DeviceQualificationPolicy(max_elapsed_ms=50, max_peak_ram_bytes=512)
-        result = qualify_device_manifest(manifest(elapsed=100, ram=1024), policy)
+        policy = DeviceQualificationPolicy(max_elapsed_ms=50, min_available_ram_mb_after=1536)
+        result = qualify_device_manifest(manifest(elapsed=100, ram_after=1024), policy)
         self.assertIn("latency_budget_exceeded", result.reasons)
-        self.assertIn("ram_budget_exceeded", result.reasons)
+        self.assertIn("available_ram_budget_not_met", result.reasons)
+
+    def test_missing_ram_measurement_fails_when_budget_enabled(self):
+        policy = DeviceQualificationPolicy(min_available_ram_mb_after=512)
+        result = qualify_device_manifest(manifest(ram_after=None), policy)
+        self.assertIn("available_ram_budget_not_met", result.reasons)
 
 
 if __name__ == "__main__":
