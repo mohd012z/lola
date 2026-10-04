@@ -1,7 +1,7 @@
 """Independent deterministic validation for AURA provider output."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 
 from lola_aura_provider import ProviderResult
@@ -47,3 +47,34 @@ class ArtifactValidator:
             capability=str(result.capability),
             reason=reason,
         )
+
+
+class ImageArtifactValidator(ArtifactValidator):
+    """Basic structural image validation independent of filename/engine."""
+
+    validator_id = "aura.image.signature.v1"
+
+    def validate(self, result: ProviderResult) -> ArtifactEvidence:
+        base = super().validate(result)
+        if not base.valid:
+            return replace(base, validator_id=self.validator_id)
+        detected = self._detect(bytes(result.payload))
+        if detected is None or detected != str(result.media_type):
+            return replace(
+                base,
+                valid=False,
+                evidence_id="",
+                validator_id=self.validator_id,
+                reason="image_signature_mismatch",
+            )
+        return replace(base, validator_id=self.validator_id)
+
+    @staticmethod
+    def _detect(payload: bytes) -> str | None:
+        if payload.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if len(payload) >= 3 and payload[:3] == b"\xff\xd8\xff":
+            return "image/jpeg"
+        if len(payload) >= 12 and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP":
+            return "image/webp"
+        return None
