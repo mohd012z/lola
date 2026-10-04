@@ -1,8 +1,8 @@
 """MINIMA v1 deterministic minimum-intervention routing policy.
 
-M0 is deliberately small: it consumes normalized facts and returns a routing
-decision.  This module performs no I/O, cache inspection, provider execution,
-or model calls.
+Consumes normalized facts only. It performs no I/O, cache inspection, provider
+execution, or model calls. Reuse eligibility therefore must already be bound
+and verified by the authoritative upstream components.
 """
 from __future__ import annotations
 
@@ -30,18 +30,29 @@ class MinimaRequest:
     already_satisfied: bool = False
     deterministic_direct: bool = False
     direct_route_id: str = ""
+    reusable_result_id: str = ""
+    reuse_provenance_bound: bool = False
+    reuse_equivalence_verified: bool = False
+    reuse_evidence_verified: bool = False
+    reuse_environment_bound: bool = False
+    reuse_validity_known: bool = False
+    reuse_stale: bool = False
+    reuse_contradicted: bool = False
 
     def __post_init__(self) -> None:
-        if not isinstance(self.authority_valid, bool):
-            raise TypeError("authority_valid must be bool")
-        if not isinstance(self.provenance_valid, bool):
-            raise TypeError("provenance_valid must be bool")
-        if not isinstance(self.already_satisfied, bool):
-            raise TypeError("already_satisfied must be bool")
-        if not isinstance(self.deterministic_direct, bool):
-            raise TypeError("deterministic_direct must be bool")
-        if not isinstance(self.direct_route_id, str):
-            raise TypeError("direct_route_id must be str")
+        bool_fields = (
+            "authority_valid", "provenance_valid", "already_satisfied",
+            "deterministic_direct", "reuse_provenance_bound",
+            "reuse_equivalence_verified", "reuse_evidence_verified",
+            "reuse_environment_bound", "reuse_validity_known", "reuse_stale",
+            "reuse_contradicted",
+        )
+        for name in bool_fields:
+            if not isinstance(getattr(self, name), bool):
+                raise TypeError(f"{name} must be bool")
+        for name in ("direct_route_id", "reusable_result_id"):
+            if not isinstance(getattr(self, name), str):
+                raise TypeError(f"{name} must be str")
 
 
 @dataclass(frozen=True)
@@ -52,12 +63,21 @@ class MinimaDecision:
     rejected_lower_levels: Tuple[str, ...] = ()
 
 
-def select_minimum_route(request: MinimaRequest) -> MinimaDecision:
-    """Select the cheapest explicitly eligible route, failing closed.
+def _verified_reuse(request: MinimaRequest) -> bool:
+    return bool(
+        request.reusable_result_id.strip()
+        and request.reuse_provenance_bound
+        and request.reuse_equivalence_verified
+        and request.reuse_evidence_verified
+        and request.reuse_environment_bound
+        and request.reuse_validity_known
+        and not request.reuse_stale
+        and not request.reuse_contradicted
+    )
 
-    M0 is the only implemented tier in this branch. Later branches extend this
-    function cumulatively while preserving M0 ordering.
-    """
+
+def select_minimum_route(request: MinimaRequest) -> MinimaDecision:
+    """Select the cheapest explicitly eligible route, failing closed."""
     if not isinstance(request, MinimaRequest):
         raise TypeError("request must be MinimaRequest")
 
@@ -67,16 +87,22 @@ def select_minimum_route(request: MinimaRequest) -> MinimaDecision:
         return MinimaDecision(None, "", "PROVENANCE_INVALID")
 
     if request.already_satisfied:
-        return MinimaDecision(
-            MinimaLevel.M0, "already-satisfied", "ALREADY_SATISFIED"
-        )
+        return MinimaDecision(MinimaLevel.M0, "already-satisfied", "ALREADY_SATISFIED")
 
     if request.deterministic_direct:
         route_id = request.direct_route_id.strip()
         if not route_id:
             return MinimaDecision(None, "", "INVALID_DIRECT_ROUTE")
+        return MinimaDecision(MinimaLevel.M0, route_id, "DETERMINISTIC_DIRECT")
+
+    rejected = ["M0"]
+    if _verified_reuse(request):
         return MinimaDecision(
-            MinimaLevel.M0, route_id, "DETERMINISTIC_DIRECT"
+            MinimaLevel.M1,
+            request.reusable_result_id.strip(),
+            "VERIFIED_REUSE",
+            tuple(rejected),
         )
 
-    return MinimaDecision(None, "", "NO_ELIGIBLE_ROUTE", ("M0",))
+    rejected.append("M1")
+    return MinimaDecision(None, "", "NO_ELIGIBLE_ROUTE", tuple(rejected))
