@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#08111f">
+<title>LOLA Aigentic</title>
+<style>
+:root{color-scheme:dark;--bg:#07101c;--panel:#101a2d;--panel2:#0b1526;--line:#273a59;--text:#edf4ff;--muted:#9fb1cc;--accent:#77a9ff;--ok:#58d7a7;--warn:#ffc45e;--bad:#ff6b80;--fs:16px}
+*{box-sizing:border-box}html{font-size:var(--fs)}html,body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}.wrap{max-width:1000px;margin:auto;padding:12px;padding-bottom:24px}
+header{padding:14px 0 8px}h1{font-size:1.4rem;margin:0}.sub{color:var(--muted);font-size:.78rem}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:13px;margin:10px 0}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{border:1px solid var(--line);background:#13223c;color:var(--text);border-radius:12px;padding:10px 13px;font:inherit;cursor:pointer;font-weight:700}.primary{background:#285fc5}.danger{background:#57202d}.ghost{background:#0b1526}
+.filebtn{display:block;text-align:center;border:2px dashed #35517d;background:#0b1629;border-radius:15px;padding:18px;cursor:pointer;margin-top:9px}
+.libgrid{display:grid;gap:8px}.libitem{background:#0b1526;border:1px solid var(--line);border-radius:12px;padding:10px}
+.search{width:100%;border:1px solid var(--line);background:#13223c;color:var(--text);border-radius:12px;padding:10px;font:inherit}
+textarea.search{resize:vertical}
+input[type=range]{flex:1;accent-color:var(--accent)}
+.chip{display:inline-block;background:#0b1526;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:.72rem;margin:2px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+#envelopeLine{margin-top:9px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><h1>🤖 LOLA Aigentic</h1><div class="sub" id="runtimeLine">Portable runtime · Android</div></header>
+
+<div class="card">
+  <div class="row" style="justify-content:space-between"><b>🧠 Model Store (GGUF)</b><span class="sub" id="modelCount">0 models</span></div>
+  <div class="sub">Import a GGUF file from Android storage. Lola validates the header (magic, version, tensors, params) before copying it into app storage. Imported models change this runtime's capability envelope.</div>
+  <div class="filebtn" onclick="Lola.pickGguf()">📂 Tap to choose a GGUF file from storage</div>
+  <div id="modelStatus" class="sub" style="margin-top:7px"></div>
+  <div class="libgrid" id="modelList" style="margin-top:9px"></div>
+  <div id="envelopeLine"></div>
+</div>
+
+<div class="card">
+  <div class="row" style="justify-content:space-between"><b>⚙ Display & Assistant</b><button class="ghost" onclick="savePrefs()">Save settings</button></div>
+  <div class="row" style="margin-top:9px;align-items:center"><b>Font size</b>
+    <input id="fontSize" type="range" min="10" max="40" step="1" value="16">
+    <span class="sub" id="fontSizeLabel" style="min-width:40px;text-align:right">16px</span>
+  </div>
+  <div class="row" style="margin-top:9px;align-items:center">
+    <label style="display:flex;gap:8px;align-items:center"><input id="ttsEnabled" type="checkbox"> <b>TTS (read aloud)</b></label>
+    <b style="margin-left:8px">Rate</b>
+    <input id="ttsRate" type="range" min="0.5" max="2" step="0.1" value="1" style="max-width:110px">
+    <span class="sub" id="ttsRateLabel" style="min-width:34px;text-align:right">1.0</span>
+    <button class="ghost" onclick="ttsTest()">Test</button>
+  </div>
+  <div class="row" style="margin-top:9px;align-items:center"><b>Chat style</b>
+    <select id="chatStyle" class="search" style="width:auto;max-width:160px"><option>concise</option><option>detailed</option><option>formal</option><option>casual</option><option>technical</option></select>
+  </div>
+  <div style="margin-top:9px"><b>System template</b>
+    <textarea id="tplTemplate" class="search" rows="2"></textarea></div>
+  <div style="margin-top:9px"><b>Standing instruction</b>
+    <textarea id="tplInstruction" class="search" rows="2"></textarea></div>
+  <div id="settingsStatus" class="sub" style="margin-top:7px"></div>
+</div>
+
+<div class="card">
+  <b>ℹ What this runtime is</b>
+  <div class="sub" style="margin-top:7px" id="aboutText">LOLA Aigentic — the portable Android runtime of the single LOLA kernel.
+Same protocol, same evidence semantics (E0-E6), same memory model as web/desktop;
+the capability envelope is set by what this device has: imported GGUF models and live network.</div>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+function fmtParams(n){if(n==null)return'?';if(n>=1e9)return(n/1e9).toFixed(n<1e10?1:0)+'B';if(n>=1e6)return Math.round(n/1e6)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(n)}
+function refreshModels(){
+  let j;try{j=JSON.parse(Lola.modelsJson())}catch(e){return}
+  const models=j.models||[];const root=$('modelList');root.replaceChildren();
+  $('modelCount').textContent=models.length+' model'+(models.length===1?'':'s');
+  if(!models.length){root.innerHTML='<div class="libitem sub">No GGUF models imported yet.</div>'}
+  models.forEach(m=>{
+    const d=document.createElement('div');d.className='libitem';
+    const size=(m.size_bytes/1048576).toFixed(1)+' MB';
+    const name=m.architecture?(m.basename||m.architecture):m.id;
+    d.innerHTML='<b>'+name+' <span class="sub">'+m.id+'</span></b>'+
+      '<div>'+(m.architecture||'unknown arch')+' · '+fmtParams(m.total_params)+' params · v'+m.version+'</div>'+
+      '<div class="sub">'+size+' · sha256 '+String(m.sha256).slice(0,12)+'…</div>';
+    const del=document.createElement('button');del.className='danger';del.style.marginTop='7px';del.textContent='Remove';
+    del.onclick=()=>{if(confirm('Remove '+m.id+' from device storage?')){Lola.removeModel(m.id);refreshModels();refreshEnvelope()}};
+    d.appendChild(del);root.appendChild(d);
+  });
+  refreshEnvelope();
+}
+function refreshEnvelope(){
+  let j;try{j=JSON.parse(Lola.envelopeJson())}catch(e){return}
+  $('runtimeLine').textContent='Portable LOLA · Android · '+(j.has_network?'network ON':'offline');
+  const line=$('envelopeLine');line.replaceChildren();
+  const lab=document.createElement('span');lab.className='sub';lab.textContent='Envelope: ';line.appendChild(lab);
+  (j.reachable_levels||[]).forEach(l=>{const c=document.createElement('span');c.className='chip ok';c.textContent=l;line.appendChild(c)});
+  (j.excluded||[]).forEach(l=>{const c=document.createElement('span');c.className='chip';c.style.opacity='.45';c.textContent=l+' ✕';line.appendChild(c)});
+  if(!(j.reachable_levels||[]).includes('L5')){const h=document.createElement('span');h.className='sub';h.textContent=' · import a GGUF to unlock L5/L6 local rungs';line.appendChild(h)}
+}
+function loadPrefs(){
+  let j;try{j=JSON.parse(Lola.prefsJson())}catch(e){return}
+  $('fontSize').value=j.font_size;$('fontSizeLabel').textContent=j.font_size+'px';
+  document.documentElement.style.setProperty('--fs',j.font_size+'px');
+  $('ttsEnabled').checked=!!j.tts_enabled;$('ttsRate').value=j.tts_rate;$('ttsRateLabel').textContent=Number(j.tts_rate).toFixed(1);
+  $('chatStyle').value=j.chat_style||'concise';
+  $('tplTemplate').value=j.template||'';$('tplInstruction').value=j.instruction||'';
+}
+function currentPrefs(){
+  return {font_size:parseInt($('fontSize').value)||16,tts_enabled:$('ttsEnabled').checked,
+    tts_rate:parseFloat($('ttsRate').value)||1,chat_style:$('chatStyle').value,
+    template:$('tplTemplate').value,instruction:$('tplInstruction').value};
+}
+function savePrefs(){
+  const ok=Lola.applyPrefs(JSON.stringify(currentPrefs()));
+  $('settingsStatus').textContent=ok?'✔ Settings saved (this device)':'⚠ Settings rejected (see toast)';
+}
+function ttsTest(){
+  const p=currentPrefs();
+  Lola.applyPrefs(JSON.stringify(p));
+  Lola.speak('Lola Aigentic. Portable runtime online.');
+}
+$('fontSize').oninput=()=>{const v=parseInt($('fontSize').value);$('fontSizeLabel').textContent=v+'px';document.documentElement.style.setProperty('--fs',v+'px');Lola.applyPrefs(JSON.stringify(currentPrefs()))};
+$('ttsRate').oninput=()=>{$('ttsRateLabel').textContent=Number($('ttsRate').value).toFixed(1)};
+refreshModels();loadPrefs();
+setInterval(refreshEnvelope,4000);
+</script>
+</body>
+</html>
