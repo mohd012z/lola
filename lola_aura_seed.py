@@ -136,6 +136,7 @@ class JobTicket:
     state: JobState = JobState.QUEUED
     artifact_ref: str | None = None
     failure: str | None = None
+    routing_decision_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -151,9 +152,13 @@ class AuraSeed:
         self._providers: dict[str, CapabilityProvider] = {}
         self._jobs: dict[str, JobTicket] = {}
         self._idempotency: dict[tuple[str, str, str, str], str] = {}
+        self._binding_modes: dict[tuple[str, str, str, str], bool] = {}
 
     def register(self, provider: CapabilityProvider) -> None:
         self._providers[provider.provider_id] = provider
+
+    def providers(self) -> Mapping[str, CapabilityProvider]:
+        return MappingProxyType(dict(self._providers))
 
     def select_provider(self, capability: str, capsule: ExecutionCapsule) -> CapabilityProvider:
         allowed = set(capsule.allowed_locations)
@@ -172,17 +177,30 @@ class AuraSeed:
             raise LookupError(f"no provider satisfies {capability!r} and capsule gates")
         return min(candidates, key=lambda p: (p.cost, -p.quality, p.provider_id))
 
-    def create_job(self, episode_id: str, task_id: str, capability: str, capsule: ExecutionCapsule) -> JobTicket:
+    def create_job(
+        self,
+        episode_id: str,
+        task_id: str,
+        capability: str,
+        capsule: ExecutionCapsule,
+        *,
+        defer_provider_binding: bool = False,
+    ) -> JobTicket:
         key = (str(episode_id), str(task_id), str(capability), capsule.fingerprint())
         existing = self._idempotency.get(key)
         if existing:
+            if self._binding_modes.get(key, False) != bool(defer_provider_binding):
+                raise ValueError("idempotent_job_binding_mode_mismatch")
             return self._jobs[existing]
-        provider = self.select_provider(capability, capsule)
+        provider_id = None
+        if not defer_provider_binding:
+            provider_id = self.select_provider(capability, capsule).provider_id
         raw = "\x1f".join(key)
         job_id = "aura-" + sha256(raw.encode("utf-8")).hexdigest()[:16]
-        ticket = JobTicket(job_id, key[0], key[1], capability, capsule, provider.provider_id)
+        ticket = JobTicket(job_id, key[0], key[1], capability, capsule, provider_id)
         self._jobs[job_id] = ticket
         self._idempotency[key] = job_id
+        self._binding_modes[key] = bool(defer_provider_binding)
         return ticket
 
     def transition(self, job_id: str, new_state: JobState) -> StateDelta | None:
