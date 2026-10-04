@@ -298,7 +298,7 @@ class MainActivity : AppCompatActivity() {
                 toast("Could not attach $name: " + e.message)
             }
         }
-        if (added > 0) toast("Attached $added file(s) to work \"$workId\"")
+        if (added > 0) toast("Attached $added file(s) to work")
     }
 
     // -- work folders (reference + on-demand read; NO copy) ---------------------------

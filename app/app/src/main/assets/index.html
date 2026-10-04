@@ -502,12 +502,12 @@ $('chatInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e
 /* ---------- works + file preview ---------- */
 function pickWorkFiles(){
   let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
-  if(!j.active_work){alert('Create a work first (＋ New).');return}
+  if(!j.active_work){Lola.createWork('Work 1');refreshWorks()}
   Lola.pickWorkFiles();
 }
 function pickWorkFolder(){
   let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
-  if(!j.active_work){alert('Create a work first (＋ New).');return}
+  if(!j.active_work){Lola.createWork('Work 1');refreshWorks()}
   Lola.pickWorkFolder();
 }
 function openFilePreview(workId,fileId,name){
