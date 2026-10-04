@@ -59,21 +59,29 @@ def _eligible(
         return False
     if candidate.profile.quality < quality_floor:
         return False
-    return profile_fits(candidate.profile, budget, capability)
+    return profile_fits(
+        candidate.profile,
+        budget,
+        capability,
+        allow_unknown=(mode == SelectionMode.BENCHMARK),
+    )
+
+
+def _known_first(value: int | None) -> tuple[int, int]:
+    return (1, 0) if value is None else (0, value)
 
 
 def _rank(candidate: EngineCandidate) -> tuple:
     p = candidate.profile
     assert p is not None
     q = candidate.qualification
-    # Hard gates have already run. Ranking is preference only.
     return (
         p.priority,
         -q.success_rate,
         -p.quality,
-        p.expected_generation_ms,
-        p.min_ram_mb,
-        p.min_storage_mb,
+        _known_first(p.expected_generation_ms),
+        _known_first(p.min_ram_mb),
+        _known_first(p.min_storage_mb),
         candidate.engine_id,
     )
 
@@ -101,8 +109,6 @@ def select_adaptive_engine(
     if current is None:
         return challenger
 
-    # Hysteresis only blocks marginal latency-driven switches when priority,
-    # reliability and quality are equivalent. Better hard preference dimensions win.
     cp, np = current.profile, challenger.profile
     assert cp is not None and np is not None
     cq, nq = current.qualification, challenger.qualification
@@ -113,9 +119,15 @@ def select_adaptive_engine(
     )
     if not same_primary:
         return challenger
+
     current_latency = cp.expected_generation_ms
     challenger_latency = np.expected_generation_ms
-    if current_latency <= 0:
+    if (
+        current_latency is None
+        or challenger_latency is None
+        or current_latency <= 0
+        or challenger_latency <= 0
+    ):
         return current
     improvement = (current_latency - challenger_latency) / current_latency
     return challenger if improvement >= policy.hysteresis_fraction else current
