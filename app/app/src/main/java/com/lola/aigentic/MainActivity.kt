@@ -117,6 +117,13 @@ class MainActivity : AppCompatActivity() {
         chatSessions = ChatSessions(File(filesDir, "chat"))
         activeSession = chatSessions.list().firstOrNull()?.id
         prefs = loadPrefs()
+        // API 33+: ask once for the notification the overlay service shows.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+        }
         val storedWork = getSharedPreferences("lola", Context.MODE_PRIVATE).getString("activeWork", null)
         activeWork = storedWork?.takeIf { worksStore.works().any { (it["id"] as String) == storedWork } }
             ?: worksStore.works().firstOrNull()?.let { it["id"] as String }
@@ -655,6 +662,119 @@ class MainActivity : AppCompatActivity() {
 
         // -- works ---------------------------------------------------------------
 
+        /** Active work's file/folder manifest as JSON (for the + attach menu). */
+        @android.webkit.JavascriptInterface
+        fun workFilesJson(): String {
+            val o = JSONObject()
+            val w = worksStore.works().firstOrNull { it["id"] == activeWork }
+            o.put("active_work", w?.get("id") ?: JSONObject.NULL)
+            o.put("name", w?.get("name") ?: JSONObject.NULL)
+            val fa = JSONArray()
+            (w?.get("files") as? List<WorkFile>)?.forEach { f ->
+                fa.put(JSONObject().put("filename", f.filename).put("file_id", f.fileId)
+                    .put("size_bytes", f.sizeBytes))
+            }
+            val fo = JSONArray()
+            (w?.get("folders") as? List<WorkFolder>)?.forEach { f ->
+                fo.put(JSONObject().put("name", f.name).put("folder_id", f.folderId))
+            }
+            o.put("files", fa).put("folders", fo)
+            return o.toString()
+        }
+
+        /** New chat session bound to a work (Work chat). */
+        @android.webkit.JavascriptInterface
+        fun workChat(workId: String): String {
+            val w = worksStore.works().firstOrNull { it["id"] == workId } ?: return ""
+            activeWork = workId
+            saveActiveWork(workId)
+            val sid = chatSessions.create("Work chat · ${w["name"]}", workId)
+            activeSession = sid
+            return sid
+        }
+
+        // -- AI assistant panel (separate session + provider binding) ------------
+        private val assistantSessions = ChatSessions(File(filesDir, "assistant"))
+        private val assistantProviders = ProviderStore(File(filesDir, "providers"))
+        @Volatile private var assistantSession: String? = null
+        @Volatile private var assistantPending = false
+        @Volatile private var assistantError: String? = null
+
+        private fun assistantEnsure(): String {
+            assistantSession?.let { if (assistantSessions.get(it) != null) return it }
+            val sid = assistantSessions.create("AI assistant", null)
+            assistantSession = sid
+            return sid
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantState(): String {
+            val sid = assistantSession
+            val arr = JSONArray()
+            if (sid != null) assistantSessions.load(sid).takeLast(60).forEach {
+                arr.put(JSONObject().put("role", it.role).put("content", it.content))
+            }
+            val prov = if (sid != null) assistantSessions.get(sid)?.providerId else null
+            return JSONObject()
+                .put("messages", arr)
+                .put("pending", assistantPending)
+                .put("error", assistantError ?: JSONObject.NULL)
+                .put("provider", prov ?: JSONObject.NULL)
+                .toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantChat(text: String) {
+            val msg = text.trim()
+            if (msg.isEmpty() || assistantPending) return
+            val sid = assistantEnsure()
+            val provider = assistantProviders.list().firstOrNull { it.enabled }
+            assistantPending = true
+            assistantError = null
+            assistantSessions.append(sid, ChatMessage("user", msg))
+            Thread {
+                var reply: String
+                if (provider == null) {
+                    reply = "[L0 · no model bound] This assistant has no enabled provider. " +
+                        "Open Plugins and enable one (Ollama / llama.cpp / GitHub Copilot API); " +
+                        "this panel will use it for real AI replies."
+                } else {
+                    try {
+                        val history = assistantSessions.load(sid).takeLast(31)
+                        val messages = buildList {
+                            add(ChatMessage("system", prefs.template))
+                            addAll(history)
+                        }
+                        reply = chatClient.complete(provider, messages)
+                    } catch (e: Exception) {
+                        assistantError = "provider error: " + e.message
+                        reply = "[L7 attempt failed] " + e.message
+                    }
+                }
+                assistantSessions.append(sid, ChatMessage("assistant", reply))
+                assistantPending = false
+            }.start()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantBindProvider(pid: String) {
+            val sid = assistantEnsure()
+            val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
+            assistantSessions.bindProvider(sid, id)
+            if (id != null) {
+                assistantProviders.list().filter { it.enabled }.forEach { p ->
+                    if (p.id != id) assistantProviders.save(p.copy(enabled = false))
+                }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantClear() {
+            assistantSession?.let { assistantSessions.delete(it) }
+            assistantSession = null
+            assistantPending = false
+        }
+
         @android.webkit.JavascriptInterface
         fun worksJson(): String {
             val arr = JSONArray()
@@ -779,7 +899,9 @@ class MainActivity : AppCompatActivity() {
         fun startVoiceInput(): Boolean {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED) {
-                beginVoiceListening()
+                // SpeechRecognizer must be created/started on the main thread;
+                // this runs on the JS-bridge thread (root cause of the no-op).
+                ui { beginVoiceListening() }
                 return true
             }
             micPermission.launch(android.Manifest.permission.RECORD_AUDIO)

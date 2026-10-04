@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.pm.ServiceInfo
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -74,7 +75,14 @@ class ChatOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIF, buildNotif())
+        // targetSdk 34: startForeground() needs an FGS type. "specialUse" only
+        // exists on API 34+; on older devices the no-type call is used instead.
+        // (A service MUST call startForeground within 5s or it is killed —
+        // the notification may be hidden but the call is still required.)
+        if (Build.VERSION.SDK_INT >= 34)
+            startForeground(NOTIF, buildNotif(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else
+            @Suppress("DEPRECATION") startForeground(NOTIF, buildNotif())
         when (intent?.action) {
             ACTION_STOP -> { stopForeground(true); stopSelf(); return START_NOT_STICKY }
             else -> if (!panelShown) showPanel()

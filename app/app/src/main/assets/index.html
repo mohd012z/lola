@@ -11,13 +11,17 @@
 html,body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;height:100%;overflow:hidden}
 button{font:inherit;color:inherit}
 /* ---------- top bar ---------- */
-#top{position:fixed;top:0;left:0;right:0;z-index:60;background:var(--bg);padding:calc(10px + env(safe-area-inset-top)) 12px 10px;display:flex;align-items:center;gap:10px}
-#menuBtn{width:38px;height:38px;border:none;background:none;font-size:1.35rem;cursor:pointer;color:var(--muted);border-radius:10px;display:flex;align-items:center;justify-content:center}
+#top{position:fixed;top:0;left:0;right:0;z-index:60;background:var(--bg);padding:calc(10px + env(safe-area-inset-top)) 12px 6px;display:flex;align-items:center;gap:10px}
+#menuBtn{width:38px;height:38px;border:none;background:none;font-size:1.35rem;cursor:pointer;color:var(--muted);border-radius:10px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
 #menuBtn:active{background:var(--panel)}
-#topTitle{flex:1;min-width:0;display:flex;align-items:center;gap:7px;justify-content:center}
-#topTitle b{font-size:.98rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#topTitle .mark{width:26px;height:26px;border-radius:8px;background:#08111f;border:1px solid #1e2c44;display:flex;align-items:center;justify-content:center;font-size:.85rem;flex:0 0 auto}
-#topRight{display:flex;gap:2px;align-items:center}
+#segment{position:absolute;left:50%;transform:translateX(-50%);background:var(--panel);border-radius:999px;padding:3px;display:flex;gap:2px}
+#segment button{border:none;background:none;padding:6px 18px;border-radius:999px;font-size:.84rem;font-weight:600;color:var(--muted);cursor:pointer}
+#segment button.on{background:#4d4d4d;color:#fff}
+#topTitleTxt{position:fixed;top:calc(49px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:59;color:var(--muted);font-size:.66rem;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#topRight{margin-left:auto;display:flex;gap:2px;align-items:center;flex:0 0 auto}
+#assBtn{width:36px;height:36px;border:none;background:none;font-size:1.1rem;cursor:pointer;color:var(--muted);border-radius:10px;display:flex;align-items:center;justify-content:center}
+#assBtn:active{background:var(--panel)}
+#assBtn.on{color:var(--ok)}
 #netDot{font-size:.62rem;color:var(--muted);display:flex;align-items:center;gap:4px;margin-right:6px}
 #netDot i{width:8px;height:8px;border-radius:50%;background:var(--bad);display:inline-block}
 #netDot.on i{background:var(--ok)}
@@ -51,6 +55,7 @@ button{font:inherit;color:inherit}
 #contextBar{max-width:760px;margin:0 auto 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #contextBar .ctx{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:.72rem;color:var(--muted);cursor:pointer;display:inline-flex;gap:5px;align-items:center}
 #contextBar .ctx.on{border-color:var(--accent);color:var(--accent)}
+#contextBar .ctx.warn{border-color:var(--warn);color:var(--warn)}
 #composer{max-width:760px;margin:0 auto;display:flex;align-items:flex-end;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:28px;padding:7px 8px 7px 14px}
 #composer textarea{flex:1;border:none;background:none;color:var(--text);resize:none;font:inherit;font-size:.98rem;max-height:120px;line-height:1.35;padding:6px 0}
 #composer textarea::placeholder{color:var(--muted)}
@@ -122,6 +127,21 @@ input[type=checkbox]{accent-color:var(--accent);width:1.1rem;height:1.1rem}
 .sub{color:var(--muted);font-size:.75rem}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
+/* attach-file sheet rows */
+.attFile{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;border-radius:12px;background:var(--panel);border:1px solid var(--line);margin:7px 0;font-size:.85rem;cursor:pointer}
+.attFile:active{background:#3a3a3a}
+.attFile .sz{color:var(--muted);font-size:.72rem;flex:0 0 auto}
+/* AI assistant slide-in panel */
+#assPanel{position:fixed;top:0;right:0;bottom:0;width:min(86vw,360px);background:var(--panel2);z-index:85;transform:translateX(105%);transition:transform .22s ease;display:flex;flex-direction:column;border-left:1px solid var(--line);box-shadow:-8px 0 32px #0009}
+#assPanel.on{transform:translateX(0)}
+#assHead{padding:calc(12px + env(safe-area-inset-top)) 12px 10px;display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
+#assHead b{font-size:.92rem}
+#assHead select{margin-left:auto;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:8px;padding:5px 4px;font-size:.7rem;max-width:110px}
+#assHead button{border:none;background:none;color:var(--muted);font-size:1.05rem;cursor:pointer;padding:4px 6px}
+#assMsgs{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+#assMsgs .m .txt{font-size:.88rem}
+#assFoot{display:flex;gap:6px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);align-items:flex-end}
+#assInput{flex:1;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:18px;padding:9px 13px;font:inherit;font-size:.88rem;resize:none;max-height:100px}
 /* works segment column */
 #workCol{position:fixed;inset:0;top:64px;bottom:0;overflow-y:auto;padding:0 14px calc(14px + env(safe-area-inset-bottom));display:none}
 #workCol.on{display:block}
@@ -159,9 +179,10 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
   </div>
   <div id="topRight">
     <span id="netDot" title="network"><i></i><span id="netTxt">…</span></span>
-    <button id="topTitleTxt" style="border:none;background:none;color:var(--muted);font-size:.78rem;max-width:84px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding:4px" onclick="openDrawer()" title="active chat">New chat</button>
+    <button id="assBtn" title="AI assistant" onclick="toggleAssistant()">🧩</button>
   </div>
 </div>
+<div id="topTitleTxt">New chat</div>
 
 <!-- ================= CHAT ================= -->
 <div id="chatCol">
@@ -184,6 +205,7 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
     <div id="contextBar">
       <span class="ctx" id="ctxAgent" onclick="toggleAgent()">⚡ Agent</span>
       <span class="ctx" id="ctxModel" onclick="openSheet('sheet-plugins')">🧠 model</span>
+      <span class="ctx" id="ctxWork" onclick="seg('work')">🗂 no work</span>
       <span class="ctx" onclick="shareChat()">⇪ Share</span>
       <span class="ctx" onclick="openDrawer()">🕗 History</span>
     </div>
@@ -239,6 +261,14 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
   <div id="envChips"></div>
   <div class="sessHead">Chats</div>
   <div id="sessList"></div>
+</div>
+
+<div class="sheet" id="sheet-attach">
+  <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>📎 Attach work file</b></div>
+  <div class="sheetBody">
+    <div class="sub" style="margin-bottom:8px">Pick a file from the <b>active work</b> — its content is sent to LOLA as context for the next answer.</div>
+    <div id="attachList"></div>
+  </div>
 </div>
 
 <div class="sheet" id="sheet-models">
@@ -306,6 +336,21 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
       <h3>ℹ What this runtime is</h3>
       <div class="sub">LOLA Aigentic v0.2.2 — the portable Android runtime of the single LOLA kernel. Same protocol (lola-kernel/v1), same evidence semantics (E0–E6), same memory model (lks/v1) as web/desktop. The envelope is set by this device: imported GGUF (active model), live network (L7), the human (L8). Agent mode = planner + deterministic local executor; with no provider it degrades to labeled L0 steps. Nothing here fakes model output.</div>
     </div>
+  </div>
+</div>
+
+<!-- ================= AI ASSISTANT PANEL ================= -->
+<div id="assPanel">
+  <div id="assHead">
+    <b>🧩 AI assistant</b>
+    <select id="assProv" onchange="assBind(this.value)" title="model for this assistant"></select>
+    <button onclick="assClear()" title="clear this assistant chat">↺</button>
+    <button onclick="toggleAssistant(false)" title="close">✕</button>
+  </div>
+  <div id="assMsgs"></div>
+  <div id="assFoot">
+    <input id="assInput" placeholder="Ask the assistant…">
+    <button class="cbtn" style="background:var(--accent);color:#fff" onclick="assSend()">➤</button>
   </div>
 </div>
 
@@ -423,7 +468,7 @@ function refreshSessions(){
   (j.sessions||[]).forEach(s=>{
     const d=document.createElement('div');d.className='sess'+(s.active?' on':'');
     const t=document.createElement('div');t.className='t';
-    const b=document.createElement('b');b.textContent=s.title+(s.provider_id?' 🧩':'');
+    const b=document.createElement('b');b.textContent=s.title+(s.work_id?' 📁':'')+(s.provider_id?' 🧩':'');
     const sp=document.createElement('span');
     sp.textContent=s.messages+' msgs · '+new Date(s.created_at).toLocaleDateString();
     t.appendChild(b);t.appendChild(sp);
@@ -468,6 +513,13 @@ function bindSession(s){
   refreshSessions();
 }
 function doNewChat(){Lola.newChat('Chat');agentMode=false;syncAgent();goHome();tickImport()}
+function workChat(workId){
+  const sid=Lola.workChat(workId);
+  if(!sid){alert('Work chat: no works found');return}
+  agentMode=true;syncAgent();
+  goHome();tickImport();
+  $('statusLine').textContent='📁 Work chat started — this session is bound to the work';
+}
 function chipSend(text){try{Lola.sendChat(text,true)}catch(e){$('statusLine').textContent='⚠ '+e.message}}
 function toggleAgent(){agentMode=!agentMode;syncAgent()}
 function syncAgent(){$('ctxAgent').classList.toggle('on',agentMode)}
@@ -512,10 +564,49 @@ function renderMsgs(j){
   mm.scrollTop=mm.scrollHeight;
 }
 function attachWork(){
+  let j;try{j=JSON.parse(Lola.workFilesJson())}catch(e){alert('attach: '+e.message);return}
+  if(!j.active_work){alert('No active work. Open Work (top) → ＋ New, then add files.');return}
+  const files=j.files||[];const folders=j.folders||[];
+  if(!files.length&&!folders.length){alert('Active work \"'+j.name+'\" has no files yet. Add files or a folder reference in Work.');return}
+  $('attachSub').innerHTML='Active work: <b>'+esc(j.name)+'</b> — tap a file to attach its content to the next message.';
+  const root=$('attachList');root.innerHTML='';
+  files.forEach(f=>{
+    const d=document.createElement('div');d.className='attFile';
+    d.innerHTML='📄 '+esc(f.filename)+' <span class="sz">'+fmtBytes(f.size_bytes)+'</span>';
+    d.onclick=()=>attachFile(f);
+    root.appendChild(d);
+  });
+  folders.forEach(f=>{
+    const d=document.createElement('div');d.className='attFile';
+    d.innerHTML='📁 '+esc(f.name)+' <span class="sz">reference</span>';
+    d.onclick=()=>attachFolder(f);
+    root.appendChild(d);
+  });
+  openSheet('sheet-attach');
+}
+function attachFile(f){
   let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
-  if(!j.active_work){alert('No active work. Switch to the Work tab and create one first.');return}
-  alert('Chat context includes the files of the active work. Manage them in the Work tab.');
-  tickImport();
+  let r;try{r=JSON.parse(Lola.readFilePreview(j.active_work,f.file_id))}catch(e){alert('read: '+e.message);return}
+  if(r.error){alert(r.error);return}
+  const cap=12000;
+  let body=r.content;
+  if(body.length>cap)body=body.slice(0,cap)+'\n…(truncated — open the file in the preview for the full text)';
+  const msg='Attached file \"'+f.filename+'\" ('+fmtBytes(f.size_bytes)+(r.truncated?', truncated:':'')+'):\n\n```\n'+body+'\n```\n\n';
+  const inp=$('chatInput');
+  inp.value=(inp.value.trim()?inp.value.trim()+'\n\n':'')+msg+'Use this file to answer my next question: ';
+  inp.style.height='auto';inp.style.height=Math.min(inp.scrollHeight,120)+'px';
+  inp.focus();
+  closeSheets();
+  $('statusLine').textContent='File attached to the composer — press Send when ready';
+}
+function attachFolder(f){
+  const msg='Folder reference \"'+f.name+'\" is available in the active work (read on demand). Use agent mode (⚡) to list its contents and read specific files.\n\nAsk me about this folder: ';
+  const inp=$('chatInput');
+  inp.value=(inp.value.trim()?inp.value.trim()+'\n\n':'')+msg;
+  inp.focus();
+  agentMode=true;syncAgent();
+  closeSheets();
+  $('statusLine').textContent='Folder context attached — agent mode ON (it can list/read folder files)';
 }
 function send(){
   const t=$('chatInput').value.trim();if(!t)return;
@@ -576,9 +667,11 @@ function refreshWorks(){
       const row=document.createElement('div');row.className='row';
       const setb=document.createElement('button');setb.className='btn tiny';setb.textContent='Set active';
       setb.onclick=()=>{Lola.setActiveWork(w.id);refreshWorks()};
+      const wc=document.createElement('button');wc.className='btn primary tiny';wc.textContent='💬 Work chat';
+      wc.onclick=()=>workChat(w.id);
       const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Delete';
       del.onclick=()=>{if(confirm('Delete work '+w.name+'?')){Lola.setActiveWork(w.id);Lola.removeWork(w.id);refreshWorks()}};
-      row.appendChild(setb);row.appendChild(del);d.appendChild(row);
+      row.appendChild(setb);row.appendChild(wc);row.appendChild(del);d.appendChild(row);
     }
     (w.files||[]).forEach(f=>{
       const r=document.createElement('div');r.className='wfile';
@@ -741,6 +834,49 @@ function miniSend(){
   catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
+/* ---------- AI assistant panel (separate session + provider) ---------- */
+let assLast=-1;
+function toggleAssistant(open){
+  const p=$('assPanel');
+  if(open===undefined)open=!p.classList.contains('on');
+  p.classList.toggle('on',open);
+  $('assBtn').classList.toggle('on',open);
+  if(open){
+    let provs=[],bound=null;
+    try{const pj=JSON.parse(Lola.providersJson());provs=pj.providers;
+      const st=JSON.parse(Lola.assistantState());bound=st.provider}catch(e){}
+    const sel=$('assProv');sel.innerHTML='';
+    const d0=document.createElement('option');d0.value='';d0.textContent='(follow active)';sel.appendChild(d0);
+    provs.forEach(p2=>{const o=document.createElement('option');o.value=p2.id;o.textContent=p2.name||p2.id;sel.appendChild(o)});
+    sel.value=bound||'';
+    pollAssistant();
+  }
+}
+function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('statusLine').textContent='⚠ assistant: '+e.message}}
+function assClear(){try{Lola.assistantClear()}catch(e){}assLast=-1;pollAssistant()}
+function assSend(){
+  const t=$('assInput').value.trim();if(!t)return;
+  try{Lola.assistantChat(t);$('assInput').value='';pollAssistant()}
+  catch(e){alert('assistant: '+e.message)}
+}
+function pollAssistant(){
+  let st;try{st=JSON.parse(Lola.assistantState())}catch(e){return}
+  const msgs=st.messages||[];
+  if(msgs.length===assLast)return;
+  assLast=msgs.length;
+  const root=$('assMsgs');root.innerHTML='';
+  if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Uses the provider bound above (or the active one).<br>Its history is independent of your main chats.</div>'}
+  msgs.forEach(m=>{
+    const d=document.createElement('div');d.className='m '+(m.role==='user'?'user':'assistant');
+    if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
+    else{const x=document.createElement('div');x.className='txt';x.textContent=m.content;d.appendChild(x)}
+    root.appendChild(d);
+  });
+  root.scrollTop=root.scrollHeight;
+  $('assInput').disabled=!!st.pending;
+  $('assInput').placeholder=st.pending?'Assistant is thinking…':'Ask the assistant…';
+}
+$('assInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();assSend()}});
 /* ---------- main poll ---------- */
 function tick(){
   const j=tickImport();
@@ -756,6 +892,13 @@ function tick(){
     $('topTitleTxt').textContent=cur?cur.title:'New chat';
   }catch(e){}
   if($('drawer').classList.contains('on'))refreshSessions();
+  /* active work chip */
+  const cw=$('ctxWork');
+  if(cw){
+    if(j.active_work){cw.textContent='🗂 work';cw.classList.add('on');cw.classList.remove('warn')}
+    else{cw.textContent='🗂 no work';cw.classList.remove('on');cw.classList.add('warn')}
+  }
+  if($('assPanel').classList.contains('on'))pollAssistant();
 }
 setInterval(tick,1500);
 setInterval(overlayStateNow,4000);
