@@ -24,6 +24,14 @@ nav button{flex:1;background:none;border:none;color:var(--muted);font:inherit;fo
 nav button .ic{font-size:1.15rem}
 nav button.on{color:var(--accent)}
 .view{display:none}.view.on{display:block}
+/* chat view: pinned top bar + scrolling messages + bottom-anchored composer */
+#view-chat{display:none;flex-direction:column}
+#view-chat.on{display:flex;position:fixed;inset:0;bottom:49px;background:var(--bg);z-index:10}
+#chatTop{flex:0 0 auto;padding:8px 12px 4px}
+#chatScroll{flex:1 1 auto;overflow-y:auto;padding:4px 12px}
+#chatBottom{flex:0 0 auto;padding:6px 12px calc(8px + env(safe-area-inset-bottom))}
+#msgs{max-height:none;margin:4px 0}
+#composer{position:sticky;bottom:0}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px;margin:9px 0}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 button{border:1px solid var(--line);background:#13223c;color:var(--text);border-radius:12px;padding:9px 12px;font:inherit;cursor:pointer;font-weight:600}
@@ -81,27 +89,36 @@ input[type=checkbox]{accent-color:var(--accent);width:1.1rem;height:1.1rem}
 
 <!-- ================= CHAT ================= -->
 <div class="view on" id="view-chat">
-  <div class="card">
-    <div id="sessionBar">
-      <select id="sessionSelect" onchange="openSession(this.value)"></select>
-      <select id="sessionProvider" onchange="bindSessionProvider(this.value)" title="Model for this chat (blank = active provider)"></select>
-      <button class="tiny" onclick="newChat()">＋ New chat</button>
-      <button class="tiny ghost" title="Share this chat via system share sheet" onclick="shareChat()">⇪ Share</button>
-      <button class="tiny ghost" onclick="renameSession()">✎</button>
-      <button class="tiny danger" onclick="deleteSession()">🗑</button>
+  <div id="chatTop">
+    <div class="card" style="margin:0">
+      <div id="sessionBar" style="margin:2px 0">
+        <select id="sessionSelect" onchange="openSession(this.value)"></select>
+        <select id="sessionProvider" onchange="bindSessionProvider(this.value)" title="Model for this chat (blank = active provider)"></select>
+        <button class="tiny" onclick="newChat()">＋ New chat</button>
+        <button class="tiny ghost" title="Share this chat via system share sheet" onclick="shareChat()">⇪ Share</button>
+        <button class="tiny ghost" onclick="renameSession()">✎</button>
+        <button class="tiny danger" onclick="deleteSession()">🗑</button>
+      </div>
+      <div id="attachChips"></div>
     </div>
-    <div id="attachChips"></div>
+  </div>
+  <div id="chatScroll">
     <div id="msgs"></div>
     <div id="statusLine"></div>
-    <div id="agentRow">
-      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="agentMode"> Agent mode (autonomous steps)</label>
+  </div>
+  <div id="chatBottom">
+    <div class="card" style="margin:0;padding:9px 10px">
+      <div id="agentRow" style="margin:0 0 5px">
+        <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="agentMode"> Agent mode (autonomous steps)</label>
+        <span class="sub" style="margin-left:8px">🎤 = voice (on-device STT, sent as your message)</span>
+      </div>
+      <div id="composer">
+        <button class="ghost" title="Attach a work file" onclick="attachWork()">📎</button>
+        <textarea id="chatInput" rows="1" placeholder="Message LOLA…"></textarea>
+        <button id="micBtn" class="ghost" title="Voice chat" onclick="toggleVoice()">🎤</button>
+        <button class="primary" onclick="send()">Send ➤</button>
+      </div>
     </div>
-    <div id="composer">
-      <button class="ghost" title="Attach a work file" onclick="attachWork()">📎</button>
-      <textarea id="chatInput" rows="1" placeholder="Message LOLA…"></textarea>
-      <button class="primary" onclick="send()">Send ➤</button>
-    </div>
-    <div class="sub" style="margin-top:6px">📎 attaches a file from the active work as context. Honest contract: without an enabled provider, replies are labeled L0 status — never faked model output.</div>
   </div>
 </div>
 
@@ -154,7 +171,7 @@ input[type=checkbox]{accent-color:var(--accent);width:1.1rem;height:1.1rem}
   </div>
   <div class="card">
     <b>ℹ What this runtime is</b>
-    <div class="sub" style="margin-top:7px">LOLA Aigentic v0.2 — the portable Android runtime of the single LOLA kernel.
+    <div class="sub" style="margin-top:7px">LOLA Aigentic v0.2.1 — the portable Android runtime of the single LOLA kernel.
 Same protocol (lola-kernel/v1), same evidence semantics (E0-E6), same memory model (lks/v1) as web/desktop.
 The capability envelope is set by this device: imported GGUF (active model), live network (L7), and the human (L8).
 Agent mode = L7 planner + deterministic local executor; with no provider it degrades to labeled L0 steps. Nothing here fakes model output.</div>
@@ -323,6 +340,7 @@ function renderMsgs(j){
     root.appendChild(d);
   });
   root.scrollTop=root.scrollHeight;
+  scrollChatBottom();
   renderAttachChips(activeWork);
   /* mini panel mirror */
   const mm=$('miniMsgs');mm.innerHTML='';
@@ -353,9 +371,11 @@ function attachWork(){
 function send(){
   const t=$('chatInput').value.trim();if(!t)return;
   const agent=$('agentMode').checked;
-  Lola.sendChat(t,agent);
-  $('chatInput').value='';
-  const j=JSON.parse(Lola.chatState());renderMsgs(j);
+  try{
+    Lola.sendChat(t,agent);
+    $('chatInput').value='';
+    const j=JSON.parse(Lola.chatState());renderMsgs(j);
+  }catch(e){ $('statusLine').textContent='\u26a0 send failed: '+(e&&e.message?e.message:e); }
 }
 $('chatInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});
 function newChat(){
@@ -483,11 +503,30 @@ $('miniBubble').addEventListener('click',()=>toggleMini());
   try{const pos=localStorage.getItem('lolaMiniPos');if(pos){const[x,y]=pos.split('|');if(x&&y){b.style.left=x;b.style.top=y;b.style.right='auto';b.style.bottom='auto'}}}catch(e){}
   try{if(localStorage.getItem('lolaMini')==='1')toggleMini(true)}catch(e){}
 })();
+/* Feature: voice chat (on-device STT -> auto-sent message) */
+function toggleVoice(){
+  try{
+    const v=JSON.parse(Lola.voiceState());
+    if(v.listening){Lola.stopVoiceInput();return}
+    Lola.startVoiceInput();
+  }catch(e){$('statusLine').textContent='\u26a0 voice: '+(e&&e.message?e.message:e)}
+}
+function pollVoice(){
+  try{
+    const v=JSON.parse(Lola.voiceState());
+    const b=$('micBtn');
+    if(b){b.textContent=v.listening?'⏹':'\ud83c\udf99\ufe0f';b.style.borderColor=v.listening?'var(--bad)':'';b.style.color=v.listening?'var(--bad)':''}
+  }catch(e){}
+}
+setInterval(pollVoice,700);
+function scrollChatBottom(){const s=$('chatScroll');if(s)s.scrollTop=s.scrollHeight}
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
-  Lola.sendChat(t,$('agentMode').checked);
-  $('miniInput').value='';
-  tickImport();
+  try{
+    Lola.sendChat(t,$('agentMode').checked);
+    $('miniInput').value='';
+    tickImport();
+  }catch(e){ $('statusLine').textContent='\u26a0 send failed: '+(e&&e.message?e.message:e); }
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
 /* ---------- main poll ---------- */

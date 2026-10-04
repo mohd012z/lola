@@ -9,10 +9,14 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -90,6 +94,10 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? -> if (uri != null) ui { importFolderToWork(uri) } }
 
+    private val micPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok -> if (ok) beginVoiceListening() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Branded splash: identifies LOLA on launch (system splash API 31+;
@@ -132,6 +140,7 @@ class MainActivity : AppCompatActivity() {
     private fun registerThermal() { /* pressureLevel() polls the OS directly */ }
 
     override fun onDestroy() {
+        runCatching { speechRecognizer?.destroy() }
         tts?.shutdown()
         super.onDestroy()
     }
@@ -355,13 +364,60 @@ class MainActivity : AppCompatActivity() {
         return sid
     }
 
+    // -- voice chat (on-device STT; transcript is sent as a normal message) ---
+
+    private val speechRecognizer: SpeechRecognizer? by lazy {
+        if (SpeechRecognizer.isRecognitionAvailable(this))
+            SpeechRecognizer.createSpeechRecognizer(this) else null
+    }
+    private var voiceListening = false
+
+    private fun beginVoiceListening() {
+        if (voiceListening) return
+        val sr = speechRecognizer ?: run {
+            toast("Voice input unavailable on this device")
+            return
+        }
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() { ui { toast("Voice input ended") } }
+            override fun onError(error: Int) {
+                voiceListening = false
+                ui { toast("Voice error (code $error)") }
+            }
+            override fun onResults(results: Bundle?) {
+                voiceListening = false
+                val text = results
+                    ?.getStringArrayList(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+                    ?.trim()
+                    ?: ""
+                if (text.isNotEmpty()) runChat(text, false)
+                else ui { toast("No speech detected") }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        voiceListening = true
+        ui { toast("Listening… speak now") }
+        sr.startListening(intent)
+    }
+
     private fun workContext(): String {
         val w = worksStore.works().firstOrNull { it["id"] == activeWork } ?: return "no active work"
         val files = (w["files"] as List<WorkFile>).joinToString(", ") { it.filename }
         return "work \"${w["name"]}\" with files: ${files.ifEmpty { "(none)" }}"
     }
 
-    private fun sendChat(text: String, useAgent: Boolean) {
+    private fun runChat(text: String, useAgent: Boolean) {
         if (chatPending) return
         val msg = text.trim()
         if (msg.isEmpty()) return
@@ -645,7 +701,7 @@ class MainActivity : AppCompatActivity() {
         // -- chat (multi-session) --------------------------------------------------
 
         @android.webkit.JavascriptInterface
-        fun sendChat(text: String, useAgent: Boolean) { sendChat(text, useAgent) }
+        fun sendChat(text: String, useAgent: Boolean) { runChat(text, useAgent) }
 
         @android.webkit.JavascriptInterface
         fun newChat(title: String): String {
@@ -693,6 +749,31 @@ class MainActivity : AppCompatActivity() {
             return runCatching {
                 chatSessions.bindProvider(sid, providerId.ifBlank { null })
             }.isSuccess
+        }
+
+        /** Feature: voice chat — on-device speech recognition; the transcript
+         *  is sent as a normal (L0/L7) message. Requires RECORD_AUDIO. */
+        fun startVoiceInput(): Boolean {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+                beginVoiceListening()
+                return true
+            }
+            micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            return true
+        }
+
+        /** Stop a listening voice session (user tapped the mic again). */
+        fun stopVoiceInput() {
+            voiceListening = false
+            runCatching { speechRecognizer?.stopListening() }
+        }
+
+        /** Pollable voice state (drives the mic button UI). */
+        fun voiceState(): String {
+            val sr = speechRecognizer
+            return JSONObject().put("listening", voiceListening && sr != null)
+                .put("available", sr != null).toString()
         }
 
         /** Feature: share chat — export the active session to the Android
