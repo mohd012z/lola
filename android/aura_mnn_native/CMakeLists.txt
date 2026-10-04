@@ -34,14 +34,22 @@ if(AURA_MNN_ENABLE_REAL)
   set(MNN_OPENCL OFF CACHE BOOL "" FORCE)
   add_subdirectory(${AURA_MNN_SOURCE_DIR} ${CMAKE_BINARY_DIR}/mnn)
 
-  # Audited MNN 3.6.1 creates target `diffusion` (not `MNN_Diffusion`) when
-  # MNN_BUILD_DIFFUSION + MNN_BUILD_OPENCV + MNN_IMGCODECS are enabled.
   if(NOT TARGET diffusion)
     message(FATAL_ERROR "Pinned MNN did not expose required diffusion target")
   endif()
   if(NOT TARGET MNN)
     message(FATAL_ERROR "Pinned MNN did not expose required MNN target")
   endif()
+
+  # MNN 3.6.1's diffusion CMake uses CMAKE_SOURCE_DIR/tools/cv/include. Because
+  # MNN is embedded as a subdirectory here, CMAKE_SOURCE_DIR points at AURA,
+  # not the pinned MNN checkout. Bind the target to the audited source root so
+  # <cv/cv.hpp> resolves without copying or patching upstream source.
+  if(NOT EXISTS "${AURA_MNN_SOURCE_DIR}/tools/cv/include/cv/cv.hpp")
+    message(FATAL_ERROR "Pinned MNN cv include root is missing cv/cv.hpp")
+  endif()
+  target_include_directories(diffusion PRIVATE
+    ${AURA_MNN_SOURCE_DIR}/tools/cv/include)
 
   add_library(aura_mnn_native SHARED src/aura_mnn_cpu_adapter.cpp)
   target_include_directories(aura_mnn_native PRIVATE
