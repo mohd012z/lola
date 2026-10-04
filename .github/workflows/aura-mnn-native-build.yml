@@ -7,6 +7,13 @@ on:
       - 'android/aura_mnn_native/**'
       - 'android/aura_native/**'
       - '.github/workflows/aura-mnn-native-build.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'android/aura_mnn_native/**'
+      - 'android/aura_native/**'
+      - '.github/workflows/aura-mnn-native-build.yml'
 
 permissions:
   contents: read
