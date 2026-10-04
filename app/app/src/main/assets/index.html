@@ -11,12 +11,12 @@
 html,body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;height:100%;overflow:hidden}
 button{font:inherit;color:inherit}
 /* ---------- top bar ---------- */
-#top{position:fixed;top:0;left:0;right:0;z-index:60;background:var(--bg);padding:calc(8px + env(safe-area-inset-top)) 12px 8px;display:flex;align-items:center;gap:10px}
+#top{position:fixed;top:0;left:0;right:0;z-index:60;background:var(--bg);padding:calc(10px + env(safe-area-inset-top)) 12px 10px;display:flex;align-items:center;gap:10px}
 #menuBtn{width:38px;height:38px;border:none;background:none;font-size:1.35rem;cursor:pointer;color:var(--muted);border-radius:10px;display:flex;align-items:center;justify-content:center}
 #menuBtn:active{background:var(--panel)}
-#segment{flex:1;background:var(--panel);border-radius:999px;padding:3px;display:flex;max-width:300px;margin:0 auto}
-#segment button{flex:1;border:none;background:none;padding:6px 0;border-radius:999px;font-size:.82rem;font-weight:600;color:var(--muted);cursor:pointer}
-#segment button.on{background:#4d4d4d;color:#fff}
+#topTitle{flex:1;min-width:0;display:flex;align-items:center;gap:7px;justify-content:center}
+#topTitle b{font-size:.98rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#topTitle .mark{width:26px;height:26px;border-radius:8px;background:#08111f;border:1px solid #1e2c44;display:flex;align-items:center;justify-content:center;font-size:.85rem;flex:0 0 auto}
 #topRight{display:flex;gap:2px;align-items:center}
 #netDot{font-size:.62rem;color:var(--muted);display:flex;align-items:center;gap:4px;margin-right:6px}
 #netDot i{width:8px;height:8px;border-radius:50%;background:var(--bad);display:inline-block}
@@ -59,12 +59,6 @@ button{font:inherit;color:inherit}
 .cbtn.listening{color:var(--bad)}
 #sendBtn{background:var(--accent);color:#fff;font-size:1.1rem}
 #statusLine{max-width:760px;margin:6px auto 0;font-size:.74rem;color:var(--muted);min-height:1em;padding:0 4px}
-/* ---------- bottom nav ---------- */
-nav{position:fixed;left:0;right:0;bottom:0;z-index:55;background:var(--bg);border-top:1px solid var(--line);display:flex;padding:6px 0 calc(6px + env(safe-area-inset-bottom))}
-nav button{flex:1;background:none;border:none;color:var(--muted);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:.62rem;padding:6px 0 4px;position:relative}
-nav button .ic{font-size:1.3rem}
-nav button.on{color:#fff}
-nav button.on .pill{position:absolute;inset:2px 8px;background:var(--panel);border-radius:14px;z-index:-1}
 /* ---------- drawer ---------- */
 #scrim{position:fixed;inset:0;background:#000a;z-index:80;display:none}
 #scrim.on{display:block}
@@ -77,6 +71,12 @@ nav button.on .pill{position:absolute;inset:2px 8px;background:var(--panel);bord
 #drawerClose{margin-left:auto;border:none;background:none;color:var(--muted);font-size:1.2rem;cursor:pointer;padding:4px}
 #newChatBtn{margin:4px 14px 10px;background:var(--accent);border:none;color:#fff;border-radius:14px;padding:11px;font-weight:700;cursor:pointer;font-size:.9rem}
 #newChatBtn:active{background:var(--accent2)}
+#drawerNav{padding:0 8px 8px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.navItem{display:flex;align-items:center;gap:10px;padding:10px 10px;border-radius:12px;cursor:pointer;font-size:.9rem;color:var(--text)}
+.navItem:active{background:var(--panel)}
+.navItem .ic{font-size:1.05rem;width:24px;text-align:center}
+.navItem span.chev{margin-left:auto;color:var(--muted);font-size:.8rem}
+.sessHead{padding:6px 10px 4px;font-size:.66rem;font-weight:700;letter-spacing:.8px;color:var(--muted);text-transform:uppercase}
 #provRow{margin:0 14px 10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;font-size:.78rem;display:flex;gap:8px;align-items:center}
 #provRow select{flex:1;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:8px;padding:6px;font:inherit;font-size:.78rem}
 #sessList{flex:1;overflow-y:auto;padding:2px 8px 10px}
@@ -88,9 +88,6 @@ nav button.on .pill{position:absolute;inset:2px 8px;background:var(--panel);bord
 .sess .acts{display:flex;gap:2px}
 .sess .acts button{border:none;background:none;color:var(--muted);cursor:pointer;font-size:.85rem;padding:4px;border-radius:8px}
 .sess .acts button:active{background:#3a3a3a}
-#drawerFoot{border-top:1px solid var(--line);padding:8px 14px calc(10px + env(safe-area-inset-bottom))}
-#drawerFoot .drow{display:flex;justify-content:space-between;align-items:center;padding:9px 4px;font-size:.85rem;cursor:pointer;border-radius:10px}
-#drawerFoot .drow:active{background:var(--panel)}
 #envChips{display:flex;flex-wrap:wrap;gap:3px;margin:2px 14px 6px}
 .chip{display:inline-block;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:.64rem;color:var(--muted)}
 .chip.ok{border-color:#1f4a3a;color:var(--ok)}
@@ -125,10 +122,6 @@ input[type=checkbox]{accent-color:var(--accent);width:1.1rem;height:1.1rem}
 .sub{color:var(--muted);font-size:.75rem}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
-/* works segment view */
-#workCol{position:fixed;inset:0;top:64px;bottom:0;overflow-y:auto;padding:10px 14px calc(14px + env(safe-area-inset-bottom));display:none}
-#workCol.on{display:block}
-#workCol .inner{max-width:760px;margin:0 auto}
 /* ---------- preview modal (code / HTML viewer) ---------- */
 #previewModal{position:fixed;inset:0;z-index:95;background:#000c;display:none;flex-direction:column}
 #previewModal.on{display:flex}
@@ -138,7 +131,7 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 #previewBody pre{margin:0;padding:14px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#d6e2f0;white-space:pre-wrap;word-break:break-word}
 #previewBody iframe{border:none;width:100%;height:100%;background:#fff}
 /* ---------- mini chat overlay ---------- */
-#miniBubble{position:fixed;right:14px;bottom:96px;width:50px;height:50px;border-radius:50%;background:var(--accent);color:#fff;font-size:1.35rem;display:flex;align-items:center;justify-content:center;z-index:90;cursor:grab;user-select:none;touch-action:none;box-shadow:0 4px 16px #0009}
+#miniBubble{position:fixed;right:14px;bottom:118px;width:50px;height:50px;border-radius:50%;background:var(--accent);color:#fff;font-size:1.35rem;display:flex;align-items:center;justify-content:center;z-index:90;cursor:grab;user-select:none;touch-action:none;box-shadow:0 4px 16px #0009}
 #miniPanel{position:fixed;right:10px;bottom:150px;width:min(88vw,380px);max-height:58vh;display:none;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:18px;z-index:91;box-shadow:0 8px 32px #000c;overflow:hidden}
 #miniPanel.on{display:flex}
 #miniHead{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);font-size:.82rem;font-weight:700}
@@ -155,14 +148,10 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 
 <!-- ================= TOP BAR ================= -->
 <div id="top">
-  <button id="menuBtn" title="Chats" onclick="openDrawer()">☰</button>
-  <div id="segment">
-    <button id="segChat" class="on" onclick="seg('chat')">Chat</button>
-    <button id="segWork" onclick="seg('work')">Work</button>
-  </div>
+  <button id="menuBtn" title="Menu" onclick="openDrawer()">☰</button>
+  <div id="topTitle"><span class="mark">🤖</span><b id="topTitleTxt">New chat</b></div>
   <div id="topRight">
     <span id="netDot" title="network"><i></i><span id="netTxt">…</span></span>
-    <button id="menuBtn2" title="History" onclick="openDrawer()">🕓</button>
   </div>
 </div>
 
@@ -200,9 +189,10 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
   </div>
 </div>
 
-<!-- ================= WORK SEGMENT ================= -->
-<div id="workCol">
-  <div class="inner">
+<!-- ================= SHEETS ================= -->
+<div class="sheet" id="sheet-works">
+  <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>🗂 Works</b></div>
+  <div class="sheetBody">
     <div class="card" style="display:flex;justify-content:space-between;align-items:center">
       <div><h3 style="margin:0">🗂 Works</h3><div class="sub">Named file workspaces — folders stay references, files are read on demand</div></div>
       <button class="btn primary" onclick="createWork()">＋ New</button>
@@ -219,7 +209,7 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
   </div>
 </div>
 
-<!-- ================= DRAWER ================= -->
+<!-- ================= DRAWER (nav hub) ================= -->
 <div id="scrim" onclick="closeDrawer()"></div>
 <div id="drawer">
   <div id="drawerHead">
@@ -228,20 +218,21 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
     <button id="drawerClose" onclick="closeDrawer()">✕</button>
   </div>
   <button id="newChatBtn" onclick="doNewChat()">＋ New chat</button>
+  <div id="drawerNav">
+    <div class="navItem" onclick="navTo('works')"><span class="ic">🗂</span>Works<span class="chev">›</span></div>
+    <div class="navItem" onclick="navTo('models')"><span class="ic">🧠</span>Model store (GGUF)<span class="chev">›</span></div>
+    <div class="navItem" onclick="navTo('plugins')"><span class="ic">🔌</span>Plugins (providers)<span class="chev">›</span></div>
+    <div class="navItem" onclick="navTo('settings')"><span class="ic">⚙</span>Display &amp; assistant<span class="chev">›</span></div>
+  </div>
   <div id="provRow">
     <span>🌐</span>
     <select id="globalProv" onchange="setGlobalProvider(this.value)" title="Default model for new chats"></select>
   </div>
   <div id="envChips"></div>
+  <div class="sessHead">Chats</div>
   <div id="sessList"></div>
-  <div id="drawerFoot">
-    <div class="drow" onclick="openSheet('sheet-models')">🧠 Model store (GGUF)<span>›</span></div>
-    <div class="drow" onclick="openSheet('sheet-plugins')">🔌 Plugins (providers)<span>›</span></div>
-    <div class="drow" onclick="openSheet('sheet-settings')">⚙ Display &amp; assistant<span>›</span></div>
-  </div>
 </div>
 
-<!-- ================= SHEETS ================= -->
 <div class="sheet" id="sheet-models">
   <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>🧠 Model Store (GGUF)</b><span class="sub" id="modelCount" style="margin-left:auto"></span></div>
   <div class="sheetBody">
@@ -301,15 +292,6 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
   </div>
 </div>
 
-<!-- ================= NAV ================= -->
-<nav>
-  <button class="on" data-v="chat" onclick="navGo('chat')"><span class="pill"></span><span class="ic">💬</span>New</button>
-  <button data-v="hist" onclick="openDrawer()"><span class="pill"></span><span class="ic">🕓</span>Chats</button>
-  <button data-v="more" onclick="openSheet('sheet-models')"><span class="pill"></span><span class="ic">🧠</span>Models</button>
-  <button data-v="plug" onclick="openSheet('sheet-plugins')"><span class="pill"></span><span class="ic">🔌</span>Plugins</button>
-  <button data-v="set" onclick="openSheet('sheet-settings')"><span class="pill"></span><span class="ic">⚙</span>Settings</button>
-</nav>
-
 <!-- ================= PREVIEW MODAL ================= -->
 <div id="previewModal">
   <div id="previewHead">
@@ -339,24 +321,20 @@ function fmtBytes(n){if(n>=1073741824)return(n/1073741824).toFixed(2)+' GB';if(n
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 let agentMode=false;
 let previewText='';
-/* ---------- segment (Chat | Work) ---------- */
-function seg(v){
-  $('segChat').classList.toggle('on',v==='chat');
-  $('segWork').classList.toggle('on',v==='work');
-  $('chatCol').style.display=v==='chat'?'flex':'none';
-  $('workCol').classList.toggle('on',v==='work');
-  if(v==='work')refreshWorks();
+/* ---------- drawer navigation hub ---------- */
+function navTo(target){
+  if(target==='works')openSheet('sheet-works');
+  else if(target==='models')openSheet('sheet-models');
+  else if(target==='plugins')openSheet('sheet-plugins');
+  else if(target==='settings')openSheet('sheet-settings');
 }
-function navGo(v){
-  document.querySelectorAll('nav button').forEach(e=>e.classList.toggle('on',e.dataset.v===v));
-  if(v==='chat')seg('chat');
-}
+function goHome(){closeSheets();closeDrawer()}
 /* ---------- drawer ---------- */
 function openDrawer(){$('drawer').classList.add('on');$('scrim').classList.add('on');refreshSessions();refreshEnvelope()}
 function closeDrawer(){$('drawer').classList.remove('on');$('scrim').classList.remove('on')}
 /* ---------- sheets ---------- */
 function openSheet(id){closeDrawer();document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'));$(id).classList.add('on');
-  if(id==='sheet-models')refreshModels();if(id==='sheet-plugins')refreshProviders();if(id==='sheet-settings')loadPrefs()}
+  if(id==='sheet-models')refreshModels();if(id==='sheet-plugins')refreshProviders();if(id==='sheet-settings')loadPrefs();if(id==='sheet-works')refreshWorks()}
 function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'))}
 /* ---------- envelope ---------- */
 function refreshEnvelope(){
@@ -436,7 +414,7 @@ function refreshSessions(){
     dl.onclick=e=>{e.stopPropagation();if(confirm('Delete this chat?')){Lola.deleteSession(s.id);refreshSessions();tickImport()}};
     acts.appendChild(bd);acts.appendChild(rn);acts.appendChild(sh);acts.appendChild(dl);
     d.appendChild(t);d.appendChild(acts);
-    d.onclick=()=>{Lola.openSession(s.id);closeDrawer();seg('chat');tickImport()};
+    d.onclick=()=>{Lola.openSession(s.id);goHome();tickImport()};
     root.appendChild(d);
   });
   const gp=$('globalProv');
@@ -461,7 +439,7 @@ function bindSession(s){
   Lola.bindProviderForSession(pid||'');
   refreshSessions();
 }
-function doNewChat(){Lola.newChat('Chat');agentMode=false;syncAgent();closeDrawer();seg('chat');tickImport()}
+function doNewChat(){Lola.newChat('Chat');agentMode=false;syncAgent();goHome();tickImport()}
 function chipSend(text){try{Lola.sendChat(text,true)}catch(e){$('statusLine').textContent='⚠ '+e.message}}
 function toggleAgent(){agentMode=!agentMode;syncAgent()}
 function syncAgent(){$('ctxAgent').classList.toggle('on',agentMode)}
@@ -719,7 +697,13 @@ function tick(){
   refreshEnvelope();
   if($('sheet-models').classList.contains('on'))refreshModels();
   if($('sheet-plugins').classList.contains('on'))refreshProviders();
-  if($('workCol').classList.contains('on'))refreshWorks();
+  if($('sheet-works').classList.contains('on'))refreshWorks();
+  /* top bar: show active chat title */
+  try{
+    const sj=JSON.parse(Lola.sessionsJson());
+    const cur=(sj.sessions||[]).find(s=>s.id===j.active_session);
+    $('topTitleTxt').textContent=cur?cur.title:'New chat';
+  }catch(e){}
   if($('drawer').classList.contains('on'))refreshSessions();
 }
 setInterval(tick,1500);
