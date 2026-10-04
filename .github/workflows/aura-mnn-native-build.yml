@@ -1,0 +1,65 @@
+name: AURA MNN Native Build Proof
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'android/aura_mnn_native/**'
+      - '.github/workflows/aura-mnn-native-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android-arm64-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout audited MNN 3.6.1 source
+        uses: actions/checkout@v4
+        with:
+          repository: alibaba/MNN
+          ref: d407447ed56c4121a11ccbd266dc184ca1ead0c2
+          path: _deps/MNN
+          submodules: recursive
+
+      - name: Verify MNN revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          observed="$(git -C _deps/MNN rev-parse HEAD)"
+          expected="d407447ed56c4121a11ccbd266dc184ca1ead0c2"
+          test "$observed" = "$expected"
+
+      - name: Configure Android arm64 real adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S android/aura_mnn_native -B build/aura-mnn \
+            -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DAURA_MNN_ENABLE_REAL=ON \
+            -DAURA_MNN_SOURCE_DIR="$GITHUB_WORKSPACE/_deps/MNN" \
+            -DAURA_MNN_SOURCE_COMMIT=d407447ed56c4121a11ccbd266dc184ca1ead0c2
+
+      - name: Compile and link aura_mnn_native
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build/aura-mnn --target aura_mnn_native --parallel 2
+
+      - name: Verify exported AURA ABI symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+          so="$(find build/aura-mnn -name 'libaura_mnn_native.so' -type f | head -n1)"
+          test -n "$so"
+          nm_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$nm_bin" -D --defined-only "$so" | tee build/aura-mnn/aura-symbols.txt
+          for symbol in aura_mnn_create aura_mnn_generate aura_mnn_cancel aura_mnn_destroy aura_mnn_runtime_version; do
+            grep -q " $symbol$" build/aura-mnn/aura-symbols.txt
+          done
