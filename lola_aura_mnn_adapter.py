@@ -1,13 +1,12 @@
-"""Benchmark-only MNN text-to-image adapter for AURA."""
+"""Thin MNN execution adapter. Artifact validity remains ProviderRuntime authority."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 import tempfile
-from typing import Callable
 
-from lola_aura_engine_probe import ProbeResult, benchmark_admitted
 from lola_aura_mnn_bridge import BridgeResult, MNNBridge
+from lola_aura_provider import ProviderResult
 
 
 @dataclass(frozen=True)
@@ -35,52 +34,38 @@ class MNNGenerationRequest:
             raise ValueError("unsupported output format")
 
 
-@dataclass(frozen=True)
-class MNNGenerationOutcome:
-    success: bool
-    output_path: str = ""
-    elapsed_ms: int = 0
-    diagnostic: str = ""
-
-
 class MNNTextToImageAdapter:
-    def __init__(self, bridge: MNNBridge, output_root: str,
-                 validator: Callable[[str], bool]) -> None:
+    """Executes MNN and returns ProviderResult; it never validates image semantics."""
+
+    def __init__(self, bridge: MNNBridge, output_root: str) -> None:
         self.bridge = bridge
         self.output_root = Path(output_root).resolve()
-        self.validator = validator
         self.output_root.mkdir(parents=True, exist_ok=True)
 
-    def generate_benchmark(self, request: MNNGenerationRequest,
-                           probe: ProbeResult, *, benchmark_mode: bool) -> MNNGenerationOutcome:
-        if not benchmark_mode:
-            return MNNGenerationOutcome(False, diagnostic="benchmark_mode_required")
-        if not benchmark_admitted(probe):
-            return MNNGenerationOutcome(False, diagnostic="probe_not_admitted")
+    def generate_provider_result(self, request: MNNGenerationRequest, *, provider_id: str,
+                                 capability: str) -> ProviderResult:
         suffix = "." + request.output_format.lower()
         with tempfile.NamedTemporaryFile(prefix="mnn-", suffix=suffix,
                                          dir=self.output_root, delete=False) as tmp:
             output = Path(tmp.name).resolve()
-        # Empty placeholder must not count as output.
         output.unlink(missing_ok=True)
         result: BridgeResult = self.bridge.generate(request, output)
         if not result.success:
-            return MNNGenerationOutcome(False, elapsed_ms=result.elapsed_ms,
-                                        diagnostic=result.diagnostic[:2048])
+            raise RuntimeError("mnn_bridge_failed:" + result.diagnostic[:256])
         returned = Path(result.output_path).resolve()
         try:
             returned.relative_to(self.output_root)
-        except ValueError:
-            return MNNGenerationOutcome(False, elapsed_ms=result.elapsed_ms,
-                                        diagnostic="foreign_output_path")
-        if returned != output or not output.is_file():
-            return MNNGenerationOutcome(False, elapsed_ms=result.elapsed_ms,
-                                        diagnostic="missing_or_unexpected_output")
-        try:
-            valid = bool(self.validator(str(output)))
-        except Exception:
-            valid = False
-        if not valid:
-            return MNNGenerationOutcome(False, elapsed_ms=result.elapsed_ms,
-                                        diagnostic="artifact_validation_failed")
-        return MNNGenerationOutcome(True, str(output), result.elapsed_ms, "validated")
+        except ValueError as exc:
+            raise RuntimeError("mnn_foreign_output_path") from exc
+        if returned != output or not output.is_file() or output.is_symlink():
+            raise RuntimeError("mnn_missing_or_unexpected_output")
+        payload = output.read_bytes()
+        media_type = {"png": "image/png", "webp": "image/webp"}[request.output_format.lower()]
+        return ProviderResult(
+            provider_id=str(provider_id),
+            capability=str(capability),
+            media_type=media_type,
+            payload=payload,
+            metadata={"engine": "mnn", "elapsed_ms": result.elapsed_ms, "benchmark": True},
+            diagnostics={"bridge": result.diagnostic[:2048]},
+        )
