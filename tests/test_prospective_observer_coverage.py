@@ -41,7 +41,10 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
             result["production_workflows"],
             [
                 "AURA MNN Native Build Proof",
+                "Groq Token Check",
+                "Hugging Face Token Check",
                 "LLM Guardrail CI",
+                "LOLA V3 R1 Verification",
                 "Lola Bot Health",
                 "Lola Code Doctor",
                 "Toolchain smoke check",
