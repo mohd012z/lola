@@ -109,12 +109,15 @@ def render_flow(
     external_ai_used: bool,
     evidence_count: int,
     current_uncertainty: str,
+    minima_facts: Mapping[str, Any] | None = None,
 ) -> str:
     """Safe operational trace: actions, sources, states, decisions.
 
     Never raw chain-of-thought — only the steps and their status,
-    whether external AI has been used, how much evidence there is, and
-    the current uncertainty.
+    whether external AI has been used, how much evidence there is, and the
+    current uncertainty. ``minima_facts`` (optional) is the MINIMA shadow
+    routing decision: selected M-level, reason code, rejected lower levels —
+    safe facts only, never hidden reasoning. Omitted => output unchanged.
     """
     lines = [f"TASK #{task_id}", ""]
     for step in trace:
@@ -130,4 +133,16 @@ def render_flow(
     lines.append("")
     lines.append("Current uncertainty:")
     lines.append(current_uncertainty)
+    if minima_facts is not None:
+        lines.append("")
+        lines.append("MINIMA routing (shadow — observation only):")
+        sel = minima_facts.get("selected")
+        if sel:
+            lines.append(f"selected: M-level {sel} ({minima_facts.get('reason_code', '')})")
+            rej = minima_facts.get("rejected_lower_levels") or []
+            if rej:
+                lines.append("rejected lower levels: " + ", ".join(rej))
+        else:
+            lines.append(f"selected: none ({minima_facts.get('reason_code', 'NO_ELIGIBLE_ROUTE')})")
+        lines.append("note: execution path unchanged in shadow mode")
     return "\n".join(lines)

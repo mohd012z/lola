@@ -33,6 +33,7 @@ _MODULES = (
     "lola_gguf",
     "lola_capability_envelope",
     "lola_preferences",
+    "lola_minima", "lola_minima_metrics", "lola_minima_shadow",
 )
 
 

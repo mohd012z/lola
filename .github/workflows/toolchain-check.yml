@@ -143,6 +143,9 @@ jobs:
             lola_gguf.py \
             lola_capability_envelope.py \
             lola_preferences.py \
+            lola_minima.py \
+            lola_minima_metrics.py \
+            lola_minima_shadow.py \
             analyze-apk.py \
             lola_mobile.py \
             lola_library.py \

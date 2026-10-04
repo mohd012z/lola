@@ -60,6 +60,7 @@ def run_cognitive_loop(input: Mapping[str, Any], *, task_id: str = "loop") -> di
         external_ai_used=external_ai_used,
         evidence_count=len(report.evidence_ids),
         current_uncertainty=uncertainty,
+        minima_facts=input.get("minima_facts"),
     )
     out = {
         "report": _jsonable(dataclasses.asdict(report)),
