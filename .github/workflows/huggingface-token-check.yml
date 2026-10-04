@@ -1,0 +1,36 @@
+name: Hugging Face Token Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check HF_TOKEN is configured
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::HF_TOKEN is not configured in GitHub Actions secrets"
+            exit 1
+          fi
+          echo "HF_TOKEN is configured"
+
+      - name: Validate Hugging Face authentication
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          status="$(curl --silent --show-error --output /tmp/hf-whoami.json --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${HF_TOKEN}" \
+            https://huggingface.co/api/whoami-v2)"
+
+          if [ "$status" != "200" ]; then
+            echo "::error::Hugging Face authentication failed (HTTP ${status})"
+            exit 1
+          fi
+
+          echo "Hugging Face authentication OK"
