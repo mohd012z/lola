@@ -76,8 +76,8 @@ class ChatRunner(
                 reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no " +
                     "local GGUF inference engine (deferred). Add one in the drawer → Plugins: Ollama " +
                     "(http://<host>:11434/v1), a llama.cpp server (http://<host>:8080/v1), GitHub Copilot " +
-                    "API, or any OpenAI-compatible endpoint. Your message is stored and used as context " +
-                    "once a provider is enabled."
+                    "API, HuggingFace Inference Providers (your hf_ token), or any OpenAI-compatible " +
+                    "endpoint. Your message is stored and used as context once a provider is enabled."
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", template()))

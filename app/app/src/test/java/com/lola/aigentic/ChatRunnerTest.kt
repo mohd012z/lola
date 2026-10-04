@@ -145,6 +145,8 @@ class ChatRunnerTest {
         assertEquals("/chat/completions", client.endpointPath(gh))
         val oa = Provider("oa", "oa", "http://h", "k", "m", true)
         assertEquals("/v1/chat/completions", client.endpointPath(oa))
+        val hf = Provider("hf", "hf", "https://api-inference.huggingface.co", "tok", "m", true, "huggingface")
+        assertEquals("/v1/chat/completions", client.endpointPath(hf))
     }
 
     @Test
@@ -153,8 +155,10 @@ class ChatRunnerTest {
         val store = ProviderStore(File(dir, "prov"))
         store.save(prov("g1", "gh", enabled = true, format = "github"))
         store.save(prov("o1", "oa", enabled = false))
+        store.save(prov("h1", "hf", enabled = false, format = "huggingface"))
         assertEquals("github", store.get("g1")?.format)
         assertEquals("openai", store.get("o1")?.format)
+        assertEquals("huggingface", store.get("h1")?.format)
         // legacy json without format key
         File(File(dir, "prov"), "legacy.json").writeText(
             """{"id":"legacy","name":"l","base_url":"http://l","api_key":"","model":"m","enabled":false}"""

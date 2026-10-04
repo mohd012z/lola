@@ -243,10 +243,12 @@ class ChatOverlayService : Service() {
         else
             @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
 
+        // NOTE: no FLAG_NOT_FOCUSABLE — the chat input must take focus
+        // (keyboard) to type; the panel is small and removed when closed.
         val params = WindowManager.LayoutParams(
             dp(320f), WindowManager.LayoutParams.WRAP_CONTENT,
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START

@@ -47,7 +47,7 @@ data class Provider(
     var apiKey: String,
     var model: String,
     var enabled: Boolean,
-    var format: String = "openai"   // "openai" (incl. Ollama/llama.cpp) | "github" (Copilot API)
+    var format: String = "openai"   // "openai" | "github" (Copilot API) | "huggingface" (Inference Providers)
 ) {
     fun redacted(): Map<String, Any?> = mapOf(
         "id" to id,
@@ -135,8 +135,11 @@ open class ChatClient {
     /** Endpoint path for the provider's API format (JVM-testable).
      *  "github" = GitHub Copilot API (Authorization: Bearer <Copilot access
      *  token>). Everything else (OpenAI, Ollama, llama.cpp) = /v1 path. */
-    open fun endpointPath(p: Provider): String =
-        if (p.format == "github") "/chat/completions" else "/v1/chat/completions"
+    open fun endpointPath(p: Provider): String = when (p.format) {
+        "github" -> "/chat/completions"
+        "huggingface" -> "/v1/chat/completions"
+        else -> "/v1/chat/completions"
+    }
 
     /** Blocking call. [baseUrl] must be the host root (e.g.
      *  https://api.openai.com) — the client appends /v1/chat/completions. */
@@ -153,6 +156,8 @@ open class ChatClient {
                 setRequestProperty("User-Agent", "lola-aigentic")
                 setRequestProperty("Editor-Version", "lola-aigentic")
                 setRequestProperty("Copilot-Integration-Id", "lola-aigentic")
+            } else if (p.format == "huggingface") {
+                setRequestProperty("User-Agent", "lola-aigentic")
             }
             doOutput = true
         }

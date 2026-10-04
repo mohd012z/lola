@@ -154,8 +154,9 @@ class ChatAgent(
             "[L0 local agent — no provider connected, so no AI model answered; here is what this device observed]\n" +
                 observations.joinToString("\n") +
                 "\n\nTo get real model replies: open Plugins (☰ → Plugins) and add one — Ollama " +
-                "(http://<host>:11434/v1), a llama.cpp llama-server (http://<host>:8080/v1), or GitHub " +
-                "Copilot API (github format, your Copilot access in the key field)."
+                "(http://<host>:11434/v1), a llama.cpp llama-server (http://<host>:8080/v1), GitHub " +
+                "Copilot API (github format, your Copilot access in the key field), or HuggingFace " +
+                "Inference Providers (huggingface format, your hf_ token in the key field)."
         }
         if (rejected.isNotEmpty()) {
             answer += "\n[agent: " + rejected.size + " step(s) rejected: " +
