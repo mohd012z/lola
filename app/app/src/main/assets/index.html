@@ -122,6 +122,10 @@ input[type=checkbox]{accent-color:var(--accent);width:1.1rem;height:1.1rem}
 .sub{color:var(--muted);font-size:.75rem}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
+/* works segment column */
+#workCol{position:fixed;inset:0;top:64px;bottom:0;overflow-y:auto;padding:0 14px calc(14px + env(safe-area-inset-bottom));display:none}
+#workCol.on{display:block}
+#workCol .inner{max-width:760px;margin:0 auto;padding-top:10px}
 /* ---------- preview modal (code / HTML viewer) ---------- */
 #previewModal{position:fixed;inset:0;z-index:95;background:#000c;display:none;flex-direction:column}
 #previewModal.on{display:flex}
@@ -149,9 +153,13 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 <!-- ================= TOP BAR ================= -->
 <div id="top">
   <button id="menuBtn" title="Menu" onclick="openDrawer()">☰</button>
-  <div id="topTitle"><span class="mark">🤖</span><b id="topTitleTxt">New chat</b></div>
+  <div id="segment">
+    <button id="segChat" class="on" onclick="seg('chat')">Chat</button>
+    <button id="segWork" onclick="seg('work')">Work</button>
+  </div>
   <div id="topRight">
     <span id="netDot" title="network"><i></i><span id="netTxt">…</span></span>
+    <button id="topTitleTxt" style="border:none;background:none;color:var(--muted);font-size:.78rem;max-width:84px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding:4px" onclick="openDrawer()" title="active chat">New chat</button>
   </div>
 </div>
 
@@ -189,10 +197,9 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
   </div>
 </div>
 
-<!-- ================= SHEETS ================= -->
-<div class="sheet" id="sheet-works">
-  <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>🗂 Works</b></div>
-  <div class="sheetBody">
+<!-- ================= WORK SEGMENT ================= -->
+<div id="workCol">
+  <div class="inner">
     <div class="card" style="display:flex;justify-content:space-between;align-items:center">
       <div><h3 style="margin:0">🗂 Works</h3><div class="sub">Named file workspaces — folders stay references, files are read on demand</div></div>
       <button class="btn primary" onclick="createWork()">＋ New</button>
@@ -219,7 +226,8 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
   </div>
   <button id="newChatBtn" onclick="doNewChat()">＋ New chat</button>
   <div id="drawerNav">
-    <div class="navItem" onclick="navTo('works')"><span class="ic">🗂</span>Works<span class="chev">›</span></div>
+    <div class="navItem" onclick="seg('work');closeDrawer()"><span class="ic">🗂</span>Works<span class="chev">›</span></div>
+    <div class="navItem" onclick="toggleOverlay()"><span class="ic">📺</span>Mini chat over apps<span class="chev" id="overlayState">off</span></div>
     <div class="navItem" onclick="navTo('models')"><span class="ic">🧠</span>Model store (GGUF)<span class="chev">›</span></div>
     <div class="navItem" onclick="navTo('plugins')"><span class="ic">🔌</span>Plugins (providers)<span class="chev">›</span></div>
     <div class="navItem" onclick="navTo('settings')"><span class="ic">⚙</span>Display &amp; assistant<span class="chev">›</span></div>
@@ -255,11 +263,20 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
       <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
       <div id="provList" style="margin-top:10px"></div>
       <div class="row" style="justify-content:space-between"><b>Add provider</b><button class="btn tiny ghost" onclick="toggleProvForm()">＋</button></div>
+      <div class="sub" style="margin-top:6px">Quick presets (fill the form, then edit + save):</div>
+      <div class="row">
+        <button class="btn tiny ghost" onclick="presetProv('ollama')">🦙 Ollama</button>
+        <button class="btn tiny ghost" onclick="presetProv('llama')">⚡ llama.cpp server</button>
+        <button class="btn tiny ghost" onclick="presetProv('github')">🐙 GitHub Copilot API</button>
+      </div>
       <div id="provForm" style="display:none">
         <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
         <input id="pvBase" class="search" placeholder="base URL, e.g. http://192.168.1.50:8080/v1" style="margin-top:7px">
         <input id="pvModel" class="search" placeholder="model (from that server's /v1/models)" style="margin-top:7px">
-        <input id="pvKey" class="search" type="password" placeholder="API key (optional; llama-server: any string)" style="margin-top:7px">
+        <input id="pvKey" class="search" type="password" placeholder="API key (optional; GitHub: your Copilot access token)" style="margin-top:7px">
+        <input id="pvFormat" class="search" style="margin-top:7px" list="fmtList" value="openai">
+        <datalist id="fmtList"><option value="openai"><option value="github"></datalist>
+        <div class="sub" style="margin-top:4px">format: <code>openai</code> = /v1/chat/completions (OpenAI, Ollama, llama.cpp) · <code>github</code> = /chat/completions (GitHub Copilot API)</div>
         <div class="row"><button class="btn primary" onclick="saveProvider()">Save provider</button><label style="display:flex;gap:6px;align-items:center;font-size:.8rem"><input id="pvEnabled" type="checkbox" checked> enabled</label></div>
       </div>
     </div>
@@ -321,10 +338,17 @@ function fmtBytes(n){if(n>=1073741824)return(n/1073741824).toFixed(2)+' GB';if(n
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 let agentMode=false;
 let previewText='';
+/* ---------- segment (Chat | Work) ---------- */
+function seg(v){
+  $('segChat').classList.toggle('on',v==='chat');
+  $('segWork').classList.toggle('on',v==='work');
+  $('chatCol').style.display=v==='chat'?'flex':'none';
+  $('workCol').classList.toggle('on',v==='work');
+  if(v==='work')refreshWorks();
+}
 /* ---------- drawer navigation hub ---------- */
 function navTo(target){
-  if(target==='works')openSheet('sheet-works');
-  else if(target==='models')openSheet('sheet-models');
+  if(target==='models')openSheet('sheet-models');
   else if(target==='plugins')openSheet('sheet-plugins');
   else if(target==='settings')openSheet('sheet-settings');
 }
@@ -334,7 +358,7 @@ function openDrawer(){$('drawer').classList.add('on');$('scrim').classList.add('
 function closeDrawer(){$('drawer').classList.remove('on');$('scrim').classList.remove('on')}
 /* ---------- sheets ---------- */
 function openSheet(id){closeDrawer();document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'));$(id).classList.add('on');
-  if(id==='sheet-models')refreshModels();if(id==='sheet-plugins')refreshProviders();if(id==='sheet-settings')loadPrefs();if(id==='sheet-works')refreshWorks()}
+  if(id==='sheet-models')refreshModels();if(id==='sheet-plugins')refreshProviders();if(id==='sheet-settings')loadPrefs()}
 function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'))}
 /* ---------- envelope ---------- */
 function refreshEnvelope(){
@@ -421,9 +445,13 @@ function refreshSessions(){
   let provs=[],active=null;
   try{const pj=JSON.parse(Lola.providersJson());provs=pj.providers;active=pj.active}catch(e){}
   gp.innerHTML='';
-  const d0=document.createElement('option');d0.value='';d0.textContent='default (active provider)';gp.appendChild(d0);
-  provs.forEach(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.name||p.id;gp.appendChild(o)});
-  gp.value=active||'';
+  if(!provs.length){
+    gp.innerHTML='<option value="">🌐 none — add one in Plugins</option>';
+  } else {
+    const d0=document.createElement('option');d0.value='';d0.textContent='default (active provider)';gp.appendChild(d0);
+    provs.forEach(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.name||p.id;gp.appendChild(o)});
+    gp.value=active||'';
+  }
   return j;
 }
 function setGlobalProvider(id){try{Lola.providerEnabled(id)}catch(e){}}
@@ -587,7 +615,7 @@ function refreshProviders(){
   (j.providers||[]).forEach(p=>{
     const d=document.createElement('div');d.className='model'+(p.id===j.active?' on':'');
     d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(p.name||p.id)+(p.id===j.active?' <span class="ok">● on</span>':'')+'</b><span class="sub">'+esc(p.base_url||'')+'</span></div>'
-      +'<div class="sub" style="margin-top:3px">model '+esc(p.model||'')+' · key '+(p.api_key||'none')+'</div>';
+      +'<div class="sub" style="margin-top:3px">model '+esc(p.model||'')+' · '+(p.format==='github'?'🐙 github':'openai')+' · key '+(p.api_key||'none')+'</div>';
     const row=document.createElement('div');row.className='row';
     if(p.id!==j.active){const b=document.createElement('button');b.className='btn primary tiny';b.textContent='Enable';b.onclick=()=>{Lola.providerEnabled(p.id);refreshProviders()};row.appendChild(b)}
     const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Delete';
@@ -596,14 +624,25 @@ function refreshProviders(){
   });
 }
 function toggleProvForm(){$('provForm').style.display=$('provForm').style.display==='none'?'block':'none'}
+function presetProv(kind){
+  toggleProvForm();
+  if($('provForm').style.display==='none')toggleProvForm();
+  const P={
+    ollama:{name:'ollama',base:'http://192.168.1.50:11434/v1',model:'llama3.2',fmt:'openai'},
+    llama:{name:'llama-server',base:'http://192.168.1.50:8080/v1',model:'qwen2.5-coder',fmt:'openai'},
+    github:{name:'github-copilot',base:'https://api.githubcopilot.com',model:'gpt-4o',fmt:'github'}
+  }[kind];
+  $('pvName').value=P.name;$('pvBase').value=P.base;$('pvModel').value=P.model;$('pvKey').value='';$('pvFormat').value=P.fmt;
+}
 function saveProvider(){
   const name=$('pvName').value.trim()||'provider';
   const base=$('pvBase').value.trim();const model=$('pvModel').value.trim();
   const key=$('pvKey').value;const en=$('pvEnabled').checked;
+  const fmt=($('pvFormat').value||'openai').trim()||'openai';
   if(!base||!model){alert('Base URL and model are required.');return}
-  try{Lola.saveProvider(JSON.stringify({name,base_url:base,model,api_key:key,enabled:en}));refreshProviders()}
+  try{Lola.saveProvider(JSON.stringify({name,base_url:base,model,api_key:key,enabled:en,format:fmt}));refreshProviders()}
   catch(e){alert('save failed: '+e.message)}
-  $('pvName').value='';$('pvBase').value='';$('pvModel').value='';$('pvKey').value='';
+  $('pvName').value='';$('pvBase').value='';$('pvModel').value='';$('pvKey').value='';$('pvFormat').value='openai';
   toggleProvForm();
 }
 /* ---------- prefs ---------- */
@@ -629,6 +668,18 @@ function savePrefs(){
 function ttsTest(){Lola.applyPrefs(JSON.stringify(currentPrefs()));Lola.speak('Lola Aigentic. Portable runtime online.')}
 $('fontSize').oninput=()=>{$('fontSizeLabel').textContent=$('fontSize').value+'px';document.documentElement.style.setProperty('--fs',$('fontSize').value+'px')};
 $('ttsRate').oninput=()=>{$('ttsRateLabel').textContent=Number($('ttsRate').value).toFixed(1)};
+/* ---------- mini chat over apps (SYSTEM_ALERT_WINDOW) ---------- */
+function toggleOverlay(){
+  try{
+    const r=String(Lola.overlayToggle());
+    const on=/^on/i.test(r);
+    $('overlayState').textContent=on?'on':'off';
+    if(/permission/i.test(r)){try{Lola.openOverlaySettings()}catch(e2){}}
+  }catch(e){$('overlayState').textContent='?';alert('overlay: '+e.message)}
+}
+function overlayStateNow(){
+  try{$('overlayState').textContent=/^on/i.test(String(Lola.overlayState()))?'on':'off'}catch(e){}
+}
 /* ---------- share ---------- */
 function shareChat(){
   if(!Lola.shareChat())alert('Nothing to share — this chat has no messages yet.');
@@ -697,7 +748,7 @@ function tick(){
   refreshEnvelope();
   if($('sheet-models').classList.contains('on'))refreshModels();
   if($('sheet-plugins').classList.contains('on'))refreshProviders();
-  if($('sheet-works').classList.contains('on'))refreshWorks();
+  if($('workCol').classList.contains('on'))refreshWorks();
   /* top bar: show active chat title */
   try{
     const sj=JSON.parse(Lola.sessionsJson());
@@ -707,6 +758,7 @@ function tick(){
   if($('drawer').classList.contains('on'))refreshSessions();
 }
 setInterval(tick,1500);
+setInterval(overlayStateNow,4000);
 loadPrefs();refreshEnvelope();refreshSessions();
 </script>
 </body>

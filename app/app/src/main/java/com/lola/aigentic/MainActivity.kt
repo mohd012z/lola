@@ -102,6 +102,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        live = this
         // Branded splash: identifies LOLA on launch (system splash API 31+;
         // windowBackground fallback API 24-30). Kept until the WebView's first
         // real frame so the user always sees the mark, never a blank flash.
@@ -144,6 +145,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         runCatching { speechRecognizer?.destroy() }
         tts?.shutdown()
+        if (live === this) live = null
         super.onDestroy()
     }
 
@@ -792,6 +794,46 @@ class MainActivity : AppCompatActivity() {
         }
 
         /** Pollable voice state (drives the mic button UI). */
+        // -- mini chat over apps (SYSTEM_ALERT_WINDOW overlay service) ---------
+        private fun startOverlay() {
+            if (!ChatOverlayService.canDrawOver(this@MainActivity)) {
+                openOverlaySettings()
+                return
+            }
+            ChatOverlayService.start(this@MainActivity)
+            toast("Mini chat overlay ON — stays above other apps")
+        }
+
+        private fun stopOverlay() {
+            runCatching {
+                startService(Intent(this@MainActivity, ChatOverlayService::class.java)
+                    .setAction(ChatOverlayService.ACTION_STOP))
+            }
+            toast("Mini chat overlay OFF")
+        }
+
+        @android.webkit.JavascriptInterface
+        fun overlayToggle(): String = when {
+            ChatOverlayService.isRunning() -> { stopOverlay(); "off" }
+            !ChatOverlayService.canDrawOver(this@MainActivity) -> {
+                openOverlaySettings(); "permission"
+            }
+            else -> { startOverlay(); "on" }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun overlayState(): String = if (ChatOverlayService.isRunning()) "on" else "off"
+
+        @android.webkit.JavascriptInterface
+        fun openOverlaySettings() {
+            ui {
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")))
+                }
+            }
+        }
+
         @android.webkit.JavascriptInterface
         fun voiceState(): String {
             val sr = speechRecognizer
@@ -930,6 +972,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val UI_HTML = "file:///android_asset/index.html"
+        /** Live main activity (for session handoff to the overlay service). */
+        private var live: MainActivity? = null
+        fun state(): String? = live?.activeSession
     }
 }
 

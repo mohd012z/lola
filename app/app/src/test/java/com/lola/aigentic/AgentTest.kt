@@ -91,7 +91,7 @@ class AgentTest {
         assertTrue(used.contains("list_models"))
         assertTrue(used.contains("list_folder"))
         assertTrue(used.contains("status"))
-        assertTrue(r.answer.startsWith("[L0 local agent]"))
+        assertTrue(r.answer.startsWith("[L0 local agent"))
     }
 
     @Test

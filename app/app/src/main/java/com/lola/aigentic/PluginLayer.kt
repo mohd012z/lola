@@ -46,7 +46,8 @@ data class Provider(
     var baseUrl: String,
     var apiKey: String,
     var model: String,
-    var enabled: Boolean
+    var enabled: Boolean,
+    var format: String = "openai"   // "openai" (incl. Ollama/llama.cpp) | "github" (Copilot API)
 ) {
     fun redacted(): Map<String, Any?> = mapOf(
         "id" to id,
@@ -54,7 +55,8 @@ data class Provider(
         "base_url" to baseUrl,
         "api_key" to (if (apiKey.isBlank()) "" else "•••" + apiKey.takeLast(4)),
         "model" to model,
-        "enabled" to enabled
+        "enabled" to enabled,
+        "format" to (if (format.isBlank()) "openai" else format)
     )
 }
 
@@ -84,7 +86,8 @@ class ProviderStore(private val dir: File) {
               "base_url": "${J.esc(norm.baseUrl)}",
               "api_key": "${J.esc(norm.apiKey)}",
               "model": "${J.esc(norm.model)}",
-              "enabled": ${norm.enabled}
+              "enabled": ${norm.enabled},
+              "format": "${J.esc(if (norm.format.isBlank()) "openai" else norm.format)}"
             }
             """.trimIndent()
         )
@@ -109,7 +112,7 @@ class ProviderStore(private val dir: File) {
                 fun b(key: String): Boolean =
                     Regex("\"$key\"\\s*:\\s*(true|false)").find(j)?.groupValues?.get(1) == "true"
                 Provider(g("id", f.name.removeSuffix(".json")), g("name", g("id")),
-                    g("base_url"), g("api_key"), g("model"), b("enabled"))
+                    g("base_url"), g("api_key"), g("model"), b("enabled"), g("format", "openai").ifBlank { "openai" })
             }.getOrNull()
         }.sortedBy { it.id }
     }
@@ -129,17 +132,28 @@ data class ChatMessage(val role: String, val content: String)
 open class ChatClient {
     class ChatError(msg: String) : Exception(msg)
 
+    /** Endpoint path for the provider's API format (JVM-testable).
+     *  "github" = GitHub Copilot API (Authorization: Bearer <Copilot access
+     *  token>). Everything else (OpenAI, Ollama, llama.cpp) = /v1 path. */
+    open fun endpointPath(p: Provider): String =
+        if (p.format == "github") "/chat/completions" else "/v1/chat/completions"
+
     /** Blocking call. [baseUrl] must be the host root (e.g.
      *  https://api.openai.com) — the client appends /v1/chat/completions. */
     open fun complete(p: Provider, messages: List<ChatMessage>): String {
         val base = p.baseUrl.trimEnd('/')
-        val url = URL("$base/v1/chat/completions")
+        val url = URL(base + endpointPath(p))
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 120_000
             setRequestProperty("Content-Type", "application/json")
             if (p.apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${p.apiKey}")
+            if (p.format == "github") {
+                setRequestProperty("User-Agent", "lola-aigentic")
+                setRequestProperty("Editor-Version", "lola-aigentic")
+                setRequestProperty("Copilot-Integration-Id", "lola-aigentic")
+            }
             doOutput = true
         }
         val body = buildString {
