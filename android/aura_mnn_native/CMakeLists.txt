@@ -24,22 +24,30 @@ if(AURA_MNN_ENABLE_REAL)
     message(FATAL_ERROR "MNN source revision does not match the audited AURA pin")
   endif()
 
-  # Configure the pinned source as an in-tree dependency. Phase 1 intentionally
-  # enables CPU diffusion only; OpenCL qualification remains a later gate.
+  # Match the pinned MNN diffusion build prerequisites. Keep phase-1 CPU-only.
   set(MNN_BUILD_DIFFUSION ON CACHE BOOL "" FORCE)
   set(MNN_BUILD_OPENCV ON CACHE BOOL "" FORCE)
+  set(MNN_IMGCODECS ON CACHE BOOL "" FORCE)
+  set(MNN_SEP_BUILD ON CACHE BOOL "" FORCE)
   set(MNN_LOW_MEMORY ON CACHE BOOL "" FORCE)
   set(MNN_SUPPORT_TRANSFORMER_FUSE ON CACHE BOOL "" FORCE)
   set(MNN_OPENCL OFF CACHE BOOL "" FORCE)
   add_subdirectory(${AURA_MNN_SOURCE_DIR} ${CMAKE_BINARY_DIR}/mnn)
 
+  # Audited MNN 3.6.1 creates target `diffusion` (not `MNN_Diffusion`) when
+  # MNN_BUILD_DIFFUSION + MNN_BUILD_OPENCV + MNN_IMGCODECS are enabled.
+  if(NOT TARGET diffusion)
+    message(FATAL_ERROR "Pinned MNN did not expose required diffusion target")
+  endif()
+  if(NOT TARGET MNN)
+    message(FATAL_ERROR "Pinned MNN did not expose required MNN target")
+  endif()
+
   add_library(aura_mnn_native SHARED src/aura_mnn_cpu_adapter.cpp)
   target_include_directories(aura_mnn_native PRIVATE
     ${AURA_MNN_SOURCE_DIR}/include
     ${AURA_MNN_SOURCE_DIR}/transformers/diffusion/engine/include)
-  # MNN's exact exported diffusion target is verified by the pinned build at
-  # configure/link time; do not silently fall back to the stub in real mode.
-  target_link_libraries(aura_mnn_native PRIVATE MNN MNN_Diffusion)
+  target_link_libraries(aura_mnn_native PRIVATE diffusion MNN)
 else()
   add_library(aura_mnn_native SHARED src/aura_mnn_native_stub.cpp)
 endif()
