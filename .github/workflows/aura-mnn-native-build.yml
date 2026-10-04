@@ -5,6 +5,14 @@ on:
   pull_request:
     paths:
       - 'android/aura_mnn_native/**'
+      - 'android/aura_native/**'
+      - '.github/workflows/aura-mnn-native-build.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'android/aura_mnn_native/**'
+      - 'android/aura_native/**'
       - '.github/workflows/aura-mnn-native-build.yml'
 
 permissions:
@@ -60,6 +68,13 @@ jobs:
           test -n "$so"
           nm_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           "$nm_bin" -D --defined-only "$so" | tee build/aura-mnn/aura-symbols.txt
-          for symbol in aura_mnn_create aura_mnn_generate aura_mnn_cancel aura_mnn_destroy aura_mnn_runtime_version; do
+          for symbol in \
+            aura_mnn_create \
+            aura_mnn_generate \
+            aura_mnn_cancel \
+            aura_mnn_destroy \
+            aura_mnn_runtime_version \
+            aura_mnn_abi_version \
+            aura_mnn_backend_name; do
             grep -q " $symbol$" build/aura-mnn/aura-symbols.txt
           done

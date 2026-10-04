@@ -29,6 +29,15 @@ class AuraEpisodeBridgeTests(unittest.TestCase):
         self.assertIsNotNone(queued)
         self.assertIsNotNone(completed)
 
+    def test_deferred_submission_records_unbound_provider(self):
+        capsule = ExecutionCapsule(goal="generate diagram", quality_floor=0.90)
+        job, event = self.bridge.submit(
+            "trace-deferred", "task-deferred", "media.image.generate", capsule,
+            defer_provider_binding=True,
+        )
+        self.assertIsNone(job.provider_id)
+        self.assertIsNone(event["payload"]["provider_id"])
+
     def test_duplicate_state_transition_emits_no_chatter(self):
         capsule = ExecutionCapsule(goal="generate diagram", quality_floor=0.90)
         job, _ = self.bridge.submit("trace-2", "task-2", "media.image.generate", capsule)
