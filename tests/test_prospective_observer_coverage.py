@@ -42,6 +42,7 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
             [
                 "AURA MNN Native Build Proof",
                 "Android APK build",
+                "Hugging Face Token Check",
                 "LLM Guardrail CI",
                 "Lola Bot Health",
                 "Lola Code Doctor",
