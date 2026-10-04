@@ -18,6 +18,7 @@ Extend LOLA with a workspace-oriented Work Chat and Hermes-inspired desktop capa
 6. Destructive/external actions require an explicit scoped capability and approval policy.
 7. M0 can degrade, queue, checkpoint, offload or stop work; no M1–M9 subsystem may override resource/safety limits.
 8. Existing sovereign/offline operation remains reachable.
+9. COOL_CPU is a workload-cooling policy, never a claim of direct hardware refrigeration or privileged CPU-frequency control.
 
 ## End-to-end architecture
 
@@ -59,9 +60,34 @@ Controls: worker count, inference threads, batch size, context/KV-cache budget, 
 
 Decisions: `RUN`, `DEGRADE`, `QUEUE`, `OFFLOAD`, `CHECKPOINT`, `STOP`.
 
-Default mode is ADAPTIVE/local-first. PERFORMANCE and BATTERY_SAVER are explicit user modes. Remote offload is allowed only when a provider is configured, the task is eligible, and privacy/capability policy permits sending the required data.
+Default mode is ADAPTIVE/local-first. PERFORMANCE, BATTERY_SAVER and COOL_CPU are explicit policies. Remote offload is allowed only when a provider is configured, the task is eligible, and privacy/capability policy permits sending the required data.
 
 M0 does not attempt to set Android CPU frequencies. It throttles LOLA's workload. It reserves capacity for UI responsiveness and uses bounded worker pools rather than mapping agent count to CPU core count.
+
+### COOL_CPU workload-cooling policy
+
+`COOL_CPU` reduces heat generation by changing work rather than trying to override Android's kernel/firmware thermal controller. It can be selected manually and is also entered automatically when thermal pressure rises.
+
+Cooling ladder:
+
+```text
+NORMAL
+  -> reduce speculative/prefetch work
+WARM
+  -> reduce worker/agent concurrency and indexing rate
+HOT
+  -> single heavy worker, reduce local inference threads/batch/context, pause optional browser/index jobs
+SEVERE
+  -> checkpoint long work, unload optional models/caches, prefer eligible privacy-approved remote work or queue
+CRITICAL
+  -> stop optional compute, preserve session/checkpoint, wait for recovery
+RECOVERY
+  -> restore capacity gradually with hysteresis; never jump immediately to maximum parallelism
+```
+
+COOL_CPU uses duty-cycle pacing for sustained optional CPU work: bounded bursts followed by scheduler yield/cooldown opportunities when latency permits. It favors cached evidence, incremental retrieval, smaller models and early stopping over repeated inference. It never busy-waits to cool and never creates a polling loop.
+
+Thermal decisions use Android thermal status/headroom signals where supported, with conservative fallback policy when unavailable. A short-lived CPU spike is not automatically considered a thermal fault; sustained pressure drives degradation. Recovery uses hysteresis to prevent hot/cool oscillation.
 
 Memory states are NORMAL, MODERATE, LOW and CRITICAL. Increasing pressure progressively disables prefetch, shrinks caches/context, evicts recomputable data, unloads large models, checkpoints active work and finally suspends optional processing. Recovery is gradual to avoid reload oscillation.
 
@@ -117,7 +143,9 @@ Offline edits queue locally and reconcile when connectivity returns. Security sc
 
 Selecting/importing a folder makes it an active workspace. Chat questions search that workspace automatically. The UI shows active workspace, online/offline state, resource mode and safe tool activity. Answers expose source references. A question can combine local workspace evidence with permitted online sources. Read and action permissions remain distinguishable.
 
-## CPU/RAM/Battery acceptance criteria
+Android layout defaults to AUTO. Portrait prioritizes chat/input/stop and moves workspace/source/activity controls into compact sheets/drawers. Landscape reflows rather than scales: workspace/source/preview can occupy a side pane while chat/input remains primary. Rotation preserves WorkSession, active task, evidence and cancellation state. Button order follows workflow priority: Chat/Send/Stop -> active workspace/task -> Sources -> Activity -> resource/online state -> secondary controls.
+
+## CPU/RAM/Battery/Thermal acceptance criteria
 
 - No permanent polling loop for workspace, browser, agents or web search.
 - Incremental indexing processes changed files only.
@@ -128,6 +156,9 @@ Selecting/importing a folder makes it an active workspace. Chat questions search
 - Background mode performs only explicitly scheduled/OS-sanctioned work.
 - Thermal/critical-memory state can suspend optional local inference without corrupting session state.
 - UI work remains isolated from heavy worker pools.
+- COOL_CPU automatically reduces sustained optional compute as thermal pressure rises and restores it gradually after recovery.
+- No busy-wait cooling, fake temperature claims, root-only CPU controls, or forced clock manipulation.
+- Representative Android verification records task latency, peak/sustained RAM, CPU load, thermal-state transitions and post-task idle activity.
 
 ## Security boundaries
 
@@ -135,9 +166,9 @@ Treat workspace files, websites, connector content and model output as untrusted
 
 ## Verification strategy
 
-Each milestone receives unit tests for its contracts and integration tests at its boundary. Add M0 policy/pressure tests, workspace incremental-index tests, ToolRouter permission/cancellation tests, WebGateway validation tests, BrowserTool lifecycle tests, artifact staging tests, connector capability tests, DesktopBridge permission tests and M9 conflict/resume tests.
+Each milestone receives unit tests for its contracts and integration tests at its boundary. Add M0 policy/pressure tests including COOL_CPU transition/hysteresis tests, workspace incremental-index tests, ToolRouter permission/cancellation tests, WebGateway validation tests, BrowserTool lifecycle tests, artifact staging tests, connector capability tests, DesktopBridge permission tests and M9 conflict/resume tests.
 
-Final verification must run the new M0–M9 integration suite plus existing LOLA cognitive smoke/full-chain/stack verification. A green build alone is not completion: behavior, permission boundaries, resource degradation and regression behavior must be demonstrated.
+Final verification must run the new M0–M9 integration suite plus existing LOLA cognitive smoke/full-chain/stack verification. Android verification must additionally exercise portrait/landscape AUTO reflow and thermal/RAM degradation under representative Work Chat loads. A green build alone is not completion: behavior, permission boundaries, resource degradation and regression behavior must be demonstrated.
 
 ## Delivery order
 
