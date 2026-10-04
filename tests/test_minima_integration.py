@@ -1,8 +1,9 @@
 from lola_cognitive_entry import ActorIdentity, cognitive_entry
+from lola_interaction_gateway import TrustClass
 
 
 def test_cognitive_entry_exposes_minima_shadow_without_switching_execution():
-    actor = ActorIdentity(actor_id="human", trust_level="trusted")
+    actor = ActorIdentity(actor_id="human", trust_class=TrustClass.LOCAL_DEVICE)
     result = cognitive_entry(
         "cli", "status", actor,
         session_id="minima-shadow-test",
