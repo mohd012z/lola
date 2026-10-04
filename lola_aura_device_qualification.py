@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
 
 from lola_aura_device_benchmark_v2 import DeviceBenchmarkManifestV2
 
@@ -13,7 +12,7 @@ class DeviceQualificationPolicy:
     required_width: int = 512
     required_height: int = 512
     max_elapsed_ms: int | None = None
-    max_peak_ram_bytes: int | None = None
+    min_available_ram_mb_after: int | None = None
 
 
 @dataclass(frozen=True)
@@ -47,9 +46,10 @@ def qualify_device_manifest(
     if policy.max_elapsed_ms is not None and measurement.elapsed_ms > policy.max_elapsed_ms:
         reasons.append("latency_budget_exceeded")
 
-    peak_ram = max(measurement.ram_before_bytes, measurement.ram_after_bytes)
-    if policy.max_peak_ram_bytes is not None and peak_ram > policy.max_peak_ram_bytes:
-        reasons.append("ram_budget_exceeded")
+    if policy.min_available_ram_mb_after is not None:
+        ram_after = measurement.available_ram_mb_after
+        if ram_after is None or ram_after < policy.min_available_ram_mb_after:
+            reasons.append("available_ram_budget_not_met")
 
     return DeviceQualificationResult(
         qualified=not reasons,
