@@ -18,31 +18,33 @@ class GgufMetadataReader(
         require(maxMetadataEntries > 0)
     }
 
-    fun read(input: InputStream): GgufMetadataResult = try {
-        val magic = readExactly(input, 4)?.toString(Charsets.US_ASCII)
-            ?: return invalid("Truncated GGUF magic")
-        if (magic != "GGUF") return invalid("Invalid GGUF magic")
+    fun read(input: InputStream): GgufMetadataResult {
+        return try {
+            val magic = readExactly(input, 4)?.toString(Charsets.US_ASCII)
+                ?: return invalid("Truncated GGUF magic")
+            if (magic != "GGUF") return invalid("Invalid GGUF magic")
 
-        val version = readU32(input) ?: return invalid("Truncated GGUF version")
-        if (version != 3L) return invalid("Unsupported GGUF version: $version")
-        readU64SignedRange(input) ?: return invalid("Invalid tensor count")
-        val metadataCount = readU64SignedRange(input) ?: return invalid("Invalid metadata count")
-        if (metadataCount > maxMetadataEntries) return invalid("Metadata count exceeds limit")
+            val version = readU32(input) ?: return invalid("Truncated GGUF version")
+            if (version != 3L) return invalid("Unsupported GGUF version: $version")
+            readU64SignedRange(input) ?: return invalid("Invalid tensor count")
+            val metadataCount = readU64SignedRange(input) ?: return invalid("Invalid metadata count")
+            if (metadataCount > maxMetadataEntries) return invalid("Metadata count exceeds limit")
 
-        val values = LinkedHashMap<String, Any>()
-        repeat(metadataCount.toInt()) {
-            val key = readString(input) ?: return invalid("Invalid metadata key or key exceeds limit")
-            val type = readU32(input) ?: return invalid("Truncated metadata type")
-            val value: Any = when (type.toInt()) {
-                TYPE_UINT32 -> readU32(input) ?: return invalid("Truncated uint32 metadata value")
-                TYPE_STRING -> readString(input) ?: return invalid("Metadata string exceeds limit or is truncated")
-                else -> return invalid("Unsupported metadata type: $type")
+            val values = LinkedHashMap<String, Any>()
+            repeat(metadataCount.toInt()) {
+                val key = readString(input) ?: return invalid("Invalid metadata key or key exceeds limit")
+                val type = readU32(input) ?: return invalid("Truncated metadata type")
+                val value: Any = when (type.toInt()) {
+                    TYPE_UINT32 -> readU32(input) ?: return invalid("Truncated uint32 metadata value")
+                    TYPE_STRING -> readString(input) ?: return invalid("Metadata string exceeds limit or is truncated")
+                    else -> return invalid("Unsupported metadata type: $type")
+                }
+                values[key] = value
             }
-            values[key] = value
+            GgufMetadataResult(true, values)
+        } catch (e: Exception) {
+            invalid(e.message ?: e::class.java.simpleName)
         }
-        GgufMetadataResult(true, values)
-    } catch (e: Exception) {
-        invalid(e.message ?: e::class.java.simpleName)
     }
 
     private fun invalid(message: String) = GgufMetadataResult(false, error = message)
