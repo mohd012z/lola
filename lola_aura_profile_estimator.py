@@ -21,14 +21,14 @@ def estimate_engine_profile(
     aggregate = store.aggregate(engine_id, capability)
     if aggregate.successes < minimum_successes:
         return None
-    # Only latency is evidenced by these samples. RAM/model footprint remain unknown
-    # and therefore use EngineProfile's neutral 0 sentinel rather than fabricated data.
+    # This telemetry stream evidences successful generation latency only.
+    # RAM, storage and startup requirements remain explicitly unknown.
     return EngineProfile(
         engine_id=engine_id,
         capabilities=(capability,),
-        min_ram_mb=0,
-        min_storage_mb=0,
-        expected_startup_ms=0,
+        min_ram_mb=None,
+        min_storage_mb=None,
+        expected_startup_ms=None,
         expected_generation_ms=aggregate.successful_elapsed_max_ms,
         quality=float(configured_quality),
         priority=int(priority),

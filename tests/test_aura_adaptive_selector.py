@@ -12,8 +12,14 @@ def qual(engine, status="QUALIFIED", rate=1.0):
     return QualificationResult(engine, CAP, status == "QUALIFIED", status, (), successes, successes, 0, rate, 100, 100)
 
 
-def candidate(engine, status="QUALIFIED", rate=1.0, quality=0.8, latency=100, priority=10, ram=0, available=True):
-    return EngineCandidate(engine, qual(engine, status, rate), EngineProfile(engine, (CAP,), ram, 0, 0, latency, quality, priority), available)
+def candidate(engine, status="QUALIFIED", rate=1.0, quality=0.8, latency=100, priority=10,
+              ram=0, storage=0, startup=0, available=True):
+    return EngineCandidate(
+        engine,
+        qual(engine, status, rate),
+        EngineProfile(engine, (CAP,), ram, storage, startup, latency, quality, priority),
+        available,
+    )
 
 
 def test_production_excludes_unknown_and_rejected():
@@ -24,6 +30,12 @@ def test_production_excludes_unknown_and_rejected():
 def test_benchmark_may_explicitly_select_unknown():
     selected = select_adaptive_engine([candidate("u", "UNKNOWN")], CAP, DeviceBudget(4096, 4096), mode=SelectionMode.BENCHMARK)
     assert selected.engine_id == "u"
+
+
+def test_production_rejects_profile_with_unknown_resources_even_if_qualified():
+    unknown_resources = candidate("u", ram=None, storage=None)
+    with pytest.raises(LookupError):
+        select_adaptive_engine([unknown_resources], CAP, DeviceBudget(4096, 4096))
 
 
 def test_hard_gates_remove_unavailable_budget_and_quality_failures():
@@ -43,6 +55,15 @@ def test_ranking_prefers_priority_then_reliability_then_quality_latency():
     assert select_adaptive_engine([b, c], CAP, DeviceBudget(4096, 4096)).engine_id == "c"
 
 
+def test_benchmark_known_metrics_rank_ahead_of_unknown_metrics_on_tie():
+    known = candidate("known", status="UNKNOWN", latency=120, ram=512, storage=128)
+    unknown = candidate("unknown", status="UNKNOWN", latency=None, ram=None, storage=None)
+    selected = select_adaptive_engine(
+        [unknown, known], CAP, DeviceBudget(4096, 4096), mode=SelectionMode.BENCHMARK
+    )
+    assert selected.engine_id == "known"
+
+
 def test_stable_engine_id_breaks_full_tie():
     assert select_adaptive_engine([candidate("z"), candidate("a")], CAP, DeviceBudget(4096, 4096)).engine_id == "a"
 
@@ -59,6 +80,16 @@ def test_hysteresis_allows_material_latency_improvement():
     challenger = candidate("challenger", latency=80)
     selected = select_adaptive_engine([current, challenger], CAP, DeviceBudget(4096, 4096), current_engine_id="current")
     assert selected.engine_id == "challenger"
+
+
+def test_hysteresis_with_unknown_current_latency_keeps_current_when_primary_tied():
+    current = candidate("current", latency=None)
+    challenger = candidate("challenger", latency=80)
+    selected = select_adaptive_engine(
+        [current, challenger], CAP, DeviceBudget(4096, 4096),
+        current_engine_id="current", mode=SelectionMode.BENCHMARK,
+    )
+    assert selected.engine_id == "current"
 
 
 def test_ineligible_current_gets_no_hysteresis_protection():

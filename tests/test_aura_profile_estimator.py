@@ -16,8 +16,9 @@ def test_three_successes_use_conservative_max_latency_without_fabricating_resour
     profile = estimate_engine_profile(store, "e", "media.image.generate", configured_quality=0.8)
     assert profile is not None
     assert profile.expected_generation_ms == 250
-    assert profile.min_ram_mb == 0
-    assert profile.min_storage_mb == 0
+    assert profile.min_ram_mb is None
+    assert profile.min_storage_mb is None
+    assert profile.expected_startup_ms is None
     assert profile.quality == 0.8
 
 

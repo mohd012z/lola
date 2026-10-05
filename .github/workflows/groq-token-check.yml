@@ -1,0 +1,46 @@
+name: Groq Token Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-groq-token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check GROQ_TOKEN is configured
+        env:
+          GROQ_TOKEN: ${{ secrets.GROQ_TOKEN }}
+        run: |
+          if [ -z "$GROQ_TOKEN" ]; then
+            echo "::error::GROQ_TOKEN is not configured in GitHub Actions secrets"
+            exit 1
+          fi
+          echo "GROQ_TOKEN is configured"
+
+      - name: Validate Groq authentication
+        env:
+          GROQ_TOKEN: ${{ secrets.GROQ_TOKEN }}
+        run: |
+          status="$(curl --silent --show-error --output /tmp/groq-models.json --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${GROQ_TOKEN}" \
+            --header "Content-Type: application/json" \
+            https://api.groq.com/openai/v1/models)"
+
+          if [ "$status" != "200" ]; then
+            echo "::error::Groq authentication failed (HTTP ${status})"
+            exit 1
+          fi
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          payload = json.loads(Path('/tmp/groq-models.json').read_text())
+          models = payload.get('data')
+          if not isinstance(models, list) or not models:
+              raise SystemExit('Groq API returned no active models')
+          print(f'Groq authentication OK; {len(models)} active model(s) visible')
+          PY
