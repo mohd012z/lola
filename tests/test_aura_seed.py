@@ -45,6 +45,24 @@ class AuraSeedTests(unittest.TestCase):
         second = self.aura.create_job("episode-1", "task-1", "media.image.generate", capsule)
         self.assertEqual(first.job_id, second.job_id)
 
+    def test_deferred_binding_leaves_provider_unbound_until_execution(self):
+        capsule = ExecutionCapsule(goal="generate image", quality_floor=0.90)
+        job = self.aura.create_job(
+            "episode-deferred", "task-deferred", "media.image.generate", capsule,
+            defer_provider_binding=True,
+        )
+        self.assertIsNone(job.provider_id)
+        self.assertIsNone(job.routing_decision_id)
+
+    def test_idempotent_request_cannot_change_binding_mode(self):
+        capsule = ExecutionCapsule(goal="generate image", quality_floor=0.90)
+        self.aura.create_job("episode-mode", "task-mode", "media.image.generate", capsule)
+        with self.assertRaisesRegex(ValueError, "idempotent_job_binding_mode_mismatch"):
+            self.aura.create_job(
+                "episode-mode", "task-mode", "media.image.generate", capsule,
+                defer_provider_binding=True,
+            )
+
     def test_same_task_with_different_capability_is_not_aliased(self):
         capsule = ExecutionCapsule(goal="work on image", quality_floor=0.90, allowed_locations=("LAN",))
         generated = self.aura.create_job("episode-x", "task-x", "media.image.generate", capsule)
