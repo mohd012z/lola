@@ -1,7 +1,7 @@
 package com.msa.lola.engine
 
 class GgufLocalEngine(
-    private val native: GgufNativeBridge = UnavailableGgufNativeBridge()
+    private val native: GgufNativeBridge = JniGgufNativeBridge()
 ) : LocalEngine {
     override val id = "local-gguf"
     override val isLocal = true
