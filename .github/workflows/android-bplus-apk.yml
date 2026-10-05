@@ -33,7 +33,7 @@ jobs:
         with:
           gradle-version: '8.10.2'
       - name: Unit tests
-        run: gradle -p android :app:testDebugUnitTest --stacktrace
+        run: gradle -p android :provider-api:test :app:testDebugUnitTest --stacktrace
       - name: Assemble debug APK
         run: gradle -p android :app:assembleDebug --stacktrace
       - name: Verify APK
