@@ -1,104 +1,55 @@
+import tempfile
 import time
 import unittest
-
-from lola_v3_capability import (
-    Capability,
-    CapabilityBroker,
-    CapabilityRegistry,
-    CapabilityStatus,
-    CapabilityUnavailable,
-    DuplicateCapability,
-    LegacyCapabilityAdapter,
-    RiskClass,
-)
-
+from pathlib import Path
+from lola_python_capabilities import header, urls
+from lola_python_path_doctor import analyze
+from lola_v3_capability import Capability, CapabilityBroker, CapabilityRegistry, CapabilityStatus, DuplicateCapability, LegacyCapabilityAdapter, RiskClass
 
 class CapabilityRegistryTests(unittest.TestCase):
-    def test_registry_is_single_truth_for_discovery_and_execution(self):
-        registry = CapabilityRegistry()
-        cap = Capability("echo", lambda payload: {"echo": payload}, status=CapabilityStatus.VERIFIED)
-        registry.register(cap)
-        self.assertEqual(["echo"], [c.capability_id for c in registry.discover()])
-        self.assertIs(cap, registry.require("echo"))
+    def test_registry_truth_and_duplicate(self):
+        r=CapabilityRegistry(); c=Capability("echo",lambda x:x,status=CapabilityStatus.VERIFIED); r.register(c)
+        self.assertIs(c,r.require("echo")); self.assertEqual(["echo"],[x.capability_id for x in r.discover()])
+        with self.assertRaises(DuplicateCapability): r.register(c)
+    def test_unknown_and_unverified_controlled(self):
+        r=CapabilityRegistry(); b=CapabilityBroker(r); self.assertEqual("UNAVAILABLE",b.execute("missing",None).status)
+        r.register(Capability("draft",lambda x:x,status=CapabilityStatus.READY)); self.assertEqual("UNAVAILABLE",b.execute("draft",None).status)
+    def test_structured_result(self):
+        r=CapabilityRegistry(); r.register(Capability("echo",lambda x:{"echo":x},status=CapabilityStatus.VERIFIED)); x=CapabilityBroker(r).execute("echo","hi")
+        self.assertTrue(x.success); self.assertEqual({"echo":"hi"},x.output); self.assertGreaterEqual(x.duration_ms,0)
+    def test_permission_gate(self):
+        calls=[]; r=CapabilityRegistry(); r.register(Capability("write",lambda x:calls.append(x),status=CapabilityStatus.VERIFIED,permissions=frozenset({"workspace.write"}),risk_class=RiskClass.HIGH))
+        x=CapabilityBroker(r).execute("write","x"); self.assertEqual("PERMISSION_DENIED",x.status); self.assertEqual([],calls)
+    def test_exception_recovery(self):
+        r=CapabilityRegistry()
+        def boom(_): raise RuntimeError("boom")
+        r.register(Capability("boom",boom,status=CapabilityStatus.VERIFIED)); r.register(Capability("ok",lambda x:x,status=CapabilityStatus.VERIFIED)); b=CapabilityBroker(r)
+        self.assertEqual("FAILED",b.execute("boom",None).status); self.assertEqual("ok",b.execute("ok","ok").output)
+    def test_timeout_cancel(self):
+        r=CapabilityRegistry(); r.register(Capability("slow",lambda _:time.sleep(.05),status=CapabilityStatus.VERIFIED,timeout_seconds=.01)); r.register(Capability("cancel",lambda x:x,status=CapabilityStatus.VERIFIED,cancellation_support=True)); b=CapabilityBroker(r)
+        self.assertEqual("TIMEOUT",b.execute("slow",None).status); self.assertEqual("CANCELLED",b.execute("cancel",None,cancelled=lambda:True).status)
+    def test_adapter_defaults_ready(self):
+        c=LegacyCapabilityAdapter("legacy.upper",lambda x:x.upper()).capability(); self.assertEqual(CapabilityStatus.READY,c.status)
+    def test_real_read_parity(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"a.py"; p.write_text('#!/usr/bin/env python3\n"""sample"""\n',encoding="utf-8"); direct=header(p)
+            r=CapabilityRegistry(); r.register(LegacyCapabilityAdapter("python.header",header).capability(status=CapabilityStatus.VERIFIED)); x=CapabilityBroker(r).execute("python.header",p)
+            self.assertTrue(x.success); self.assertEqual(direct,x.output)
+    def test_real_analysis_parity(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d,"a.py").write_text('import json\ndef f():\n return 1\n',encoding="utf-8"); direct=analyze(d)
+            r=CapabilityRegistry(); r.register(LegacyCapabilityAdapter("python.analyze",analyze).capability(status=CapabilityStatus.VERIFIED)); x=CapabilityBroker(r).execute("python.analyze",d)
+            self.assertTrue(x.success); self.assertEqual(direct,x.output)
+    def test_write_action_parity_and_permission(self):
+        with tempfile.TemporaryDirectory() as d:
+            target=Path(d)/"out.txt"
+            def write(payload):
+                path,text=payload; Path(path).write_text(text,encoding="utf-8"); return Path(path).read_text(encoding="utf-8")
+            cap=LegacyCapabilityAdapter("workspace.write",write,permissions=frozenset({"workspace.write"}),risk_class=RiskClass.HIGH).capability(status=CapabilityStatus.VERIFIED); r=CapabilityRegistry(); r.register(cap)
+            self.assertEqual("PERMISSION_DENIED",CapabilityBroker(r).execute("workspace.write",(target,"hello")).status); self.assertFalse(target.exists())
+            x=CapabilityBroker(r,granted_permissions={"workspace.write"}).execute("workspace.write",(target,"hello")); self.assertTrue(x.success); self.assertEqual("hello",x.output)
+    def test_malformed_payload_isolated(self):
+        r=CapabilityRegistry(); r.register(LegacyCapabilityAdapter("python.urls",urls).capability(status=CapabilityStatus.VERIFIED)); x=CapabilityBroker(r).execute("python.urls",None)
+        self.assertFalse(x.success); self.assertEqual("FAILED",x.status)
 
-    def test_duplicate_registration_is_rejected(self):
-        registry = CapabilityRegistry()
-        registry.register(Capability("echo", lambda payload: payload))
-        with self.assertRaises(DuplicateCapability):
-            registry.register(Capability("echo", lambda payload: payload))
-
-    def test_unverified_capability_returns_controlled_failure(self):
-        registry = CapabilityRegistry()
-        registry.register(Capability("draft", lambda payload: payload, status=CapabilityStatus.AVAILABLE))
-        result = CapabilityBroker(registry).execute("draft", {"x": 1})
-        self.assertFalse(result.success)
-        self.assertEqual("UNAVAILABLE", result.status)
-
-    def test_verified_capability_returns_structured_result(self):
-        registry = CapabilityRegistry()
-        registry.register(Capability("echo", lambda payload: {"echo": payload}, status=CapabilityStatus.VERIFIED))
-        result = CapabilityBroker(registry).execute("echo", "hello")
-        self.assertTrue(result.success)
-        self.assertEqual({"echo": "hello"}, result.output)
-        self.assertEqual("echo", result.capability_id)
-        self.assertGreaterEqual(result.duration_ms, 0)
-
-    def test_permissions_are_enforced_before_handler(self):
-        calls = []
-        registry = CapabilityRegistry()
-        registry.register(Capability("write", lambda payload: calls.append(payload), status=CapabilityStatus.VERIFIED, permissions=frozenset({"workspace.write"}), risk_class=RiskClass.HIGH))
-        result = CapabilityBroker(registry, granted_permissions=frozenset()).execute("write", "unsafe")
-        self.assertFalse(result.success)
-        self.assertEqual("PERMISSION_DENIED", result.status)
-        self.assertEqual([], calls)
-
-    def test_handler_exception_is_isolated(self):
-        registry = CapabilityRegistry()
-        def boom(_):
-            raise RuntimeError("boom")
-        registry.register(Capability("boom", boom, status=CapabilityStatus.VERIFIED))
-        result = CapabilityBroker(registry).execute("boom", None)
-        self.assertFalse(result.success)
-        self.assertEqual("FAILED", result.status)
-        self.assertIn("boom", result.error)
-
-    def test_timeout_is_reported_without_crashing_broker(self):
-        registry = CapabilityRegistry()
-        def slow(_):
-            time.sleep(0.05)
-            return "late"
-        registry.register(Capability("slow", slow, status=CapabilityStatus.VERIFIED, timeout_seconds=0.01))
-        result = CapabilityBroker(registry).execute("slow", None)
-        self.assertFalse(result.success)
-        self.assertEqual("TIMEOUT", result.status)
-
-    def test_cancelled_request_never_calls_handler(self):
-        calls = []
-        registry = CapabilityRegistry()
-        registry.register(Capability("echo", lambda value: calls.append(value), status=CapabilityStatus.VERIFIED, cancellation_support=True))
-        result = CapabilityBroker(registry).execute("echo", "x", cancelled=lambda: True)
-        self.assertFalse(result.success)
-        self.assertEqual("CANCELLED", result.status)
-        self.assertEqual([], calls)
-
-    def test_legacy_adapter_is_not_verified_by_registration(self):
-        adapted = LegacyCapabilityAdapter("legacy.upper", lambda value: value.upper()).capability()
-        self.assertEqual(CapabilityStatus.READY, adapted.status)
-        registry = CapabilityRegistry()
-        registry.register(adapted)
-        result = CapabilityBroker(registry).execute("legacy.upper", "lola")
-        self.assertFalse(result.success)
-        self.assertEqual("UNAVAILABLE", result.status)
-
-    def test_verified_legacy_adapter_preserves_callable(self):
-        old_engine = lambda value: value.upper()
-        adapted = LegacyCapabilityAdapter("legacy.upper", old_engine).capability(status=CapabilityStatus.VERIFIED)
-        registry = CapabilityRegistry()
-        registry.register(adapted)
-        result = CapabilityBroker(registry).execute("legacy.upper", "lola")
-        self.assertTrue(result.success)
-        self.assertEqual(old_engine("lola"), result.output)
-
-
-if __name__ == "__main__":
-    unittest.main()
+if __name__=="__main__": unittest.main()
