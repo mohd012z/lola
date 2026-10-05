@@ -257,7 +257,7 @@ class ChatOverlayService : Service() {
         try {
             wm?.addView(root, params)
             panelShown = true
-            
+
             startPolling()
         } catch (e: Exception) {
             stopForeground(true); stopSelf()
