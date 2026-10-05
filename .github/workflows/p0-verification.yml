@@ -1,0 +1,103 @@
+name: LOLA P0 Verification
+
+on:
+  push:
+    branches:
+      - "p0/**"
+    paths:
+      - "**.py"
+      - "requirements-test.txt"
+      - ".github/workflows/p0-verification.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "**.py"
+      - "requirements-test.txt"
+      - ".github/workflows/p0-verification.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p0-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-verification:
+    name: Python verification (3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-test.txt
+
+      - name: Record verification identity
+        run: |
+          echo "sha=${GITHUB_SHA}"
+          echo "ref=${GITHUB_REF}"
+          python --version
+          python -m pytest --version
+
+      - name: Compile every Python source
+        run: |
+          python - <<'PY'
+          import pathlib
+          import py_compile
+
+          failures = []
+          for path in pathlib.Path('.').rglob('*.py'):
+              if '.git' in path.parts:
+                  continue
+              try:
+                  py_compile.compile(str(path), doraise=True)
+              except Exception as exc:
+                  failures.append((str(path), str(exc)))
+
+          for path, error in failures:
+              print(f'FAIL {path}: {error}')
+          if failures:
+              raise SystemExit(1)
+          print('Python compile gate: GREEN')
+          PY
+
+      - name: Run complete pytest regression suite
+        run: python -m pytest -q
+
+      - name: Run P0 tests when present
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(tests/p0/test_*.py)
+          if (( ${#files[@]} == 0 )); then
+            echo "No tests/p0/test_*.py files yet; P0-specific gate is not applicable."
+            exit 0
+          fi
+          python -m pytest -q tests/p0
+
+      - name: Write verification summary
+        if: always()
+        run: |
+          {
+            echo "## LOLA P0 Verification"
+            echo "- Commit: ${GITHUB_SHA}"
+            echo "- Branch/ref: ${GITHUB_REF}"
+            echo "- Python: 3.12"
+            echo "- Full pytest suite and P0 tests are hard gates."
+          } >> "$GITHUB_STEP_SUMMARY"
