@@ -27,7 +27,7 @@
 2. **Duplicate citations or sources sharing one origin:** cannot count as independent corroboration. Test in Task 1.
 3. **Unavailable provider or malformed model response:** retain deterministic S0 behavior and report degraded capability. Test in Task 2.
 4. **Denied, timed-out, partial or failed tool action:** cannot produce an executed/verified success state. Test in Task 3.
-5. **Stale, superseded or contradicted memory after restart:** must stay blocked from retrieval or promotion. Test in Task 4.
+5. **Prompt-injected source/tool output and stale, superseded memory:** remain untrusted, cannot trigger actions or promotion, and stay blocked after restart. Test in Tasks 3, 4 and 6.
 
 ---
 
@@ -176,7 +176,7 @@
 - Preserve `CapabilityLevel` for the existing L0–L8 capability ladder.
 - Define `CognitiveLayer` for the L1–L5 perception/state/reasoning/abstraction/governance architecture; do not use one level label for both concepts.
 
-- [ ] Write failing full-chain tests for deterministic no-model completion, model-proposed answer pending verification, authorized read-only action, denied action, evidence mismatch/recheck and governed memory promotion/rejection.
+- [ ] Write failing full-chain tests for deterministic no-model completion, model-proposed answer pending verification, prompt-injected source/tool text treated as data, authorized read-only action, denied action, evidence mismatch/recheck and governed memory promotion/rejection.
 - [ ] Run `python -m pytest tests/test_brain_full_chain.py -q`; confirm RED.
 - [ ] Implement only the minimal integration and layer naming clarification needed for the tests to exercise the actual gateway-to-memory path.
 - [ ] Run `python -m pytest tests/test_brain_full_chain.py tests/test_cognitive_entry.py tests/test_cognitive_evidence_contract.py tests/test_capability_executor.py tests/test_brain_memory_integration.py -q`.
