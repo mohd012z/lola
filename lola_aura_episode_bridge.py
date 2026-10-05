@@ -39,8 +39,16 @@ class AuraEpisodeBridge:
         task_id: str,
         capability: str,
         capsule: ExecutionCapsule,
+        *,
+        defer_provider_binding: bool = False,
     ):
-        job = self.aura.create_job(trace_id, task_id, capability, capsule)
+        job = self.aura.create_job(
+            trace_id,
+            task_id,
+            capability,
+            capsule,
+            defer_provider_binding=defer_provider_binding,
+        )
         self._job_trace[job.job_id] = (trace_id, task_id)
         existing = [e for e in self._events if e["trace_id"] == trace_id and e["task_id"] == task_id and e["topic"] == "aura.job.queued"]
         if existing:
