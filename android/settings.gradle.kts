@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LOLAAndroid"
 include(":app")
+include(":provider-api")
