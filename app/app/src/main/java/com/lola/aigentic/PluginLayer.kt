@@ -385,7 +385,7 @@ class ChatSessions(private val dir: File) {
      *  when two sessions are created within the same millisecond. */
     private fun nextCreatedAt(): Long {
         val now = System.currentTimeMillis()
-        val maxExisting = list().maxOfOrNull { it.createdAt } ?: 0L
+        val maxExisting = this.list().maxOfOrNull { it.createdAt } ?: 0L
         return max(now, maxExisting + 1)
     }
 
