@@ -297,6 +297,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P7 Adaptive Execution Fabric routing gate on SIMULATION device profiles (weak_phone/mid_phone/high_phone/home_server): capability vector (cpu/ram/gpu/npu/storage/thermal/battery/network independent), dynamic-state policy change (same device hot+low-battery vs cool+charging routes differently), RESTRICTED_LOCAL policy boundary, and smallest-capability agent selection — no hardware, zero model calls, no network.",
     )
     p.add_argument(
+        "--trusted-edge-smoke",
+        action="store_true",
+        help="Run the P8 trusted-edge round-trip gate: phone -> authenticated edge -> TaskState -> remote agent -> CandidateIR -> phone fuse/admission. The server never modifies trusted memory directly (remote writes are refused; only the phone commits ADMITTED candidates). Zero model calls, no network, deterministic.",
+    )
+    p.add_argument(
         "--code-intel",
         help="Index a Python directory with the Code Intelligence layer and print the stats JSON (root path required; DB stored outside the root).",
     )
@@ -637,6 +642,15 @@ def main() -> int:
         from lola_adaptive_execution import run_adaptive_smoke
 
         result = run_adaptive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.trusted_edge_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--trusted-edge-smoke must run without target inputs.")
+        from lola_trusted_edge import run_trusted_edge_smoke
+
+        result = run_trusted_edge_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

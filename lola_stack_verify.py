@@ -40,6 +40,9 @@ _MODULES = (
     "lola_structural_transfer",
     "lola_immunity_admission",
     "lola_adaptive_execution",
+    "lola_task_state",
+    "lola_candidate_ir",
+    "lola_trusted_edge",
 )
 
 
@@ -175,6 +178,14 @@ def _adaptive_execution_ok() -> bool:
         return False
 
 
+def _trusted_edge_ok() -> bool:
+    try:
+        from lola_trusted_edge import run_trusted_edge_smoke
+        return bool(run_trusted_edge_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -193,6 +204,7 @@ def verify_merged_stack() -> dict:
         "structural_transfer": _structural_transfer_ok(),
         "immunity": _immunity_ok(),
         "adaptive_execution": _adaptive_execution_ok(),
+        "trusted_edge": _trusted_edge_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {
