@@ -38,6 +38,7 @@ _MODULES = (
     "lola_cognitive_blackboard",
     "lola_cee",
     "lola_structural_transfer",
+    "lola_immunity_admission",
 )
 
 
@@ -157,6 +158,14 @@ def _structural_transfer_ok() -> bool:
         return False
 
 
+def _immunity_ok() -> bool:
+    try:
+        from lola_immunity_admission import run_immunity_smoke
+        return bool(run_immunity_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -173,6 +182,7 @@ def verify_merged_stack() -> dict:
         "preferences": _preferences_ok(),
         "lcf_cee": _lcf_cee_ok(),
         "structural_transfer": _structural_transfer_ok(),
+        "immunity": _immunity_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {
