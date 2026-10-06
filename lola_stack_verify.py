@@ -49,6 +49,7 @@ _MODULES = (
     "lola_tiny_encoder",
     "lola_neural_fallback",
     "lola_knowledge_compiler",
+    "lola_learn_once",
 )
 
 
@@ -210,6 +211,14 @@ def _knowledge_compiler_ok() -> bool:
         return False
 
 
+def _learn_once_ok() -> bool:
+    try:
+        from lola_learn_once import run_learn_once_smoke
+        return bool(run_learn_once_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -231,6 +240,7 @@ def verify_merged_stack() -> dict:
         "trusted_edge": _trusted_edge_ok(),
         "neural_fallback": _neural_fallback_ok(),
         "knowledge_compiler": _knowledge_compiler_ok(),
+        "learn_once": _learn_once_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {
