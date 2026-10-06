@@ -1,19 +1,27 @@
 package com.msa.lola.engine
 
-/** Boundary between Kotlin orchestration and the native GGUF runtime.
- * Implementations must return false when a model cannot be loaded and must
- * never fabricate model output when the native runtime is unavailable.
- */
+data class GgufRuntimeConfig(
+    val threads: Int = 4,
+    val contextTokens: Int = 2048,
+    val maxNewTokens: Int = 128,
+) {
+    init {
+        require(threads in 1..16)
+        require(contextTokens in 512..32768)
+        require(maxNewTokens in 1..2048)
+        require(maxNewTokens < contextTokens)
+    }
+}
+
 interface GgufNativeBridge {
-    fun loadModel(path: String): Boolean
-    fun generate(prompt: String): String
+    fun loadModel(path: String, config: GgufRuntimeConfig = GgufRuntimeConfig()): Boolean
+    fun generate(prompt: String, maxNewTokens: Int = 128): String
     fun unload()
 }
 
-/** Safe default until a JNI-backed runtime is packaged in the APK. */
 class UnavailableGgufNativeBridge : GgufNativeBridge {
-    override fun loadModel(path: String) = false
-    override fun generate(prompt: String): String =
+    override fun loadModel(path: String, config: GgufRuntimeConfig) = false
+    override fun generate(prompt: String, maxNewTokens: Int): String =
         error("GGUF native runtime is unavailable")
     override fun unload() = Unit
 }
