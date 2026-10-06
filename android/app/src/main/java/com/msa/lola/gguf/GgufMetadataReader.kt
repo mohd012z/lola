@@ -20,7 +20,7 @@ class GgufMetadataReader(
         require(maxArrayElements > 0)
     }
 
-    fun read(input: InputStream): GgufMetadataResult = try {
+    fun read(input: InputStream): GgufMetadataResult {\n        return try {
         val magic = readExactly(input, 4)?.toString(Charsets.US_ASCII)
             ?: return invalid("Truncated GGUF magic")
         if (magic != "GGUF") return invalid("Invalid GGUF magic")
