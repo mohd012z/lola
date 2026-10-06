@@ -44,8 +44,9 @@ class GgufMetadataReader(
             values[key] = value
         }
         GgufMetadataResult(true, values)
-    } catch (e: Exception) {
-        invalid(e.message ?: e::class.java.simpleName)
+        } catch (e: Exception) {
+            invalid(e.message ?: e::class.java.simpleName)
+        }
     }
 
     private fun readArray(input: InputStream): List<Any>? {
