@@ -126,7 +126,11 @@ jobs:
           git add -u
           git commit -m "Code Doctor: conservative source hygiene repair"
           git push origin "$branch"
-          gh pr create --base main --head "$branch" --title "Code Doctor: safe automatic repairs" --body "Automated conservative text-hygiene repairs only. Semantic/compiler failures remain reported for review."
+          if gh pr create --base main --head "$branch" --title "Code Doctor: safe automatic repairs" --body "Automated conservative text-hygiene repairs only. Semantic/compiler failures remain reported for review."; then
+            echo "Safe repair PR created."
+          else
+            echo "::warning::Safe repairs were pushed to $branch, but GitHub Actions is not permitted to create the PR. Code/test health remains authoritative."
+          fi
 
       - name: Upload diagnostic report
         if: always()
