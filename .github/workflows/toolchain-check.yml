@@ -185,6 +185,9 @@ jobs:
             lola_gguf.py \
             lola_capability_envelope.py \
             lola_preferences.py \
+            lola_minima.py \
+            lola_minima_metrics.py \
+            lola_minima_shadow.py \
             lola_cir.py \
             lola_cognitive_store.py \
             lola_cognitive_blackboard.py \

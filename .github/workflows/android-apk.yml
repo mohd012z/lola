@@ -5,6 +5,8 @@ on:
     paths: [ "android/**", ".github/workflows/android-apk.yml" ]
   pull_request:
     paths: [ "android/**", ".github/workflows/android-apk.yml" ]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
