@@ -39,6 +39,7 @@ _MODULES = (
     "lola_cee",
     "lola_structural_transfer",
     "lola_immunity_admission",
+    "lola_adaptive_execution",
 )
 
 
@@ -166,6 +167,14 @@ def _immunity_ok() -> bool:
         return False
 
 
+def _adaptive_execution_ok() -> bool:
+    try:
+        from lola_adaptive_execution import run_adaptive_smoke
+        return bool(run_adaptive_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -183,6 +192,7 @@ def verify_merged_stack() -> dict:
         "lcf_cee": _lcf_cee_ok(),
         "structural_transfer": _structural_transfer_ok(),
         "immunity": _immunity_ok(),
+        "adaptive_execution": _adaptive_execution_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {

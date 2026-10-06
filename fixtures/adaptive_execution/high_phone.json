@@ -1,0 +1,19 @@
+{
+  "vector": {"cpu_cores": 8, "ram_mb": 16384, "gpu": true, "npu": true,
+             "storage_free_mb": 32768, "supports_local_gguf": true,
+             "trusted_edge_reachable": true, "network": true},
+  "state": {"battery_percent": 100, "charging": true, "thermal_throttling": false,
+            "available_ram_mb": 8000, "network_available": true},
+  "agents": [
+    {"id": "local_deterministic", "location": "device", "ladder_level": "L0",
+     "capabilities": ["cognition.deterministic"], "cost_rank": 0},
+    {"id": "local_large_gguf", "location": "device", "ladder_level": "L6",
+     "capabilities": ["cognition.neural"], "cost_rank": 6},
+    {"id": "local_tiny_gguf", "location": "device", "ladder_level": "L5",
+     "capabilities": ["cognition.neural"], "cost_rank": 5},
+    {"id": "edge_worker", "location": "edge", "ladder_level": "L3",
+     "capabilities": ["cognition.neural"], "cost_rank": 3},
+    {"id": "cloud_frontend", "location": "cloud", "ladder_level": "L7",
+     "capabilities": ["cognition.neural"], "cost_rank": 9}
+  ]
+}
