@@ -1,0 +1,506 @@
+package com.lola.aigentic
+
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+
+/**
+ * Plugin layer v2 — user-configured capabilities, all persisted as files so
+ * the JVM core is pure (unit-testable off-device):
+ *
+ *  - [ProviderStore]: OpenAI-compatible chat providers (base URL + API key +
+ *    model name). The key is written to a 0600 file; [Provider.redacted]
+ *    (the form sent to JS) REDACTS it. L7-external chat runs only through an
+ *    explicitly enabled provider — no silent network calls.
+ *  - [ChatClient]: minimal OpenAI /v1/chat/completions call (blocking;
+ *    intended to be invoked on a worker thread). Failures are typed,
+ *    never swallowed.
+ *  - [WorksStore]: file workspaces (the "Works" tab) — named sets of
+ *    file COPIES in app storage, plus FOLDER REFERENCES (SAF tree URI,
+ *    listed and read on demand — never copied).
+ *  - [ChatSessions]: multi-session conversation history with recall.
+ *
+ * Honesty contract: nothing here fabricates model output. If no provider
+ * is enabled, the UI says so and falls back to a labeled L0 status reply.
+ */
+
+/** JSON string escaping (backslashes first — order matters). */
+internal object J {
+    fun esc(s: String): String = s.replace("\\", "\\\\")
+        .replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+}
+
+/** JSON string un-escaping (inverse of [J.esc]; placeholder-safe order). */
+internal fun unescJson(s: String): String = s
+    .replace("\\\\", "\u0000").replace("\\n", "\n").replace("\\t", "\t")
+    .replace("\\\"", "\"").replace("\u0000", "\\")
+
+// --------------------------------------------------------------------------
+// Providers
+// --------------------------------------------------------------------------
+
+data class Provider(
+    val id: String,
+    var name: String,
+    var baseUrl: String,
+    var apiKey: String,
+    var model: String,
+    var enabled: Boolean,
+    var format: String = "openai"   // "openai" | "github" (Copilot API) | "huggingface" (Inference Providers)
+) {
+    fun redacted(): Map<String, Any?> = mapOf(
+        "id" to id,
+        "name" to name,
+        "base_url" to baseUrl,
+        "api_key" to (if (apiKey.isBlank()) "" else "•••" + apiKey.takeLast(4)),
+        "model" to model,
+        "enabled" to enabled,
+        "format" to (if (format.isBlank()) "openai" else format)
+    )
+}
+
+class ProviderStore(private val dir: File) {
+    class ProviderError(msg: String) : Exception(msg)
+
+    private fun file(id: String) = File(dir, "$id.json")
+
+    private fun validateId(id: String) {
+        if (id.isEmpty() || id.contains('/') || id.contains('\\') || id == "." || id == ".." ||
+            !id.matches(Regex("[a-zA-Z0-9_-]{1,64}"))
+        ) throw ProviderError("invalid provider id: \"$id\"")
+    }
+
+    fun save(p: Provider): Provider {
+        dir.mkdirs()
+        validateId(p.id)
+        require(p.baseUrl.isNotBlank()) { "base_url required" }
+        require(p.model.isNotBlank()) { "model required" }
+        val norm = p.copy(baseUrl = p.baseUrl.trimEnd('/').ifBlank { p.baseUrl })
+        val f = file(p.id)
+        f.writeText(
+            """
+            {
+              "id": "${J.esc(norm.id)}",
+              "name": "${J.esc(norm.name)}",
+              "base_url": "${J.esc(norm.baseUrl)}",
+              "api_key": "${J.esc(norm.apiKey)}",
+              "model": "${J.esc(norm.model)}",
+              "enabled": ${norm.enabled},
+              "format": "${J.esc(if (norm.format.isBlank()) "openai" else norm.format)}"
+            }
+            """.trimIndent()
+        )
+        runCatching { f.setReadable(false, false); f.setWritable(false, false) }
+        f.setReadable(true, false); f.setWritable(true, false)
+        return p
+    }
+
+    fun remove(id: String): Boolean {
+        validateId(id)
+        return file(id).delete()
+    }
+
+    fun list(): List<Provider> {
+        val files = dir.listFiles { f -> f.name.endsWith(".json") } ?: return emptyList()
+        return files.mapNotNull { f ->
+            runCatching {
+                val j = f.readText()
+                fun g(key: String, default: String = ""): String =
+                    Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
+                        ?.groupValues?.get(1)?.let { unescJson(it) } ?: default
+                fun b(key: String): Boolean =
+                    Regex("\"$key\"\\s*:\\s*(true|false)").find(j)?.groupValues?.get(1) == "true"
+                Provider(g("id", f.name.removeSuffix(".json")), g("name", g("id")),
+                    g("base_url"), g("api_key"), g("model"), b("enabled"), g("format", "openai").ifBlank { "openai" })
+            }.getOrNull()
+        }.sortedBy { it.id }
+    }
+
+    fun get(id: String): Provider? = list().firstOrNull { it.id == id }
+
+    val active: Provider?
+        get() = list().firstOrNull { it.enabled }
+}
+
+// --------------------------------------------------------------------------
+// Chat client (OpenAI-compatible)
+// --------------------------------------------------------------------------
+
+data class ChatMessage(val role: String, val content: String)
+
+open class ChatClient {
+    class ChatError(msg: String) : Exception(msg)
+
+    /** Endpoint path for the provider's API format (JVM-testable).
+     *  "github" = GitHub Copilot API (Authorization: Bearer <Copilot access
+     *  token>). Everything else (OpenAI, Ollama, llama.cpp) = /v1 path. */
+    open fun endpointPath(p: Provider): String = when (p.format) {
+        "github" -> "/chat/completions"
+        "huggingface" -> "/v1/chat/completions"
+        else -> "/v1/chat/completions"
+    }
+
+    /** Blocking call. [baseUrl] must be the host root (e.g.
+     *  https://api.openai.com) — the client appends /v1/chat/completions. */
+    open fun complete(p: Provider, messages: List<ChatMessage>): String {
+        val base = p.baseUrl.trimEnd('/')
+        val url = URL(base + endpointPath(p))
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 120_000
+            setRequestProperty("Content-Type", "application/json")
+            if (p.apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${p.apiKey}")
+            if (p.format == "github") {
+                setRequestProperty("User-Agent", "lola-aigentic")
+                setRequestProperty("Editor-Version", "lola-aigentic")
+                setRequestProperty("Copilot-Integration-Id", "lola-aigentic")
+            } else if (p.format == "huggingface") {
+                setRequestProperty("User-Agent", "lola-aigentic")
+            }
+            doOutput = true
+        }
+        val body = buildString {
+            append("{\"model\":\"")
+            append(J.esc(p.model))
+            append("\",\"messages\":[")
+            messages.takeLast(32).forEachIndexed { i, m ->
+                if (i > 0) append(",")
+                append("{\"role\":\"")
+                append(J.esc(m.role.ifBlank { "user" }))
+                append("\",\"content\":\"")
+                append(J.esc(m.content))
+                append("\"}")
+            }
+            append("]}")
+        }
+        var resp: String? = null
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            resp = stream?.bufferedReader()?.use { it.readText() }
+            if (code !in 200..299)
+                throw ChatError("HTTP $code: " + (resp ?: "").take(300))
+        } catch (e: ChatError) {
+            throw e
+        } catch (e: Exception) {
+            throw ChatError("request failed: " + e.message)
+        } finally {
+            conn.disconnect()
+        }
+        val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
+            ?: throw ChatError("no content in response: " + (resp ?: "").take(300))
+        return unescJson(m.groupValues[1])
+    }
+}
+
+// --------------------------------------------------------------------------
+// Works (file workspaces: copies + folder references)
+// --------------------------------------------------------------------------
+
+data class WorkFile(
+    val workId: String,
+    val fileId: String,
+    val filename: String,
+    val sizeBytes: Long,
+    val path: String
+)
+
+/**
+ * A FOLDER reference in a work: the SAF document-tree URI is persisted
+ * (read permission granted by the user in the picker). Files INSIDE the
+ * folder are NOT copied — they are listed and read on demand (the LLM/agent
+ * decides what to read). [uri] is opaque to the JVM layer.
+ */
+data class WorkFolder(
+    val workId: String,
+    val folderId: String,
+    val name: String,
+    val uri: String
+)
+
+class WorksStore(private val root: File) {
+    class WorksError(msg: String) : Exception(msg)
+
+    private fun workDir(id: String) = File(root, id)
+
+    private fun validateId(id: String) {
+        if (id.isEmpty() || id.contains('/') || id.contains('\\') || id == "." || id == ".." ||
+            !id.matches(Regex("[a-zA-Z0-9_-]{1,64}"))
+        ) throw WorksError("invalid work id: \"$id\"")
+    }
+
+    fun createWork(name: String): String {
+        root.mkdirs()
+        val slug = name.trim().lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9_-]+"), "-").trim('-').ifEmpty { "work" }.take(28)
+        var id = slug
+        var i = 2
+        while (workDir(id).exists()) { id = "$slug-$i"; i++ }
+        workDir(id).mkdirs()
+        meta(id).writeText(name.trim().ifEmpty { id })
+        return id
+    }
+
+    fun addFile(workId: String, src: File, filename: String): WorkFile {
+        validateId(workId)
+        if (!src.isFile) throw WorksError("file not found: " + src.path)
+        val wd = workDir(workId)
+        if (!wd.isDirectory) throw WorksError("unknown work: $workId")
+        val fileId = "f" + System.currentTimeMillis().toString(36) +
+            (src.name.hashCode() and 0xffff).toString(36)
+        val dest = File(wd, fileId)
+        src.inputStream().use { fin -> dest.outputStream().use { fin.copyTo(it) } }
+        return WorkFile(workId, fileId, filename.ifBlank { src.name }, dest.length(), dest.absolutePath)
+    }
+
+    fun removeFile(workId: String, fileId: String): Boolean {
+        validateId(workId)
+        if (fileId.contains('/') || fileId.contains('\\')) throw WorksError("invalid file id")
+        return File(workDir(workId), fileId).delete()
+    }
+
+    fun files(workId: String): List<WorkFile> {
+        validateId(workId)
+        val wd = workDir(workId)
+        val files = wd.listFiles { f -> f.isFile && f.name.startsWith("f") && !f.name.contains('.') } ?: return emptyList()
+        return files.map { WorkFile(workId, it.name, it.name, it.length(), it.absolutePath) }
+            .sortedBy { it.path }
+    }
+
+    private fun meta(id: String) = File(workDir(id), "meta.txt")
+    private fun foldersFile(id: String) = File(workDir(id), "folders.json")
+
+    private fun writeFolders(workId: String, list: List<WorkFolder>) {
+        foldersFile(workId).writeText(
+            list.joinToString(",", "[", "]") {
+                "{\"folder_id\": \"${J.esc(it.folderId)}\", \"name\": \"${J.esc(it.name)}\", \"uri\": \"${J.esc(it.uri)}\"}"
+            }
+        )
+    }
+
+    fun folders(workId: String): List<WorkFolder> {
+        validateId(workId)
+        val f = foldersFile(workId)
+        if (!f.isFile) return emptyList()
+        return try {
+            val j = f.readText()
+            val out = mutableListOf<WorkFolder>()
+            for (obj in j.substringAfter('[').substringBeforeLast(']').split('}')) {
+                if (!obj.contains('{')) continue
+                fun g(key: String): String =
+                    Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(obj)
+                        ?.groupValues?.get(1)?.let { unescJson(it) } ?: ""
+                val fid = g("folder_id"); val nm = g("name"); val uri = g("uri")
+                if (fid.isNotBlank()) out += WorkFolder(workId, fid, nm.ifBlank { fid }, uri)
+            }
+            out
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun addFolder(workId: String, name: String, uri: String): WorkFolder {
+        validateId(workId)
+        if (!workDir(workId).isDirectory) throw WorksError("unknown work: $workId")
+        val existing = folders(workId)
+        val slug = name.trim().lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9_-]+"), "-").trim('-').ifEmpty { "folder" }.take(24)
+        var fid = slug
+        var i = 2
+        while (existing.any { it.folderId == fid }) { fid = "$slug-$i"; i++ }
+        val wf = WorkFolder(workId, fid, name.trim().ifEmpty { slug }, uri)
+        writeFolders(workId, existing + wf)
+        return wf
+    }
+
+    fun removeFolder(workId: String, folderId: String): Boolean {
+        validateId(workId)
+        if (folderId.contains('/') || folderId.contains('\\')) throw WorksError("invalid folder id")
+        val all = folders(workId)
+        val remaining = all.filterNot { it.folderId == folderId }
+        if (remaining.size == all.size) return false
+        writeFolders(workId, remaining)
+        return true
+    }
+
+    fun works(): List<Map<String, Any?>> {
+        val dirs = root.listFiles { f -> f.isDirectory } ?: return emptyList()
+        return dirs.map { d ->
+            val f = files(d.name)
+            mapOf(
+                "id" to d.name,
+                "name" to (meta(d.name).takeIf { it.isFile }?.readText()?.trim() ?: d.name),
+                "files" to f,
+                "folders" to folders(d.name),
+                "total_bytes" to f.sumOf { it.sizeBytes }
+            )
+        }.sortedByDescending { it["id"].toString() }
+    }
+
+    fun removeWork(workId: String): Boolean {
+        validateId(workId)
+        val wd = workDir(workId)
+        val files = wd.listFiles() ?: return false
+        var ok = true
+        files.forEach { ok = it.delete() && ok }
+        ok = wd.delete() && ok
+        return ok
+    }
+}
+
+// --------------------------------------------------------------------------
+// Chat sessions (history + recall)
+// --------------------------------------------------------------------------
+
+/**
+ * Multi-session chat history. Each session is a directory:
+ *   <dir>/<id>/meta.json  — {"id","title","work_id","created_at"}
+ *   <dir>/<id>/log.txt    — lines of "role<tab>content"
+ *                           (role: user|assistant|agent|tool)
+ *
+ * Deterministic ids (slug + counter suffix) so the same title twice never
+ * collides; ids are the only identifiers (validated, no path tricks).
+ */
+class ChatSessions(private val dir: File) {
+    class SessionsError(msg: String) : Exception(msg)
+
+    data class Session(
+        val id: String,
+        val title: String,
+        val workId: String?,
+        val createdAt: Long,
+        val providerId: String? = null   // per-session model binding; null = use the active provider
+    )
+
+    private fun validateId(id: String) {
+        if (!id.matches(Regex("[a-zA-Z0-9_-]{1,64}"))) throw SessionsError("invalid session id: \"$id\"")
+    }
+    private fun dirOf(id: String) = File(dir, id)
+    private fun metaOf(id: String) = File(dirOf(id), "meta.json")
+    private fun logOf(id: String) = File(dirOf(id), "log.txt")
+
+    /** Strictly-monotonic created_at: never <= any existing session's value, so
+     *  `list()`'s `sortedByDescending { createdAt }` stays deterministic even
+     *  when two sessions are created within the same millisecond. */
+    private fun nextCreatedAt(): Long {
+        val now = System.currentTimeMillis()
+        val maxExisting = this.list().maxOfOrNull { it.createdAt } ?: 0L
+        return (maxExisting + 1).coerceAtLeast(now)
+    }
+
+    private fun writeMeta(id: String, title: String, workId: String?, createdAt: Long, providerId: String? = null) {
+        val j = buildString {
+            append("{")
+            append("\"id\": \"").append(J.esc(id)).append("\", ")
+            append("\"title\": \"").append(J.esc(title)).append("\", ")
+            if (workId == null) append("\"work_id\": null, ")
+            else append("\"work_id\": \"").append(J.esc(workId)).append("\", ")
+            if (providerId == null) append("\"provider_id\": null, ")
+            else append("\"provider_id\": \"").append(J.esc(providerId)).append("\", ")
+            append("\"created_at\": ").append(createdAt).append("}")
+        }
+        metaOf(id).writeText(j)
+    }
+
+    fun create(title: String, workId: String?): String {
+        dir.mkdirs()
+        val slug = title.trim().takeIf { it.isNotEmpty() } ?: "chat"
+        val base = slug.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "chat" }.take(24)
+        var id = base
+        var i = 2
+        while (dirOf(id).exists() || list().any { it.id == id }) { id = "$base-$i"; i++ }
+        dirOf(id).mkdirs()
+        writeMeta(id, title.trim().ifEmpty { base }, workId, nextCreatedAt())
+        return id
+    }
+
+    fun list(): List<Session> {
+        val ds = dir.listFiles { f -> f.isDirectory } ?: return emptyList()
+        return ds.mapNotNull { d ->
+            val j = metaOf(d.name).takeIf { it.isFile }?.readText() ?: return@mapNotNull null
+            fun g(key: String, default: String = ""): String =
+                Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
+                    ?.groupValues?.get(1)?.let { unescJson(it) } ?: default
+            fun b(key: String): String? =
+                Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
+                    ?.groupValues?.get(1)?.let { unescJson(it) }
+            fun n(key: String): Long =
+                Regex("\"$key\"\\s*:\\s*(-?\\d+)").find(j)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            Session(d.name, g("title", d.name), b("work_id"), n("created_at"), b("provider_id"))
+        }.sortedByDescending { it.createdAt }
+    }
+
+    fun get(id: String): Session? { validateId(id); return list().firstOrNull { it.id == id } }
+
+    fun rename(id: String, title: String) {
+        val s = get(id) ?: throw SessionsError("unknown session: $id")
+        writeMeta(id, title.trim().ifEmpty { s.title }, s.workId, s.createdAt, s.providerId)
+    }
+
+    /** Bind (or unbind, null) this session to a specific provider. Null =
+     *  follow the globally active provider. */
+    fun bindProvider(id: String, providerId: String?) {
+        val s = get(id) ?: throw SessionsError("unknown session: $id")
+        writeMeta(id, s.title, s.workId, s.createdAt, providerId)
+    }
+
+    /** Export the session as shareable plain text (Markdown-ish), pure JVM.
+     *  Used by the system share sheet — works with any messaging app. */
+    fun exportText(id: String): String {
+        val s = get(id) ?: throw SessionsError("unknown session: $id")
+        val msgs = load(id)
+        val sb = StringBuilder()
+        sb.append("# ").append(s.title).append("\n\n")
+        sb.append("_Exported from LOLA Aigentic · ").append(msgs.size).append(" message(s)_\n\n")
+        for (m in msgs) {
+            val who = when (m.role) {
+                "user" -> "**You**"
+                "assistant" -> "**LOLA**"
+                "agent" -> "**LOLA agent**"
+                "tool" -> "> _tool_"
+                else -> "**${m.role}**"
+            }
+            if (m.role == "tool") sb.append(who).append(": ").append(m.content).append("\n")
+            else sb.append(who).append(": \n").append(m.content).append("\n\n")
+        }
+        sb.append("_Evidence labels (E0–E3) in the text are the app's honest sourcing tags._")
+        return sb.toString()
+    }
+
+    fun delete(id: String): Boolean {
+        validateId(id)
+        val d = dirOf(id)
+        if (!d.exists()) return false
+        d.listFiles()?.forEach { it.delete() }
+        return d.delete()
+    }
+
+    fun load(id: String): List<ChatMessage> {
+        validateId(id)
+        val f = logOf(id)
+        if (!f.isFile) return emptyList()
+        return f.readLines().mapNotNull { line ->
+            val t = line.indexOf('\t')
+            if (t <= 0) return@mapNotNull null
+            ChatMessage(line.substring(0, t), line.substring(t + 1))
+        }
+    }
+
+    fun append(id: String, msg: ChatMessage) {
+        validateId(id)
+        dirOf(id).mkdirs()
+        logOf(id).appendText(msg.role + "\t" + msg.content.replace("\r", " ").replace("\n", " ") + "\n")
+    }
+
+    /** Clear = drop the session's messages; the session no longer appears in
+     *  [list] (its directory is removed). The UI recreates a fresh session
+     *  when the user wants to keep the thread going. */
+    fun clear(id: String): Boolean {
+        validateId(id)
+        val d = dirOf(id)
+        if (!d.exists()) return false
+        d.listFiles()?.forEach { it.delete() }
+        return d.delete()
+    }
+}

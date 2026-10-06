@@ -1,0 +1,1004 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#212121">
+<title>LOLA Aigentic</title>
+<style>
+:root{color-scheme:dark;--bg:#212121;--panel:#2f2f2f;--panel2:#171717;--line:#3a3a3a;--text:#ececec;--muted:#9b9b9b;--accent:#10a37f;--accent2:#1a7f64;--ok:#58d7a7;--warn:#ffc45e;--bad:#ff6b80;--fs:17px;--user:#2f3b52}
+*{box-sizing:border-box}html{font-size:var(--fs)}
+html,body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;height:100%;overflow:hidden}
+button{font:inherit;color:inherit}
+/* ---------- top bar ---------- */
+#top{position:fixed;top:0;left:0;right:0;z-index:60;background:var(--bg);padding:calc(10px + env(safe-area-inset-top)) 12px 6px;display:flex;align-items:center;gap:10px}
+#menuBtn{width:38px;height:38px;border:none;background:none;font-size:1.35rem;cursor:pointer;color:var(--muted);border-radius:10px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+#menuBtn:active{background:var(--panel)}
+#segment{position:absolute;left:50%;transform:translateX(-50%);background:var(--panel);border-radius:999px;padding:3px;display:flex;gap:2px}
+#segment button{border:none;background:none;padding:6px 18px;border-radius:999px;font-size:.84rem;font-weight:600;color:var(--muted);cursor:pointer}
+#segment button.on{background:#4d4d4d;color:#fff}
+#topTitleTxt{position:fixed;top:calc(49px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:59;color:var(--muted);font-size:.66rem;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#topRight{margin-left:auto;display:flex;gap:2px;align-items:center;flex:0 0 auto}
+#assBtn{width:36px;height:36px;border:none;background:none;font-size:1.1rem;cursor:pointer;color:var(--muted);border-radius:10px;display:flex;align-items:center;justify-content:center}
+#assBtn:active{background:var(--panel)}
+#assBtn.on{color:var(--ok)}
+#netDot{font-size:.62rem;color:var(--muted);display:flex;align-items:center;gap:4px;margin-right:6px}
+#netDot i{width:8px;height:8px;border-radius:50%;background:var(--bad);display:inline-block}
+#netDot.on i{background:var(--ok)}
+/* ---------- chat column (full height, composer bottom) ---------- */
+#chatCol{position:fixed;inset:0;top:64px;bottom:0;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+#msgsWrap{flex:1 1 auto;overflow-y:auto;padding:10px 14px 14px;min-height:0}
+#msgs{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+#empty{max-width:560px;margin:12vh auto 0;text-align:center;display:none}
+#empty.on{display:block}
+#empty .mark{width:64px;height:64px;margin:0 auto 14px;border-radius:16px;background:#08111f;border:1px solid #1e2c44;display:flex;align-items:center;justify-content:center;font-size:1.9rem}
+#empty h2{font-size:1.45rem;margin:0 0 4px;font-weight:700}
+#empty .sub{color:var(--muted);font-size:.85rem}
+#chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:22px}
+#chips button{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:9px 15px;font-size:.82rem;cursor:pointer}
+#chips button:active{background:#3a3a3a}
+/* messages — ChatGPT style: user pill right, lola plain left, copy on hover-ish */
+.m{max-width:100%}
+.m.user{display:flex;justify-content:flex-end}
+.m.user .bub{background:var(--user);border-radius:24px;padding:9px 15px;max-width:85%;white-space:pre-wrap;word-wrap:break-word;font-size:.95rem}
+.m.assistant .lab,.m.tool .lab,.m.agent .lab{color:var(--muted);font-size:.66rem;text-transform:uppercase;letter-spacing:.6px;margin-bottom:2px;font-weight:700;display:flex;gap:8px;align-items:center}
+.m.assistant .txt,.m.agent .txt{white-space:pre-wrap;word-wrap:break-word;font-size:.98rem}
+.m.agent .txt{font-size:.9rem}
+.m.tool .txt{color:var(--muted);font-size:.78rem;background:var(--panel2);border:1px dashed var(--line);border-radius:10px;padding:6px 10px;white-space:pre-wrap;margin-top:3px}
+.copyBtn{border:none;background:none;color:var(--muted);cursor:pointer;font-size:.72rem;padding:2px 6px;border-radius:8px;display:inline-flex;gap:4px;align-items:center}
+.copyBtn:active{background:#3a3a3a}
+.copyBtn.done{color:var(--ok)}
+#typing{max-width:760px;margin:0 auto;color:var(--muted);font-size:.85rem;padding:4px 2px;display:none}
+#typing.on{display:block}
+/* ---------- composer (bottom pill) ---------- */
+#composerZone{flex:0 0 auto;padding:4px 12px 10px}
+#contextBar{max-width:760px;margin:0 auto 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#contextBar .ctx{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:.72rem;color:var(--muted);cursor:pointer;display:inline-flex;gap:5px;align-items:center}
+#contextBar .ctx.on{border-color:var(--accent);color:var(--accent)}
+#contextBar .ctx.warn{border-color:var(--warn);color:var(--warn)}
+#composer{max-width:760px;margin:0 auto;display:flex;align-items:flex-end;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:28px;padding:7px 8px 7px 14px}
+#composer textarea{flex:1;border:none;background:none;color:var(--text);resize:none;font:inherit;font-size:.98rem;max-height:120px;line-height:1.35;padding:6px 0}
+#composer textarea::placeholder{color:var(--muted)}
+.cbtn{width:38px;height:38px;border-radius:50%;border:none;background:none;font-size:1.15rem;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--muted);flex:0 0 auto}
+.cbtn:active{background:#3a3a3a}
+.cbtn.listening{color:var(--bad)}
+#sendBtn{background:var(--accent);color:#fff;font-size:1.1rem}
+#statusLine{max-width:760px;margin:6px auto 0;font-size:.74rem;color:var(--muted);min-height:1em;padding:0 4px}
+/* ---------- drawer ---------- */
+#scrim{position:fixed;inset:0;background:#000a;z-index:80;display:none}
+#scrim.on{display:block}
+#drawer{position:fixed;top:0;left:0;bottom:0;width:min(82vw,330px);background:var(--panel2);z-index:81;transform:translateX(-105%);transition:transform .22s ease;display:flex;flex-direction:column;border-right:1px solid var(--line)}
+#drawer.on{transform:translateX(0)}
+#drawerHead{padding:calc(12px + env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;gap:10px}
+#drawerHead .mark{width:38px;height:38px;border-radius:10px;background:#08111f;border:1px solid #1e2c44;display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex:0 0 auto}
+#drawerHead b{font-size:1rem}
+#drawerHead .sub{color:var(--muted);font-size:.68rem}
+#drawerClose{margin-left:auto;border:none;background:none;color:var(--muted);font-size:1.2rem;cursor:pointer;padding:4px}
+#newChatBtn{margin:4px 14px 10px;background:var(--accent);border:none;color:#fff;border-radius:14px;padding:11px;font-weight:700;cursor:pointer;font-size:.9rem}
+#newChatBtn:active{background:var(--accent2)}
+#drawerNav{padding:0 8px 8px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.navItem{display:flex;align-items:center;gap:10px;padding:10px 10px;border-radius:12px;cursor:pointer;font-size:.9rem;color:var(--text)}
+.navItem:active{background:var(--panel)}
+.navItem .ic{font-size:1.05rem;width:24px;text-align:center}
+.navItem span.chev{margin-left:auto;color:var(--muted);font-size:.8rem}
+.sessHead{padding:6px 10px 4px;font-size:.66rem;font-weight:700;letter-spacing:.8px;color:var(--muted);text-transform:uppercase}
+#provRow{margin:0 14px 10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;font-size:.78rem;display:flex;gap:8px;align-items:center}
+#provRow select{flex:1;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:8px;padding:6px;font:inherit;font-size:.78rem}
+#sessList{flex:1;overflow-y:auto;padding:2px 8px 10px}
+.sess{padding:9px 10px;border-radius:12px;cursor:pointer;display:flex;align-items:center;gap:8px}
+.sess.on{background:var(--panel)}
+.sess .t{flex:1;min-width:0}
+.sess .t b{display:block;font-size:.85rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sess .t span{font-size:.68rem;color:var(--muted)}
+.sess .acts{display:flex;gap:2px}
+.sess .acts button{border:none;background:none;color:var(--muted);cursor:pointer;font-size:.85rem;padding:4px;border-radius:8px}
+.sess .acts button:active{background:#3a3a3a}
+#envChips{display:flex;flex-wrap:wrap;gap:3px;margin:2px 14px 6px}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:.64rem;color:var(--muted)}
+.chip.ok{border-color:#1f4a3a;color:var(--ok)}
+.chip.dim{opacity:.4}
+/* ---------- sheets ---------- */
+.sheet{position:fixed;inset:0;z-index:70;background:var(--bg);display:none;flex-direction:column}
+.sheet.on{display:flex}
+#sheetHead{padding:calc(10px + env(safe-area-inset-top)) 14px 8px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
+#sheetHead button.back{border:none;background:none;color:var(--muted);font-size:1.3rem;cursor:pointer;padding:4px}
+#sheetHead b{font-size:1.05rem}
+.sheetBody{flex:1;overflow-y:auto;padding:12px 14px calc(16px + env(safe-area-inset-bottom));max-width:760px;width:100%;margin:0 auto}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:16px;padding:13px;margin:9px 0}
+.card h3{margin:0 0 8px;font-size:.95rem}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:12px;padding:9px 13px;font-weight:600;cursor:pointer;font-size:.84rem}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{background:#3a2026;border-color:#57202d;color:var(--bad)}
+.btn.ghost{background:var(--panel2)}
+.btn.tiny{padding:6px 10px;border-radius:9px;font-size:.74rem}
+.search{width:100%;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:12px;padding:10px;font:inherit}
+textarea.search{resize:vertical}
+input[type=range]{flex:1;accent-color:var(--accent)}
+input[type=checkbox]{accent-color:var(--accent);width:1.1rem;height:1.1rem}
+.model,.work{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:11px;margin:8px 0}
+.model.on{border-color:var(--ok)}
+.wfile{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:.78rem;padding:5px 0;border-bottom:1px solid #2a2a2a}
+.wfile:last-child{border-bottom:none}
+.wfile .acts{display:flex;gap:2px}
+.wfile .acts button{border:none;background:none;color:var(--muted);cursor:pointer;padding:2px 6px;border-radius:8px}
+.pbar{height:8px;background:var(--panel);border-radius:99px;overflow:hidden;margin-top:8px}
+.pbar>div{height:100%;background:linear-gradient(90deg,#10a37f,#58d7a7);width:0%}
+.sub{color:var(--muted);font-size:.75rem}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
+/* attach-file sheet rows */
+.attFile{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;border-radius:12px;background:var(--panel);border:1px solid var(--line);margin:7px 0;font-size:.85rem;cursor:pointer}
+.attFile:active{background:#3a3a3a}
+.attFile .sz{color:var(--muted);font-size:.72rem;flex:0 0 auto}
+/* AI assistant slide-in panel */
+#assPanel{position:fixed;top:0;right:0;bottom:0;width:min(86vw,360px);background:var(--panel2);z-index:85;transform:translateX(105%);transition:transform .22s ease;display:flex;flex-direction:column;border-left:1px solid var(--line);box-shadow:-8px 0 32px #0009}
+#assPanel.on{transform:translateX(0)}
+#assHead{padding:calc(12px + env(safe-area-inset-top)) 12px 10px;display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
+#assHead b{font-size:.92rem}
+#assHead select{margin-left:auto;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:8px;padding:5px 4px;font-size:.7rem;max-width:110px}
+#assHead button{border:none;background:none;color:var(--muted);font-size:1.05rem;cursor:pointer;padding:4px 6px}
+#assMsgs{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+#assMsgs .m .txt{font-size:.88rem}
+#assFoot{display:flex;gap:6px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);align-items:flex-end}
+#assInput{flex:1;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:18px;padding:9px 13px;font:inherit;font-size:.88rem;resize:none;max-height:100px}
+/* works segment column */
+#workCol{position:fixed;inset:0;top:64px;bottom:0;overflow-y:auto;padding:0 14px calc(14px + env(safe-area-inset-bottom));display:none}
+#workCol.on{display:block}
+#workCol .inner{max-width:760px;margin:0 auto;padding-top:10px}
+/* ---------- preview modal (code / HTML viewer) ---------- */
+#previewModal{position:fixed;inset:0;z-index:95;background:#000c;display:none;flex-direction:column}
+#previewModal.on{display:flex}
+#previewHead{padding:calc(10px + env(safe-area-inset-top)) 14px 8px;display:flex;align-items:center;gap:10px;background:var(--panel2);border-bottom:1px solid var(--line)}
+#previewHead b{font-size:.9rem;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#previewBody{flex:1;overflow:auto;background:#111}
+#previewBody pre{margin:0;padding:14px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#d6e2f0;white-space:pre-wrap;word-break:break-word}
+#previewBody iframe{border:none;width:100%;height:100%;background:#fff}
+/* ---------- mini chat overlay ---------- */
+#miniBubble{position:fixed;right:14px;bottom:118px;width:50px;height:50px;border-radius:50%;background:var(--accent);color:#fff;font-size:1.35rem;display:flex;align-items:center;justify-content:center;z-index:90;cursor:grab;user-select:none;touch-action:none;box-shadow:0 4px 16px #0009}
+#miniPanel{position:fixed;right:10px;bottom:150px;width:min(88vw,380px);max-height:58vh;display:none;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:18px;z-index:91;box-shadow:0 8px 32px #000c;overflow:hidden}
+#miniPanel.on{display:flex}
+#miniHead{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);font-size:.82rem;font-weight:700}
+#miniHead button{border:none;background:none;color:var(--muted);cursor:pointer;font-size:1.05rem;padding:2px 6px}
+#miniMsgs{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:140px}
+#miniMsgs .m.assistant .txt{font-size:.84rem}
+#miniMsgs .m.user .bub{font-size:.84rem}
+#miniFoot{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);align-items:flex-end}
+#miniInput{flex:1;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:18px;padding:8px 12px;font:inherit;font-size:.85rem;resize:none;max-height:80px}
+#miniFoot .cbtn{width:34px;height:34px;font-size:1rem}
+</style>
+</head>
+<body>
+
+<!-- ================= TOP BAR ================= -->
+<div id="top">
+  <button id="menuBtn" title="Menu" onclick="openDrawer()">☰</button>
+  <div id="segment">
+    <button id="segChat" class="on" onclick="seg('chat')">Chat</button>
+    <button id="segWork" onclick="seg('work')">Work</button>
+  </div>
+  <div id="topRight">
+    <span id="netDot" title="network"><i></i><span id="netTxt">…</span></span>
+    <button id="assBtn" title="AI assistant" onclick="toggleAssistant()">🧩</button>
+  </div>
+</div>
+<div id="topTitleTxt">New chat</div>
+
+<!-- ================= CHAT ================= -->
+<div id="chatCol">
+  <div id="msgsWrap">
+    <div id="empty" class="on">
+      <div class="mark">🤖</div>
+      <h2>LOLA Aigentic</h2>
+      <div class="sub">Portable runtime · evidence-first (E0–E3) · GGUF store + remote providers</div>
+      <div id="chips">
+        <button onclick="chipSend('List my models and the current capability envelope')">🧠 Models + envelope</button>
+        <button onclick="chipSend('What works and files do I have?')">🗂 My works</button>
+        <button onclick="chipSend('Explain the evidence labels E0 to E3 and when each is used')">🏷 E0–E3 explained</button>
+        <button onclick="chipSend('How do I connect a hosted GGUF model (llama.cpp or Ollama)?')">🔗 Connect GGUF server</button>
+      </div>
+    </div>
+    <div id="msgs"></div>
+    <div id="typing">LOLA is thinking…</div>
+  </div>
+  <div id="composerZone">
+    <div id="contextBar">
+      <span class="ctx" id="ctxAgent" onclick="toggleAgent()">⚡ Agent</span>
+      <span class="ctx" id="ctxModel" onclick="openSheet('sheet-plugins')">🧠 model</span>
+      <span class="ctx" id="ctxWork" onclick="seg('work')">🗂 no work</span>
+      <span class="ctx" onclick="shareChat()">⇪ Share</span>
+      <span class="ctx" onclick="openDrawer()">🕗 History</span>
+    </div>
+    <div id="composer">
+      <button class="cbtn" title="Attach a work file" onclick="attachWork()">＋</button>
+      <textarea id="chatInput" rows="1" placeholder="Message LOLA"></textarea>
+      <button class="cbtn" id="micBtn" title="Voice" onclick="toggleVoice()">🎤</button>
+      <button class="cbtn" id="sendBtn" title="Send" onclick="send()">➤</button>
+    </div>
+    <div id="statusLine"></div>
+  </div>
+</div>
+
+<!-- ================= WORK SEGMENT ================= -->
+<div id="workCol">
+  <div class="inner">
+    <div class="card" style="display:flex;justify-content:space-between;align-items:center">
+      <div><h3 style="margin:0">🗂 Works</h3><div class="sub">Named file workspaces — folders stay references, files are read on demand</div></div>
+      <button class="btn primary" onclick="createWork()">＋ New</button>
+    </div>
+    <div class="card">
+      <div class="sub" style="margin-bottom:8px">Add to the <b>active</b> work (set active first if needed):</div>
+      <div class="row">
+        <button class="btn ghost" onclick="pickWorkFiles()">📄 Add files (copy)</button>
+        <button class="btn ghost" onclick="pickWorkFolder()">📁 Add folder (reference)</button>
+      </div>
+      <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
+    </div>
+    <div id="workList"></div>
+  </div>
+</div>
+
+<!-- ================= DRAWER (nav hub) ================= -->
+<div id="scrim" onclick="closeDrawer()"></div>
+<div id="drawer">
+  <div id="drawerHead">
+    <div class="mark">🤖</div>
+    <div><b>LOLA Aigentic</b><div class="sub" id="drawerRuntime">Portable · Android</div></div>
+    <button id="drawerClose" onclick="closeDrawer()">✕</button>
+  </div>
+  <button id="newChatBtn" onclick="doNewChat()">＋ New chat</button>
+  <div id="drawerNav">
+    <div class="navItem" onclick="seg('work');closeDrawer()"><span class="ic">🗂</span>Works<span class="chev">›</span></div>
+    <div class="navItem" onclick="toggleOverlay()"><span class="ic">📺</span>Mini chat over apps<span class="chev" id="overlayState">off</span></div>
+    <div class="navItem" onclick="navTo('models')"><span class="ic">🧠</span>Model store (GGUF)<span class="chev">›</span></div>
+    <div class="navItem" onclick="navTo('plugins')"><span class="ic">🔌</span>Plugins (providers)<span class="chev">›</span></div>
+    <div class="navItem" onclick="navTo('settings')"><span class="ic">⚙</span>Display &amp; assistant<span class="chev">›</span></div>
+  </div>
+  <div id="provRow">
+    <span>🌐</span>
+    <select id="globalProv" onchange="setGlobalProvider(this.value)" title="Default model for new chats"></select>
+  </div>
+  <div id="envChips"></div>
+  <div class="sessHead">Chats</div>
+  <div id="sessList"></div>
+</div>
+
+<div class="sheet" id="sheet-attach">
+  <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>📎 Attach work file</b></div>
+  <div class="sheetBody">
+    <div class="sub" style="margin-bottom:8px">Pick a file from the <b>active work</b> — its content is sent to LOLA as context for the next answer.</div>
+    <div id="attachList"></div>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-models">
+  <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>🧠 Model Store (GGUF)</b><span class="sub" id="modelCount" style="margin-left:auto"></span></div>
+  <div class="sheetBody">
+    <div class="card">
+      <h3>Import from Android storage</h3>
+      <div class="sub">Header validated (magic/version/tensors) → sha256 → stored in app. The <b>active</b> model binds the envelope's local rungs (L5/L6). <b>Note:</b> on-device GGUF <i>chat</i> inference is a separate deferred project — to get AI replies, connect a provider in 🔌 Plugins (any OpenAI-compatible endpoint, incl. your own llama.cpp / Ollama server running a GGUF model).</div>
+      <div class="row"><button class="btn primary" onclick="Lola.pickGguf()">📂 Import GGUF</button><button class="btn ghost" onclick="refreshModels()">↻ Refresh</button></div>
+      <div id="importLine" class="sub"></div>
+      <div class="pbar" id="importBar" style="display:none"><div></div></div>
+    </div>
+    <div class="card" id="bundledCard">
+      <h3>📦 In-repo model (bundled — no token, no HuggingFace)</h3>
+      <div class="sub">Qwen2.5-Coder 0.5B (Q4_K_M) is committed to the <code>lola</code> repo via Git LFS. One tap downloads it straight from GitHub, verifies its sha256, imports it and sets it active. No account needed.</div>
+      <div id="bundledList"></div>
+      <div class="row" style="justify-content:space-between"><span class="sub" id="bundledStatus">idle</span><button class="btn tiny ghost" onclick="refreshBundled()">↻ Refresh</button></div>
+      <div id="bundledBar" class="pbar" style="display:none"><div></div></div>
+    </div>
+    <div class="card">
+      <h3>🤗 Recommended GGUF — download from HuggingFace</h3>
+      <div class="sub" id="hfHint">Curated small models (Q4_K_M) that fit on a phone. Connect a HuggingFace provider first (Plugins → 🤗 HuggingFace preset, paste your <code>hf_…</code> token) — downloads use that token, so gated repos work too. The imported model is set as <b>active</b>; run it with an Ollama/llama.cpp provider for real chat.</div>
+      <div class="row" style="justify-content:space-between">
+        <span class="sub" id="hfStatus">idle</span>
+        <button class="btn tiny ghost" onclick="refreshHf()">↻ Refresh</button>
+      </div>
+      <div id="hfBar" class="pbar" style="display:none"><div></div></div>
+      <div id="hfList"></div>
+    </div>
+    <div id="modelList"></div>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-plugins">
+  <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>🔌 Plugins (providers)</b></div>
+  <div class="sheetBody">
+    <div class="card">
+      <h3>OpenAI-compatible providers — incl. remote GGUF servers</h3>
+      <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
+      <div id="provList" style="margin-top:10px"></div>
+      <div class="row" style="justify-content:space-between"><b>Add provider</b><button class="btn tiny ghost" onclick="toggleProvForm()">＋</button></div>
+      <div class="sub" style="margin-top:6px">Quick presets (fill the form, then edit + save):</div>
+      <div class="row">
+        <button class="btn tiny ghost" onclick="presetProv('ollama')">🦙 Ollama</button>
+        <button class="btn tiny ghost" onclick="presetProv('llama')">⚡ llama.cpp server</button>
+        <button class="btn tiny ghost" onclick="presetProv('github')">🐙 GitHub Copilot API</button>
+        <button class="btn tiny ghost" onclick="presetProv('huggingface')">🤗 HuggingFace (token)</button>
+        <button class="btn tiny ghost" onclick="presetProv('groq')">⚡ Groq (mt4_ai)</button>
+      </div>
+      <div id="provForm" style="display:none">
+        <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
+        <input id="pvBase" class="search" placeholder="base URL, e.g. http://192.168.1.50:8080/v1" style="margin-top:7px">
+        <input id="pvModel" class="search" placeholder="model (from that server's /v1/models)" style="margin-top:7px">
+        <input id="pvKey" class="search" type="password" placeholder="API key (optional; GitHub: Copilot access token; HuggingFace: your hf_… token)" style="margin-top:7px">
+        <input id="pvFormat" class="search" style="margin-top:7px" list="fmtList" value="openai">
+        <datalist id="fmtList"><option value="openai"><option value="github"><option value="huggingface"></datalist>
+        <div class="sub" style="margin-top:4px">format: <code>openai</code> = /v1/chat/completions (OpenAI, Ollama, llama.cpp) · <code>github</code> = /chat/completions (GitHub Copilot API) · <code>huggingface</code> = Inference Providers (paste your <code>hf_…</code> token in the key field)</div>
+        <div class="row"><button class="btn primary" onclick="saveProvider()">Save provider</button><label style="display:flex;gap:6px;align-items:center;font-size:.8rem"><input id="pvEnabled" type="checkbox" checked> enabled</label></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-settings">
+  <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>⚙ Display &amp; Assistant</b><button class="btn tiny primary" style="margin-left:auto" onclick="savePrefs()">Save</button></div>
+  <div class="sheetBody">
+    <div class="card">
+      <div class="row"><b>Font size</b><input id="fontSize" type="range" min="12" max="24" step="1" value="17"><span class="sub" id="fontSizeLabel" style="min-width:40px;text-align:right">17px</span></div>
+      <div class="row">
+        <label style="display:flex;gap:8px;align-items:center"><input id="ttsEnabled" type="checkbox"> <b>TTS (read aloud)</b></label>
+        <b style="margin-left:6px">Rate</b>
+        <input id="ttsRate" type="range" min="0.5" max="2" step="0.1" value="1" style="max-width:110px">
+        <span class="sub" id="ttsRateLabel" style="min-width:34px;text-align:right">1.0</span>
+        <button class="btn tiny ghost" onclick="ttsTest()">Test</button>
+      </div>
+      <div class="row"><b>Chat style</b>
+        <select id="chatStyle" class="search" style="width:auto;max-width:170px"><option>concise</option><option>detailed</option><option>formal</option><option>casual</option><option>technical</option></select>
+      </div>
+      <div style="margin-top:10px"><b>System template</b><textarea id="tplTemplate" class="search" rows="2"></textarea></div>
+      <div style="margin-top:10px"><b>Standing instruction</b><textarea id="tplInstruction" class="search" rows="2"></textarea></div>
+      <div id="settingsStatus" class="sub" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <h3>ℹ What this runtime is</h3>
+      <div class="sub">LOLA Aigentic v0.2.2 — the portable Android runtime of the single LOLA kernel. Same protocol (lola-kernel/v1), same evidence semantics (E0–E6), same memory model (lks/v1) as web/desktop. The envelope is set by this device: imported GGUF (active model), live network (L7), the human (L8). Agent mode = planner + deterministic local executor; with no provider it degrades to labeled L0 steps. Nothing here fakes model output.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= AI ASSISTANT PANEL ================= -->
+<div id="assPanel">
+  <div id="assHead">
+    <b>🧩 AI assistant</b>
+    <select id="assProv" onchange="assBind(this.value)" title="model for this assistant"></select>
+    <button onclick="assClear()" title="clear this assistant chat">↺</button>
+    <button onclick="toggleAssistant(false)" title="close">✕</button>
+  </div>
+  <div id="assMsgs"></div>
+  <div id="assFoot">
+    <input id="assInput" placeholder="Ask the assistant…">
+    <button class="cbtn" style="background:var(--accent);color:#fff" onclick="assSend()">➤</button>
+  </div>
+</div>
+
+<!-- ================= PREVIEW MODAL ================= -->
+<div id="previewModal">
+  <div id="previewHead">
+    <button class="cbtn" onclick="closePreview()">‹</button>
+    <b id="previewTitle">preview</b>
+    <button class="copyBtn" id="previewCopyBtn" onclick="previewCopy()">⧉ copy</button>
+    <button class="cbtn" onclick="closePreview()">✕</button>
+  </div>
+  <div id="previewBody"></div>
+</div>
+
+<!-- ================= MINI CHAT OVERLAY ================= -->
+<div id="miniBubble" title="Mini chat">💬</div>
+<div id="miniPanel">
+  <div id="miniHead"><span>💬 Mini chat</span><span><button onclick="toggleMini(false)">✕</button></span></div>
+  <div id="miniMsgs"></div>
+  <div id="miniFoot">
+    <input id="miniInput" placeholder="Quick message…">
+    <button class="cbtn" style="background:var(--accent);color:#fff" onclick="miniSend()">➤</button>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+function fmtParams(n){if(n==null)return'?';if(n>=1e9)return(n/1e9).toFixed(n<1e10?1:0)+'B';if(n>=1e6)return Math.round(n/1e6)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(n)}
+function fmtBytes(n){if(n>=1073741824)return(n/1073741824).toFixed(2)+' GB';if(n>=1048576)return(n/1048576).toFixed(1)+' MB';if(n>=1024)return(n/1024).toFixed(0)+' KB';return n+' B'}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+let agentMode=false;
+let previewText='';
+/* ---------- segment (Chat | Work) ---------- */
+function seg(v){
+  $('segChat').classList.toggle('on',v==='chat');
+  $('segWork').classList.toggle('on',v==='work');
+  $('chatCol').style.display=v==='chat'?'flex':'none';
+  $('workCol').classList.toggle('on',v==='work');
+  if(v==='work')refreshWorks();
+}
+/* ---------- drawer navigation hub ---------- */
+function navTo(target){
+  if(target==='models')openSheet('sheet-models');
+  else if(target==='plugins')openSheet('sheet-plugins');
+  else if(target==='settings')openSheet('sheet-settings');
+}
+function goHome(){closeSheets();closeDrawer()}
+/* ---------- drawer ---------- */
+function openDrawer(){$('drawer').classList.add('on');$('scrim').classList.add('on');refreshSessions();refreshEnvelope()}
+function closeDrawer(){$('drawer').classList.remove('on');$('scrim').classList.remove('on')}
+/* ---------- sheets ---------- */
+function openSheet(id){closeDrawer();document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'));$(id).classList.add('on');
+  if(id==='sheet-models')refreshModels();if(id==='sheet-plugins')refreshProviders();if(id==='sheet-settings')loadPrefs()}
+function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'))}
+/* ---------- envelope ---------- */
+function refreshEnvelope(){
+  let j;try{j=JSON.parse(Lola.envelopeJson())}catch(e){return}
+  const dot=$('netDot');dot.classList.toggle('on',!!j.has_network);
+  $('netTxt').textContent=j.has_network?'online':'offline';
+  $('drawerRuntime').textContent='Portable · Android · '+(j.has_network?'network ON':'offline')+(j.active_model?' · ⚡'+j.active_model:'');
+  const c=$('envChips');c.innerHTML='';
+  (j.reachable_levels||[]).forEach(l=>{const s=document.createElement('span');s.className='chip ok';s.textContent=l;c.appendChild(s)});
+  (j.excluded||[]).forEach(l=>{const s=document.createElement('span');s.className='chip dim';s.textContent=l;c.appendChild(s)});
+  const cm=$('ctxModel');
+  cm.textContent=j.active_model?('⚡ '+j.active_model):'🧠 model';
+  cm.classList.toggle('on',!!j.active_model);
+}
+/* ---------- bundled in-repo model (GitHub LFS, no token) ---------- */
+let bundledPollOn=false;
+function refreshBundled(){
+  let j;try{j=JSON.parse(Lola.bundledModelJson())}catch(e){return}
+  const root=$('bundledList');root.innerHTML='';
+  (j.models||[]).forEach(m=>{
+    const d=document.createElement('div');d.className='model'+(m.imported?' on':'');
+    d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(m.name)+(m.imported?' <span class="ok">● imported</span>':'')+'</b><span class="sz sub">'+fmtBytes(m.size_bytes)+'</span></div>'
+      +'<div class="sub" style="margin-top:3px">sha256 '+String(m.sha256).slice(0,16)+'…</div>';
+    const row=document.createElement('div');row.className='row';
+    if(!m.imported){
+      const b=document.createElement('button');b.className='btn primary tiny';b.textContent='⬇ Import from repo';
+      b.onclick=()=>{if(confirm('Download '+m.name+' (~'+fmtBytes(m.size_bytes)+') from the lola GitHub repo (Git LFS)?\n\nsha256 is verified before import.')){Lola.bundledModelDownload(m.id);bundledPollOn=true}};
+      row.appendChild(b);
+    } else {
+      const a=document.createElement('button');a.className='btn tiny';a.textContent='⚡ Set active';
+      a.onclick=()=>{Lola.activateModel(m.id);refreshBundled();refreshModels()};
+      row.appendChild(a);
+    }
+    d.appendChild(row);root.appendChild(d);
+  });
+  pollBundled();
+}
+function pollBundled(){
+  let s;try{s=JSON.parse(Lola.bundledDownloadState())}catch(e){return}
+  const busy=s.state!=='idle';
+  $('bundledStatus').textContent=busy?(s.state+' '+(s.pct>=0?s.pct+'%':'…')+(s.bytes>0?' · '+fmtBytes(s.bytes):'')):'idle';
+  const bar=$('bundledBar');
+  if(busy){bar.style.display='block';bar.firstElementChild.style.width=(s.pct>=0?s.pct:8)+'%'}
+  else{bar.style.display='none';if(bundledPollOn){bundledPollOn=false;refreshBundled();refreshModels()}}
+}
+setInterval(pollBundled,1500);
+/* ---------- recommended GGUF (HuggingFace download) ---------- */
+let hfPollOn=false;
+function refreshHf(){
+  let j;try{j=JSON.parse(Lola.hfRecommendedJson())}catch(e){return}
+  const root=$('hfList');root.innerHTML='';
+  $('hfHint').innerHTML=(j.has_token
+    ?'✅ HuggingFace token connected — downloads are authenticated (gated repos included). '
+    :'⚠ No HuggingFace provider/token yet — open <b>Plugins</b> → 🤗 HuggingFace preset, paste your <code>hf_…</code> token, Save. Then come back to download. ')
+    +'Models are Q4_K_M, phone-sized, and set as <b>active</b> on import. Run them via an Ollama/llama.cpp provider for real chat.';
+  (j.models||[]).forEach(m=>{
+    const d=document.createElement('div');d.className='model'+(hfIsImported(m.id)?' on':'');
+    d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(m.name)+(hfIsImported(m.id)?' <span class="ok">● imported</span>':'')+'</b><span class="sz sub">'+fmtBytes(m.approx_bytes)+'</span></div>'
+      +'<div class="sub" style="margin-top:3px">'+esc(m.repo)+'</div>'
+      +'<div class="sub">'+esc(m.note)+'</div>';
+    const row=document.createElement('div');row.className='row';
+    if(!hfIsImported(m.id)){
+      const b=document.createElement('button');b.className='btn primary tiny';b.textContent='⬇ Download';
+      b.onclick=()=>{
+        if(!confirm('Download '+m.name+' (~'+fmtBytes(m.approx_bytes)+') from HuggingFace?\n\n'+m.repo+'/'+m.file))return;
+        Lola.hfDownload(m.id);hfPollOn=true;
+      };
+      row.appendChild(b);
+    }
+    d.appendChild(row);root.appendChild(d);
+  });
+  pollHf();
+}
+function hfIsImported(id){
+  try{return (JSON.parse(Lola.modelsJson()).models||[]).some(m=>m.id===id)}catch(e){return false}
+}
+function pollHf(){
+  let s;try{s=JSON.parse(Lola.hfDownloadState())}catch(e){return}
+  const busy=s.state!=='idle';
+  $('hfStatus').textContent=busy
+    ?(s.state+' '+(s.pct>=0?s.pct+'%':'…')+(s.total>0?' · '+fmtBytes(s.bytes)+' / '+fmtBytes(s.total):''))
+    :'idle';
+  const bar=$('hfBar');
+  if(busy){bar.style.display='block';bar.firstElementChild.style.width=(s.pct>=0?s.pct:8)+'%'}
+  else{bar.style.display='none';if(hfPollOn){hfPollOn=false;refreshHf();refreshModels()}}
+}
+setInterval(pollHf,1500);
+/* ---------- models ---------- */
+function refreshModels(){
+  refreshHf();
+  refreshBundled();
+  let j;try{j=JSON.parse(Lola.modelsJson())}catch(e){return}
+  const models=j.models||[];const root=$('modelList');root.innerHTML='';
+  $('modelCount').textContent=models.length+' model'+(models.length===1?'':'s');
+  if(!models.length)root.innerHTML='<div class="card sub">No GGUF models imported yet.</div>';
+  models.forEach(m=>{
+    const d=document.createElement('div');d.className='model'+(m.active?' on':'');
+    const name=m.basename||m.architecture||m.id;
+    d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(name)+(m.active?' <span class="ok">● ACTIVE</span>':'')+'</b><span class="sub">'+esc(m.id)+'</span></div>'
+      +'<div class="sub" style="margin-top:4px">'+esc(m.architecture||'unknown arch')+' · '+fmtParams(m.total_params)+' params · v'+m.version+'</div>'
+      +'<div class="sub">📄 '+esc(m.filename)+' · '+fmtBytes(m.size_bytes)+' · sha256 '+String(m.sha256).slice(0,12)+'…</div>'
+      +(m.issues&&m.issues.length?'<div class="warn sub" style="margin-top:4px">⚠ '+esc(m.issues.join('; '))+'</div>':'');
+    const row=document.createElement('div');row.className='row';
+    if(!m.active){const b=document.createElement('button');b.className='btn primary tiny';b.textContent='⚡ Activate';b.onclick=()=>{Lola.activateModel(m.id);refreshModels()};row.appendChild(b)}
+    const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Remove';
+    del.onclick=()=>{if(confirm('Remove '+m.id+' from device storage?')){Lola.removeModel(m.id);refreshModels()}};
+    row.appendChild(del);d.appendChild(row);root.appendChild(d);
+  });
+  refreshEnvelope();
+}
+let importBusy=false;
+function tickImport(){
+  let j;try{j=JSON.parse(Lola.chatState())}catch(e){return null}
+  const st=j.import_state||'idle';
+  importBusy=st!=='idle';
+  const bar=$('importBar'),line=$('importLine');
+  if(importBusy){
+    bar.style.display='block';
+    const pct=(j.import_pct>=0)?j.import_pct:0;
+    bar.firstElementChild.style.width=(j.import_pct>=0?pct:8)+'%';
+    line.textContent='Importing: '+st+' '+(pct>=0?pct+'%':'…');
+  }else{bar.style.display='none';line.textContent=''}
+  const sl=$('statusLine');
+  let t='';
+  if(j.chat_pending)t+='⏳ ';
+  if(j.chat_error)t+='⚠ '+j.chat_error;
+  if(importBusy)t+=(t?' · ':'')+'import '+st;
+  sl.textContent=t;
+  $('typing').classList.toggle('on',!!j.chat_pending);
+  return j;
+}
+/* ---------- sessions ---------- */
+function refreshSessions(){
+  let j;try{j=JSON.parse(Lola.sessionsJson())}catch(e){return}
+  const root=$('sessList');root.innerHTML='';
+  if(!(j.sessions||[]).length){root.innerHTML='<div class="sub" style="padding:8px 6px">No chats yet — send a message to start.</div>'}
+  (j.sessions||[]).forEach(s=>{
+    const d=document.createElement('div');d.className='sess'+(s.active?' on':'');
+    const t=document.createElement('div');t.className='t';
+    const b=document.createElement('b');b.textContent=s.title+(s.work_id?' 📁':'')+(s.provider_id?' 🧩':'');
+    const sp=document.createElement('span');
+    sp.textContent=s.messages+' msgs · '+new Date(s.created_at).toLocaleDateString();
+    t.appendChild(b);t.appendChild(sp);
+    const acts=document.createElement('div');acts.className='acts';
+    const bd=document.createElement('button');bd.textContent='🧩';bd.title='Model for this chat';
+    bd.onclick=e=>{e.stopPropagation();bindSession(s)};
+    const rn=document.createElement('button');rn.textContent='✎';rn.title='Rename';
+    rn.onclick=e=>{e.stopPropagation();const tt=prompt('Rename session:');if(tt!==null&&tt.trim())Lola.renameSession(s.id,tt.trim());refreshSessions()};
+    const sh=document.createElement('button');sh.textContent='⇪';sh.title='Share';
+    sh.onclick=e=>{e.stopPropagation();Lola.openSession(s.id);Lola.shareChat();closeDrawer()};
+    const dl=document.createElement('button');dl.textContent='🗑';dl.title='Delete';
+    dl.onclick=e=>{e.stopPropagation();if(confirm('Delete this chat?')){Lola.deleteSession(s.id);refreshSessions();tickImport()}};
+    acts.appendChild(bd);acts.appendChild(rn);acts.appendChild(sh);acts.appendChild(dl);
+    d.appendChild(t);d.appendChild(acts);
+    d.onclick=()=>{Lola.openSession(s.id);goHome();tickImport()};
+    root.appendChild(d);
+  });
+  const gp=$('globalProv');
+  let provs=[],active=null;
+  try{const pj=JSON.parse(Lola.providersJson());provs=pj.providers;active=pj.active}catch(e){}
+  gp.innerHTML='';
+  if(!provs.length){
+    gp.innerHTML='<option value="">🌐 none — add one in Plugins</option>';
+  } else {
+    const d0=document.createElement('option');d0.value='';d0.textContent='default (active provider)';gp.appendChild(d0);
+    provs.forEach(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.name||p.id;gp.appendChild(o)});
+    gp.value=active||'';
+  }
+  return j;
+}
+function setGlobalProvider(id){try{Lola.providerEnabled(id)}catch(e){}}
+function bindSession(s){
+  Lola.openSession(s.id);
+  let provs=[];try{provs=JSON.parse(Lola.providersJson()).providers}catch(e){}
+  const names=['(follow active provider)'].concat(provs.map(p=>p.name||p.id));
+  const pick=prompt('Model for this chat:\n\n'+names.map((n,i)=>i+'. '+n).join('\n')+'\n\nEnter number:', s.provider_id?'2':'1');
+  if(pick===null)return;
+  const i=parseInt(pick,10);
+  if(isNaN(i)||i<1||i>names.length)return;
+  const pid=(i===1)?'':provs[i-2].id;
+  Lola.bindProviderForSession(pid||'');
+  refreshSessions();
+}
+function doNewChat(){Lola.newChat('Chat');agentMode=false;syncAgent();goHome();tickImport()}
+function workChat(workId){
+  const sid=Lola.workChat(workId);
+  if(!sid){alert('Work chat: no works found');return}
+  agentMode=true;syncAgent();
+  goHome();tickImport();
+  $('statusLine').textContent='📁 Work chat started — this session is bound to the work';
+}
+function chipSend(text){try{Lola.sendChat(text,true)}catch(e){$('statusLine').textContent='⚠ '+e.message}}
+function toggleAgent(){agentMode=!agentMode;syncAgent()}
+function syncAgent(){$('ctxAgent').classList.toggle('on',agentMode)}
+/* ---------- messages + per-answer copy ---------- */
+function copyBtn(text){
+  const b=document.createElement('button');b.className='copyBtn';b.textContent='⧉ copy';
+  b.onclick=()=>{
+    try{Lola.copyText(text)}catch(e){}
+    b.textContent='✓ copied';b.classList.add('done');
+    setTimeout(()=>{b.textContent='⧉ copy';b.classList.remove('done')},1500);
+  };
+  return b;
+}
+function renderMsgs(j){
+  const root=$('msgs');root.innerHTML='';
+  const msgs=j.messages||[];
+  $('empty').classList.toggle('on',msgs.length===0);
+  msgs.forEach(m=>{
+    const d=document.createElement('div');d.className='m '+(m.role||'assistant');
+    if(m.role==='user'){
+      const bub=document.createElement('div');bub.className='bub';bub.textContent=m.content;
+      d.appendChild(bub);
+    }else{
+      const lab=document.createElement('div');lab.className='lab';
+      lab.textContent=m.role==='tool'?'step':(m.role==='agent'?'lola · agent':'lola');
+      const cb=copyBtn(m.content);
+      lab.appendChild(cb);
+      const txt=document.createElement('div');txt.className='txt';txt.textContent=m.content;
+      d.appendChild(lab);d.appendChild(txt);
+    }
+    root.appendChild(d);
+  });
+  const w=$('msgsWrap');w.scrollTop=w.scrollHeight;
+  /* mini mirror */
+  const mm=$('miniMsgs');mm.innerHTML='';
+  msgs.slice(-12).forEach(m=>{
+    const d=document.createElement('div');d.className='m '+(m.role||'assistant');
+    if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
+    else{const x=document.createElement('div');x.className='txt';x.textContent=(m.role==='tool'?'· ':'')+m.content;d.appendChild(x)}
+    mm.appendChild(d);
+  });
+  mm.scrollTop=mm.scrollHeight;
+}
+function attachWork(){
+  let j;try{j=JSON.parse(Lola.workFilesJson())}catch(e){alert('attach: '+e.message);return}
+  if(!j.active_work){alert('No active work. Open Work (top) → ＋ New, then add files.');return}
+  const files=j.files||[];const folders=j.folders||[];
+  if(!files.length&&!folders.length){alert('Active work \"'+j.name+'\" has no files yet. Add files or a folder reference in Work.');return}
+  $('attachSub').innerHTML='Active work: <b>'+esc(j.name)+'</b> — tap a file to attach its content to the next message.';
+  const root=$('attachList');root.innerHTML='';
+  files.forEach(f=>{
+    const d=document.createElement('div');d.className='attFile';
+    d.innerHTML='📄 '+esc(f.filename)+' <span class="sz">'+fmtBytes(f.size_bytes)+'</span>';
+    d.onclick=()=>attachFile(f);
+    root.appendChild(d);
+  });
+  folders.forEach(f=>{
+    const d=document.createElement('div');d.className='attFile';
+    d.innerHTML='📁 '+esc(f.name)+' <span class="sz">reference</span>';
+    d.onclick=()=>attachFolder(f);
+    root.appendChild(d);
+  });
+  openSheet('sheet-attach');
+}
+function attachFile(f){
+  let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
+  let r;try{r=JSON.parse(Lola.readFilePreview(j.active_work,f.file_id))}catch(e){alert('read: '+e.message);return}
+  if(r.error){alert(r.error);return}
+  const cap=12000;
+  let body=r.content;
+  if(body.length>cap)body=body.slice(0,cap)+'\n…(truncated — open the file in the preview for the full text)';
+  const msg='Attached file \"'+f.filename+'\" ('+fmtBytes(f.size_bytes)+(r.truncated?', truncated:':'')+'):\n\n```\n'+body+'\n```\n\n';
+  const inp=$('chatInput');
+  inp.value=(inp.value.trim()?inp.value.trim()+'\n\n':'')+msg+'Use this file to answer my next question: ';
+  inp.style.height='auto';inp.style.height=Math.min(inp.scrollHeight,120)+'px';
+  inp.focus();
+  closeSheets();
+  $('statusLine').textContent='File attached to the composer — press Send when ready';
+}
+function attachFolder(f){
+  const msg='Folder reference \"'+f.name+'\" is available in the active work (read on demand). Use agent mode (⚡) to list its contents and read specific files.\n\nAsk me about this folder: ';
+  const inp=$('chatInput');
+  inp.value=(inp.value.trim()?inp.value.trim()+'\n\n':'')+msg;
+  inp.focus();
+  agentMode=true;syncAgent();
+  closeSheets();
+  $('statusLine').textContent='Folder context attached — agent mode ON (it can list/read folder files)';
+}
+function send(){
+  const t=$('chatInput').value.trim();if(!t)return;
+  try{
+    Lola.sendChat(t,agentMode);
+    $('chatInput').value='';$('chatInput').style.height='auto';
+    tickImport();
+  }catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
+}
+$('chatInput').addEventListener('input',function(){this.style.height='auto';this.style.height=Math.min(this.scrollHeight,120)+'px'});
+$('chatInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});
+/* ---------- works + file preview ---------- */
+function pickWorkFiles(){
+  let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
+  if(!j.active_work){Lola.createWork('Work 1');refreshWorks()}
+  Lola.pickWorkFiles();
+}
+function pickWorkFolder(){
+  let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
+  if(!j.active_work){Lola.createWork('Work 1');refreshWorks()}
+  Lola.pickWorkFolder();
+}
+function openFilePreview(workId,fileId,name){
+  let r;try{r=JSON.parse(Lola.readFilePreview(workId,fileId))}catch(e){return}
+  if(r.error){alert(r.error);return}
+  previewText=r.content;
+  $('previewTitle').textContent=name+(r.truncated?' (truncated)':'');
+  const body=$('previewBody');body.innerHTML='';
+  const lower=name.toLowerCase();
+  const isHtml=lower.endsWith('.html')||lower.endsWith('.htm')||lower.endsWith('.svg');
+  const looksHtml=/^\s*(<!doctype|<html|<body|<div|<p|<h[1-6]|<table|<section)/i.test(r.content);
+  if(isHtml||looksHtml){
+    const f=document.createElement('iframe');
+    f.setAttribute('sandbox','allow-scripts');
+    f.srcdoc=r.content;
+    body.appendChild(f);
+  }else{
+    const pre=document.createElement('pre');
+    pre.textContent=r.content;
+    body.appendChild(pre);
+  }
+  $('previewModal').classList.add('on');
+}
+function previewCopy(){
+  try{Lola.copyText(previewText)}catch(e){}
+  const b=$('previewCopyBtn');b.textContent='✓ copied';
+  setTimeout(()=>b.textContent='⧉ copy',1500);
+}
+function closePreview(){$('previewModal').classList.remove('on');$('previewBody').innerHTML=''}
+function refreshWorks(){
+  let j;try{j=JSON.parse(Lola.worksJson())}catch(e){return}
+  const root=$('workList');root.innerHTML='';
+  if(!(j.works||[]).length){root.innerHTML='<div class="card sub">No works yet. Create one, then add files or a folder reference.</div>'}
+  (j.works||[]).forEach(w=>{
+    const d=document.createElement('div');d.className='work'+(w.active?' on':'');
+    d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(w.name)+(w.active?' <span class="ok">● active</span>':'')+'</b></div>';
+    if(!w.active){
+      const row=document.createElement('div');row.className='row';
+      const setb=document.createElement('button');setb.className='btn tiny';setb.textContent='Set active';
+      setb.onclick=()=>{Lola.setActiveWork(w.id);refreshWorks()};
+      const wc=document.createElement('button');wc.className='btn primary tiny';wc.textContent='💬 Work chat';
+      wc.onclick=()=>workChat(w.id);
+      const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Delete';
+      del.onclick=()=>{if(confirm('Delete work '+w.name+'?')){Lola.setActiveWork(w.id);Lola.removeWork(w.id);refreshWorks()}};
+      row.appendChild(setb);row.appendChild(wc);row.appendChild(del);d.appendChild(row);
+    }
+    (w.files||[]).forEach(f=>{
+      const r=document.createElement('div');r.className='wfile';
+      const info=document.createElement('span');
+      info.innerHTML='📄 '+esc(f.filename)+' <span class="sub">'+fmtBytes(f.size_bytes)+'</span>';
+      const acts=document.createElement('span');acts.className='acts';
+      const pv=document.createElement('button');pv.textContent='👁';pv.title='Preview / render';
+      pv.onclick=()=>openFilePreview(w.id,f.file_id,f.filename);
+      const dl=document.createElement('button');dl.textContent='✕';dl.title='Remove';
+      dl.onclick=()=>{Lola.setActiveWork(w.id);Lola.removeWorkFile(w.id,f.file_id);refreshWorks()};
+      acts.appendChild(pv);acts.appendChild(dl);
+      r.appendChild(info);r.appendChild(acts);d.appendChild(r);
+    });
+    (w.folders||[]).forEach(f=>{
+      const r=document.createElement('div');r.className='wfile';
+      r.innerHTML='<span>📁 '+esc(f.name)+' <span class="sub">reference · read on demand</span></span>';
+      const acts=document.createElement('span');acts.className='acts';
+      const dl=document.createElement('button');dl.textContent='✕';
+      dl.onclick=()=>{Lola.setActiveWork(w.id);Lola.removeWorkFolder(w.id,f.folder_id);refreshWorks()};
+      acts.appendChild(dl);r.appendChild(acts);d.appendChild(r);
+    });
+    root.appendChild(d);
+  });
+}
+function createWork(){
+  const name=prompt('New work name:','My work');if(name===null)return;
+  Lola.createWork(name||'My work');refreshWorks();
+}
+/* ---------- providers ---------- */
+function refreshProviders(){
+  let j;try{j=JSON.parse(Lola.providersJson())}catch(e){return}
+  const root=$('provList');root.innerHTML='';
+  if(!(j.providers||[]).length)root.innerHTML='<div class="sub">No providers configured.</div>';
+  (j.providers||[]).forEach(p=>{
+    const d=document.createElement('div');d.className='model'+(p.id===j.active?' on':'');
+    d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(p.name||p.id)+(p.id===j.active?' <span class="ok">● on</span>':'')+'</b><span class="sub">'+esc(p.base_url||'')+'</span></div>'
+      +'<div class="sub" style="margin-top:3px">model '+esc(p.model||'')+' · '+(p.format==='github'?'🐙 github':(p.format==='huggingface'?'🤗 huggingface':'openai'))+' · key '+(p.api_key||'none')+'</div>';
+    const row=document.createElement('div');row.className='row';
+    if(p.id!==j.active){const b=document.createElement('button');b.className='btn primary tiny';b.textContent='Enable';b.onclick=()=>{Lola.providerEnabled(p.id);refreshProviders()};row.appendChild(b)}
+    const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Delete';
+    del.onclick=()=>{if(confirm('Delete provider '+(p.name||p.id)+'?')){Lola.removeProvider(p.id);refreshProviders()}};
+    row.appendChild(del);d.appendChild(row);root.appendChild(d);
+  });
+}
+function toggleProvForm(){$('provForm').style.display=$('provForm').style.display==='none'?'block':'none'}
+function presetProv(kind){
+  toggleProvForm();
+  if($('provForm').style.display==='none')toggleProvForm();
+  const P={
+    ollama:{name:'ollama',base:'http://192.168.1.50:11434/v1',model:'llama3.2',fmt:'openai'},
+    llama:{name:'llama-server',base:'http://192.168.1.50:8080/v1',model:'qwen2.5-coder',fmt:'openai'},
+    github:{name:'github-copilot',base:'https://api.githubcopilot.com',model:'gpt-4o',fmt:'github'},
+    huggingface:{name:'huggingface',base:'https://api-inference.huggingface.co',model:'meta-llama/Llama-3.1-8B-Instruct',fmt:'huggingface'},
+    groq:{name:'mt4_ai (groq)',base:'https://api.groq.com/openai',model:'llama-3.3-70b-versatile',fmt:'openai'}
+  }[kind];
+  $('pvName').value=P.name;$('pvBase').value=P.base;$('pvModel').value=P.model;$('pvKey').value='';$('pvFormat').value=P.fmt;
+}
+function saveProvider(){
+  const name=$('pvName').value.trim()||'provider';
+  const base=$('pvBase').value.trim();const model=$('pvModel').value.trim();
+  const key=$('pvKey').value;const en=$('pvEnabled').checked;
+  const fmt=($('pvFormat').value||'openai').trim()||'openai';
+  if(!base||!model){alert('Base URL and model are required.');return}
+  try{Lola.saveProvider(JSON.stringify({name,base_url:base,model,api_key:key,enabled:en,format:fmt}));refreshProviders()}
+  catch(e){alert('save failed: '+e.message)}
+  $('pvName').value='';$('pvBase').value='';$('pvModel').value='';$('pvKey').value='';$('pvFormat').value='openai';
+  toggleProvForm();
+}
+/* ---------- prefs ---------- */
+function loadPrefs(){
+  let j;try{j=JSON.parse(Lola.prefsJson())}catch(e){return}
+  $('fontSize').value=j.font_size||17;$('fontSizeLabel').textContent=(j.font_size||17)+'px';
+  document.documentElement.style.setProperty('--fs',(j.font_size||17)+'px');
+  $('ttsEnabled').checked=!!j.tts_enabled;
+  $('ttsRate').value=j.tts_rate||1;$('ttsRateLabel').textContent=Number(j.tts_rate||1).toFixed(1);
+  $('chatStyle').value=j.chat_style||'concise';
+  $('tplTemplate').value=j.template||'';
+  $('tplInstruction').value=j.instruction||'';
+}
+function currentPrefs(){
+  return {font_size:parseInt($('fontSize').value)||17,tts_enabled:$('ttsEnabled').checked,
+    tts_rate:parseFloat($('ttsRate').value)||1,chat_style:$('chatStyle').value,
+    template:$('tplTemplate').value,instruction:$('tplInstruction').value};
+}
+function savePrefs(){
+  const ok=Lola.applyPrefs(JSON.stringify(currentPrefs()));
+  $('settingsStatus').textContent=ok?'✔ Settings saved (this device)':'⚠ Settings rejected';
+}
+function ttsTest(){Lola.applyPrefs(JSON.stringify(currentPrefs()));Lola.speak('Lola Aigentic. Portable runtime online.')}
+$('fontSize').oninput=()=>{$('fontSizeLabel').textContent=$('fontSize').value+'px';document.documentElement.style.setProperty('--fs',$('fontSize').value+'px')};
+$('ttsRate').oninput=()=>{$('ttsRateLabel').textContent=Number($('ttsRate').value).toFixed(1)};
+/* ---------- mini chat over apps (SYSTEM_ALERT_WINDOW) ---------- */
+function toggleOverlay(){
+  try{
+    const r=String(Lola.overlayToggle());
+    const on=/^on/i.test(r);
+    $('overlayState').textContent=on?'on':'off';
+    if(/permission/i.test(r)){try{Lola.openOverlaySettings()}catch(e2){}}
+  }catch(e){$('overlayState').textContent='?';alert('overlay: '+e.message)}
+}
+function overlayStateNow(){
+  try{$('overlayState').textContent=/^on/i.test(String(Lola.overlayState()))?'on':'off'}catch(e){}
+}
+/* ---------- share ---------- */
+function shareChat(){
+  if(!Lola.shareChat())alert('Nothing to share — this chat has no messages yet.');
+}
+/* ---------- voice chat ---------- */
+function toggleVoice(){
+  try{
+    const v=JSON.parse(Lola.voiceState());
+    if(v.listening){Lola.stopVoiceInput();return}
+    Lola.startVoiceInput();
+  }catch(e){$('statusLine').textContent='⚠ voice: '+(e&&e.message?e.message:e)}
+}
+function pollVoice(){
+  try{
+    const v=JSON.parse(Lola.voiceState());
+    const b=$('micBtn');
+    b.classList.toggle('listening',v.listening);
+    b.textContent=v.listening?'⏹':'🎤';
+  }catch(e){}
+}
+setInterval(pollVoice,700);
+/* ---------- mini chat overlay ---------- */
+function toggleMini(open){
+  const p=$('miniPanel');
+  if(open===undefined)open=!p.classList.contains('on');
+  p.classList.toggle('on',open);
+  if(open)tickImport();
+}
+$('miniBubble').addEventListener('click',()=>toggleMini());
+(()=>{
+  const b=$('miniBubble');let sx=0,sy=0,ox=0,oy=0,dragging=false,moved=false;
+  b.addEventListener('pointerdown',e=>{
+    dragging=true;moved=false;sx=e.clientX;sy=e.clientY;
+    const r=b.getBoundingClientRect();ox=r.left;oy=r.top;b.setPointerCapture(e.pointerId);
+  });
+  b.addEventListener('pointermove',e=>{
+    if(!dragging)return;
+    const dx=e.clientX-sx,dy=e.clientY-sy;
+    if(Math.abs(dx)+Math.abs(dy)>6)moved=true;
+    if(!moved)return;
+    b.style.left=Math.max(0,Math.min(innerWidth-56,ox+dx))+'px';
+    b.style.top=Math.max(0,Math.min(innerHeight-60,oy+dy))+'px';
+    b.style.right='auto';b.style.bottom='auto';
+  });
+  b.addEventListener('pointerup',e=>{
+    dragging=false;
+    try{localStorage.setItem('lolaMiniPos',b.style.left+'|'+b.style.top)}catch(err){}
+    if(!moved)toggleMini();
+  });
+  try{const pos=localStorage.getItem('lolaMiniPos');if(pos){const[x,y]=pos.split('|');if(x&&y){b.style.left=x;b.style.top=y;b.style.right='auto';b.style.bottom='auto'}}}catch(e){}
+  /* never auto-open the panel on load — tapping the bubble opens it. */
+})();
+/* close the mini panel when the app is backgrounded (switching apps) */
+document.addEventListener('visibilitychange',()=>{if(document.hidden)toggleMini(false)});
+window.addEventListener('pagehide',()=>toggleMini(false));
+function miniSend(){
+  const t=$('miniInput').value.trim();if(!t)return;
+  try{Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
+  catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
+}
+$('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
+/* ---------- AI assistant panel (separate session + provider) ---------- */
+let assLast=-1;
+function toggleAssistant(open){
+  const p=$('assPanel');
+  if(open===undefined)open=!p.classList.contains('on');
+  p.classList.toggle('on',open);
+  $('assBtn').classList.toggle('on',open);
+  if(open){
+    let provs=[],bound=null;
+    try{const pj=JSON.parse(Lola.providersJson());provs=pj.providers;
+      const st=JSON.parse(Lola.assistantState());bound=st.provider}catch(e){}
+    const sel=$('assProv');sel.innerHTML='';
+    const d0=document.createElement('option');d0.value='';d0.textContent='(follow active)';sel.appendChild(d0);
+    provs.forEach(p2=>{const o=document.createElement('option');o.value=p2.id;o.textContent=p2.name||p2.id;sel.appendChild(o)});
+    sel.value=bound||'';
+    pollAssistant();
+  }
+}
+function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('statusLine').textContent='⚠ assistant: '+e.message}}
+function assClear(){try{Lola.assistantClear()}catch(e){}assLast=-1;pollAssistant()}
+function assSend(){
+  const t=$('assInput').value.trim();if(!t)return;
+  try{Lola.assistantChat(t);$('assInput').value='';pollAssistant()}
+  catch(e){alert('assistant: '+e.message)}
+}
+function pollAssistant(){
+  let st;try{st=JSON.parse(Lola.assistantState())}catch(e){return}
+  const msgs=st.messages||[];
+  if(msgs.length===assLast)return;
+  assLast=msgs.length;
+  const root=$('assMsgs');root.innerHTML='';
+  if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Uses the provider bound above (or the active one).<br>Its history is independent of your main chats.</div>'}
+  msgs.forEach(m=>{
+    const d=document.createElement('div');d.className='m '+(m.role==='user'?'user':'assistant');
+    if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
+    else{const x=document.createElement('div');x.className='txt';x.textContent=m.content;d.appendChild(x)}
+    root.appendChild(d);
+  });
+  root.scrollTop=root.scrollHeight;
+  $('assInput').disabled=!!st.pending;
+  $('assInput').placeholder=st.pending?'Assistant is thinking…':'Ask the assistant…';
+}
+$('assInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();assSend()}});
+/* ---------- main poll ---------- */
+function tick(){
+  const j=tickImport();
+  if(j)renderMsgs(j);
+  refreshEnvelope();
+  if($('sheet-models').classList.contains('on'))refreshModels();
+  if($('sheet-plugins').classList.contains('on'))refreshProviders();
+  if($('workCol').classList.contains('on'))refreshWorks();
+  /* top bar: show active chat title */
+  try{
+    const sj=JSON.parse(Lola.sessionsJson());
+    const cur=(sj.sessions||[]).find(s=>s.id===j.active_session);
+    $('topTitleTxt').textContent=cur?cur.title:'New chat';
+  }catch(e){}
+  if($('drawer').classList.contains('on'))refreshSessions();
+  /* active work chip */
+  const cw=$('ctxWork');
+  if(cw){
+    if(j.active_work){cw.textContent='🗂 work';cw.classList.add('on');cw.classList.remove('warn')}
+    else{cw.textContent='🗂 no work';cw.classList.remove('on');cw.classList.add('warn')}
+  }
+  if($('assPanel').classList.contains('on'))pollAssistant();
+}
+setInterval(tick,1500);
+setInterval(overlayStateNow,4000);
+loadPrefs();refreshEnvelope();refreshSessions();
+</script>
+</body>
+</html>
