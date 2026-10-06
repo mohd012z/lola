@@ -302,6 +302,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P8 trusted-edge round-trip gate: phone -> authenticated edge -> TaskState -> remote agent -> CandidateIR -> phone fuse/admission. The server never modifies trusted memory directly (remote writes are refused; only the phone commits ADMITTED candidates). Zero model calls, no network, deterministic.",
     )
     p.add_argument(
+        "--neural-fallback-smoke",
+        action="store_true",
+        help="Run the P9 neural-fallback gate: GapPackage (bounded cognitive surface, section 30) -> tiny encoder (deterministic tokens/latency/RAM/energy measures, bounded truncation) -> neural engine seam that receives ONLY the canonical package -> prose normalized to a CandidateIR (claims/hypotheses/actions/assumptions) and discarded from the reasoning path (section 31). Budgets (max_external_calls/max_retries/max_reasoning_depth) fail closed. Zero real neural/network calls: the engine is a seam, neural_calls is a count.",
+    )
+    p.add_argument(
+        "--knowledge-compiler-smoke",
+        action="store_true",
+        help="Run the P10 Knowledge Compiler gate: episodes -> common structure -> exceptions -> candidate skill -> run -> transfer -> regression. Compiles COMPETENCE (causal topology, discriminating tests, failure recovery), not a text summary. Deterministic, zero model calls.",
+    )
+    p.add_argument(
         "--code-intel",
         help="Index a Python directory with the Code Intelligence layer and print the stats JSON (root path required; DB stored outside the root).",
     )
@@ -642,6 +652,31 @@ def main() -> int:
         from lola_adaptive_execution import run_adaptive_smoke
 
         result = run_adaptive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.knowledge_compiler_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--knowledge-compiler-smoke must run without target inputs.")
+        from lola_knowledge_compiler import run_knowledge_compiler_smoke
+
+        result = run_knowledge_compiler_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.neural_fallback_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--neural-fallback-smoke must run without target inputs.")
+        from lola_tiny_encoder import run_tiny_encoder_smoke
+        from lola_neural_fallback import run_neural_fallback_smoke
+
+        enc = run_tiny_encoder_smoke()
+        fb = run_neural_fallback_smoke()
+        result = {
+            "passed": bool(enc["passed"]) and bool(fb["passed"]),
+            "tiny_encoder": enc,
+            "neural_fallback": fb,
+        }
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

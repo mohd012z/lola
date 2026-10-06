@@ -43,6 +43,10 @@ _MODULES = (
     "lola_task_state",
     "lola_candidate_ir",
     "lola_trusted_edge",
+    "lola_gap_package",
+    "lola_tiny_encoder",
+    "lola_neural_fallback",
+    "lola_knowledge_compiler",
 )
 
 
@@ -186,6 +190,24 @@ def _trusted_edge_ok() -> bool:
         return False
 
 
+def _neural_fallback_ok() -> bool:
+    try:
+        from lola_tiny_encoder import run_tiny_encoder_smoke
+        from lola_neural_fallback import run_neural_fallback_smoke
+        return (bool(run_tiny_encoder_smoke()["passed"])
+                and bool(run_neural_fallback_smoke()["passed"]))
+    except Exception:
+        return False
+
+
+def _knowledge_compiler_ok() -> bool:
+    try:
+        from lola_knowledge_compiler import run_knowledge_compiler_smoke
+        return bool(run_knowledge_compiler_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -205,6 +227,8 @@ def verify_merged_stack() -> dict:
         "immunity": _immunity_ok(),
         "adaptive_execution": _adaptive_execution_ok(),
         "trusted_edge": _trusted_edge_ok(),
+        "neural_fallback": _neural_fallback_ok(),
+        "knowledge_compiler": _knowledge_compiler_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {

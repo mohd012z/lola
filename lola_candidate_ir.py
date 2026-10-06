@@ -12,7 +12,7 @@ Frozen, deterministic, stdlib-only, wire-round-trippable.
 from __future__ import annotations
 import json
 from dataclasses import dataclass, field
-from typing import Mapping
+from typing import Iterable, Mapping
 
 _ORIGINS = frozenset({"EDGE", "CLOUD", "DEVICE", "HUMAN"})
 _STATUSES = frozenset({"PROPOSED", "VERIFIED_CLAIMED", "REFUTED"})
@@ -25,7 +25,7 @@ class CandidateIR:
     claim: str
     origin: str = "EDGE"
     status: str = "PROPOSED"
-    evidence_refs: frozenset[str] = frozenset()
+    evidence_refs: Iterable[str] = ()
     provenance: Mapping = field(default_factory=dict)
 
     def __post_init__(self) -> None:
