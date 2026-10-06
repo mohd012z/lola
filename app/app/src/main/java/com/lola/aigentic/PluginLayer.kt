@@ -380,6 +380,15 @@ class ChatSessions(private val dir: File) {
     private fun metaOf(id: String) = File(dirOf(id), "meta.json")
     private fun logOf(id: String) = File(dirOf(id), "log.txt")
 
+    /** Strictly-monotonic created_at: never <= any existing session's value, so
+     *  `list()`'s `sortedByDescending { createdAt }` stays deterministic even
+     *  when two sessions are created within the same millisecond. */
+    private fun nextCreatedAt(): Long {
+        val now = System.currentTimeMillis()
+        val maxExisting = list().maxOfOrNull { it.createdAt } ?: 0L
+        return max(now, maxExisting + 1)
+    }
+
     private fun writeMeta(id: String, title: String, workId: String?, createdAt: Long, providerId: String? = null) {
         val j = buildString {
             append("{")
@@ -402,7 +411,7 @@ class ChatSessions(private val dir: File) {
         var i = 2
         while (dirOf(id).exists() || list().any { it.id == id }) { id = "$base-$i"; i++ }
         dirOf(id).mkdirs()
-        writeMeta(id, title.trim().ifEmpty { base }, workId, System.currentTimeMillis())
+        writeMeta(id, title.trim().ifEmpty { base }, workId, nextCreatedAt())
         return id
     }
 
