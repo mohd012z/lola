@@ -312,6 +312,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P10 Knowledge Compiler gate: episodes -> common structure -> exceptions -> candidate skill -> run -> transfer -> regression. Compiles COMPETENCE (causal topology, discriminating tests, failure recovery), not a text summary. Deterministic, zero model calls.",
     )
     p.add_argument(
+        "--learn-once-smoke",
+        action="store_true",
+        help="Run the P11 learn-once/reuse cognition proof: train with external intelligence allowed (P9 engine, counted on the cloud channel), compile local competence (P10), SEAL the IntelligenceGate (internet/cloud/GGUF physically/logically off), then REUSE on an unseen scenario set asserting zero intelligence-channel calls. First meaningful LOLA cognition proof. Deterministic, no real network/model.",
+    )
+    p.add_argument(
         "--code-intel",
         help="Index a Python directory with the Code Intelligence layer and print the stats JSON (root path required; DB stored outside the root).",
     )
@@ -652,6 +657,15 @@ def main() -> int:
         from lola_adaptive_execution import run_adaptive_smoke
 
         result = run_adaptive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.learn_once_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--learn-once-smoke must run without target inputs.")
+        from lola_learn_once import run_learn_once_smoke
+
+        result = run_learn_once_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
