@@ -48,4 +48,31 @@ class IntelligenceRouterTest {
         assertEquals("local", result.provider)
         assertTrue(result.local)
     }
+
+    @Test fun hybridAgreementReturnsOneAnswerWithDualProvenance() = runTest {
+        val router = IntelligenceRouter(FakeLocal(true), listOf(FakeExternal("cloud", true, "local")))
+        val result = router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+        assertEquals("local", result.text)
+        assertEquals("AGREEMENT", result.evidenceState)
+        assertEquals(listOf("local", "cloud"), result.provenance)
+        assertFalse(result.needsRecheck)
+    }
+
+    @Test fun hybridContradictionIsExplicitAndQuarantinedForRecheck() = runTest {
+        val router = IntelligenceRouter(FakeLocal(true), listOf(FakeExternal("cloud", true, "different")))
+        val result = router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+        assertEquals("CONTRADICTION", result.evidenceState)
+        assertTrue(result.needsRecheck)
+        assertTrue(result.text.contains("conflicting provider outputs"))
+        assertTrue(result.text.contains("Local (local): local"))
+        assertTrue(result.text.contains("External (cloud): different"))
+    }
+
+    @Test fun hybridWithoutHealthyExternalReturnsSingleSource() = runTest {
+        val router = IntelligenceRouter(FakeLocal(true), listOf(FakeExternal("cloud", false, "unused")))
+        val result = router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+        assertEquals("SINGLE_SOURCE", result.evidenceState)
+        assertEquals(listOf("local"), result.provenance)
+        assertTrue(result.needsRecheck)
+    }
 }
