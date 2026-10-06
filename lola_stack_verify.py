@@ -50,6 +50,7 @@ _MODULES = (
     "lola_neural_fallback",
     "lola_knowledge_compiler",
     "lola_learn_once",
+    "lola_mobile_opt",
 )
 
 
@@ -219,6 +220,14 @@ def _learn_once_ok() -> bool:
         return False
 
 
+def _mobile_opt_ok() -> bool:
+    try:
+        from lola_mobile_opt import run_mobile_opt_smoke
+        return bool(run_mobile_opt_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -241,6 +250,7 @@ def verify_merged_stack() -> dict:
         "neural_fallback": _neural_fallback_ok(),
         "knowledge_compiler": _knowledge_compiler_ok(),
         "learn_once": _learn_once_ok(),
+        "mobile_opt": _mobile_opt_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {

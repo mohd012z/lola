@@ -317,6 +317,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P11 learn-once/reuse cognition proof: train with external intelligence allowed (P9 engine, counted on the cloud channel), compile local competence (P10), SEAL the IntelligenceGate (internet/cloud/GGUF physically/logically off), then REUSE on an unseen scenario set asserting zero intelligence-channel calls. First meaningful LOLA cognition proof. Deterministic, no real network/model.",
     )
     p.add_argument(
+        "--mobile-opt-smoke",
+        action="store_true",
+        help="Run the P12 mobile-optimization gate (only after cognition is proven — P11): SQLite optimize (WAL/NORMAL/mmap + integer rowid skill IDs), binary packed-graph LCF (checksummed), bounded LRU hot skill cache, incremental reasoning (order-invariant query fingerprint), and cognitive bytecode (check/diagnose/recover program). A performance layer over P0-P11 — it never changes what a skill reasons. Deterministic, zero model calls.",
+    )
+    p.add_argument(
         "--code-intel",
         help="Index a Python directory with the Code Intelligence layer and print the stats JSON (root path required; DB stored outside the root).",
     )
@@ -657,6 +662,15 @@ def main() -> int:
         from lola_adaptive_execution import run_adaptive_smoke
 
         result = run_adaptive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.mobile_opt_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--mobile-opt-smoke must run without target inputs.")
+        from lola_mobile_opt import run_mobile_opt_smoke
+
+        result = run_mobile_opt_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
