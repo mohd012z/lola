@@ -274,7 +274,42 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--preferences-smoke",
         action="store_true",
-        help="Run the preferences + profiles smoke: range-checked editable parameters (font size, TTS, template, instruction, chat style), named save/list/get/remove profiles with atomic writes, active-profile fallback, corrupt-file tolerance — zero model calls.",
+        help="Run the preferences + profiles smoke: range-checked editable parameters (font size, TTS rate, chat style, template, instruction), named save/list/get/remove profiles with atomic writes, active-profile fallback, corrupt-file tolerance — zero model calls.",
+    )
+    p.add_argument(
+        "--lcf-cee-smoke",
+        action="store_true",
+        help="Run the S0 LCF+CEE proof: deterministic causal root-cause diagnosis (battery -> fuse -> motor) over the logical SQLite cognitive store with five CEE operators, fused to an OBSERVED verdict — zero neural calls, zero external calls, no network required.",
+    )
+    p.add_argument(
+        "--structural-transfer-smoke",
+        action="store_true",
+        help="Run the P5 structural transfer gate: the S0 causal operator must diagnose unseen renamed chains (mains -> breaker -> pump, hydraulic_supply -> valve -> actuator) with zero entity-name overlap with the taught chain, and fail closed (UNKNOWN / AMBIGUOUS) on unobserved or ambiguous topology — zero model calls.",
+    )
+    p.add_argument(
+        "--immunity-smoke",
+        action="store_true",
+        help="Run the P6 immune/evidence admission gate: external info reaches trusted knowledge only past temporal validity, scope binding, lineage independence, conditional contradiction (active in-scope cuts; expired/out-of-scope neutralized) and the epistemic fuse — defaults deny, fail-closed, deterministic, zero model calls.",
+    )
+    p.add_argument(
+        "--adaptive-execution-smoke",
+        action="store_true",
+        help="Run the P7 Adaptive Execution Fabric routing gate on SIMULATION device profiles (weak_phone/mid_phone/high_phone/home_server): capability vector (cpu/ram/gpu/npu/storage/thermal/battery/network independent), dynamic-state policy change (same device hot+low-battery vs cool+charging routes differently), RESTRICTED_LOCAL policy boundary, and smallest-capability agent selection — no hardware, zero model calls, no network.",
+    )
+    p.add_argument(
+        "--trusted-edge-smoke",
+        action="store_true",
+        help="Run the P8 trusted-edge round-trip gate: phone -> authenticated edge -> TaskState -> remote agent -> CandidateIR -> phone fuse/admission. The server never modifies trusted memory directly (remote writes are refused; only the phone commits ADMITTED candidates). Zero model calls, no network, deterministic.",
+    )
+    p.add_argument(
+        "--neural-fallback-smoke",
+        action="store_true",
+        help="Run the P9 neural-fallback gate: GapPackage (bounded cognitive surface, section 30) -> tiny encoder (deterministic tokens/latency/RAM/energy measures, bounded truncation) -> neural engine seam that receives ONLY the canonical package -> prose normalized to a CandidateIR (claims/hypotheses/actions/assumptions) and discarded from the reasoning path (section 31). Budgets (max_external_calls/max_retries/max_reasoning_depth) fail closed. Zero real neural/network calls: the engine is a seam, neural_calls is a count.",
+    )
+    p.add_argument(
+        "--knowledge-compiler-smoke",
+        action="store_true",
+        help="Run the P10 Knowledge Compiler gate: episodes -> common structure -> exceptions -> candidate skill -> run -> transfer -> regression. Compiles COMPETENCE (causal topology, discriminating tests, failure recovery), not a text summary. Deterministic, zero model calls.",
     )
     p.add_argument(
         "--code-intel",
@@ -581,6 +616,76 @@ def main() -> int:
         from lola_preferences import run_preferences_smoke
 
         result = run_preferences_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.lcf_cee_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--lcf-cee-smoke must run without target inputs.")
+        from lola_lcf_cee_smoke import run_lcf_cee_smoke
+
+        result = run_lcf_cee_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.structural_transfer_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--structural-transfer-smoke must run without target inputs.")
+        from lola_structural_transfer import run_structural_transfer_smoke
+
+        result = run_structural_transfer_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.immunity_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--immunity-smoke must run without target inputs.")
+        from lola_immunity_admission import run_immunity_smoke
+
+        result = run_immunity_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.adaptive_execution_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--adaptive-execution-smoke must run without target inputs.")
+        from lola_adaptive_execution import run_adaptive_smoke
+
+        result = run_adaptive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.knowledge_compiler_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--knowledge-compiler-smoke must run without target inputs.")
+        from lola_knowledge_compiler import run_knowledge_compiler_smoke
+
+        result = run_knowledge_compiler_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.neural_fallback_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--neural-fallback-smoke must run without target inputs.")
+        from lola_tiny_encoder import run_tiny_encoder_smoke
+        from lola_neural_fallback import run_neural_fallback_smoke
+
+        enc = run_tiny_encoder_smoke()
+        fb = run_neural_fallback_smoke()
+        result = {
+            "passed": bool(enc["passed"]) and bool(fb["passed"]),
+            "tiny_encoder": enc,
+            "neural_fallback": fb,
+        }
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.trusted_edge_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--trusted-edge-smoke must run without target inputs.")
+        from lola_trusted_edge import run_trusted_edge_smoke
+
+        result = run_trusted_edge_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

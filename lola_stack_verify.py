@@ -34,6 +34,20 @@ _MODULES = (
     "lola_capability_envelope",
     "lola_preferences",
     "lola_minima", "lola_minima_metrics", "lola_minima_shadow",
+    "lola_cir",
+    "lola_cognitive_store",
+    "lola_cognitive_blackboard",
+    "lola_cee",
+    "lola_structural_transfer",
+    "lola_immunity_admission",
+    "lola_adaptive_execution",
+    "lola_task_state",
+    "lola_candidate_ir",
+    "lola_trusted_edge",
+    "lola_gap_package",
+    "lola_tiny_encoder",
+    "lola_neural_fallback",
+    "lola_knowledge_compiler",
 )
 
 
@@ -137,6 +151,64 @@ def _preferences_ok() -> bool:
         return False
 
 
+def _lcf_cee_ok() -> bool:
+    try:
+        from lola_lcf_cee_smoke import run_lcf_cee_smoke
+        return bool(run_lcf_cee_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _structural_transfer_ok() -> bool:
+    try:
+        from lola_structural_transfer import run_structural_transfer_smoke
+        return bool(run_structural_transfer_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _immunity_ok() -> bool:
+    try:
+        from lola_immunity_admission import run_immunity_smoke
+        return bool(run_immunity_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _adaptive_execution_ok() -> bool:
+    try:
+        from lola_adaptive_execution import run_adaptive_smoke
+        return bool(run_adaptive_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _trusted_edge_ok() -> bool:
+    try:
+        from lola_trusted_edge import run_trusted_edge_smoke
+        return bool(run_trusted_edge_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _neural_fallback_ok() -> bool:
+    try:
+        from lola_tiny_encoder import run_tiny_encoder_smoke
+        from lola_neural_fallback import run_neural_fallback_smoke
+        return (bool(run_tiny_encoder_smoke()["passed"])
+                and bool(run_neural_fallback_smoke()["passed"]))
+    except Exception:
+        return False
+
+
+def _knowledge_compiler_ok() -> bool:
+    try:
+        from lola_knowledge_compiler import run_knowledge_compiler_smoke
+        return bool(run_knowledge_compiler_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -151,6 +223,13 @@ def verify_merged_stack() -> dict:
         "gguf": _gguf_ok(),
         "envelope": _envelope_ok(),
         "preferences": _preferences_ok(),
+        "lcf_cee": _lcf_cee_ok(),
+        "structural_transfer": _structural_transfer_ok(),
+        "immunity": _immunity_ok(),
+        "adaptive_execution": _adaptive_execution_ok(),
+        "trusted_edge": _trusted_edge_ok(),
+        "neural_fallback": _neural_fallback_ok(),
+        "knowledge_compiler": _knowledge_compiler_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {
