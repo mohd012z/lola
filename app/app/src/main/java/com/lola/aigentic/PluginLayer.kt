@@ -386,7 +386,7 @@ class ChatSessions(private val dir: File) {
     private fun nextCreatedAt(): Long {
         val now = System.currentTimeMillis()
         val maxExisting = this.list().maxOfOrNull { it.createdAt } ?: 0L
-        return max(now, maxExisting + 1)
+        return (maxExisting + 1).coerceAtLeast(now)
     }
 
     private fun writeMeta(id: String, title: String, workId: String?, createdAt: Long, providerId: String? = null) {
