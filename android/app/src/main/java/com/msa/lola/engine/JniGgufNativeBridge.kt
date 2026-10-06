@@ -1,9 +1,5 @@
 package com.msa.lola.engine
 
-/**
- * JNI-backed implementation used by the Android app when the packaged
- * lola_llama native library is available. Native failures fail closed.
- */
 class JniGgufNativeBridge : GgufNativeBridge {
     private var nativeAvailable = false
 
@@ -18,19 +14,20 @@ class JniGgufNativeBridge : GgufNativeBridge {
         }
     }
 
-    override fun loadModel(path: String): Boolean =
-        nativeAvailable && nativeLoadModel(path)
+    override fun loadModel(path: String, config: GgufRuntimeConfig): Boolean =
+        nativeAvailable && nativeLoadModel(path, config.threads, config.contextTokens)
 
-    override fun generate(prompt: String): String {
+    override fun generate(prompt: String, maxNewTokens: Int): String {
         check(nativeAvailable) { "GGUF JNI runtime is unavailable" }
-        return nativeGenerate(prompt)
+        require(maxNewTokens in 1..2048)
+        return nativeGenerate(prompt, maxNewTokens)
     }
 
     override fun unload() {
         if (nativeAvailable) nativeUnload()
     }
 
-    private external fun nativeLoadModel(path: String): Boolean
-    private external fun nativeGenerate(prompt: String): String
+    private external fun nativeLoadModel(path: String, threads: Int, contextTokens: Int): Boolean
+    private external fun nativeGenerate(prompt: String, maxNewTokens: Int): String
     private external fun nativeUnload()
 }

@@ -39,8 +39,8 @@ std::string token_piece(const llama_vocab* vocab, llama_token token) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_msa_lola_engine_JniGgufNativeBridge_nativeLoadModel(JNIEnv* env, jobject, jstring path) {
-    if (path == nullptr) return JNI_FALSE;
+Java_com_msa_lola_engine_JniGgufNativeBridge_nativeLoadModel(JNIEnv* env, jobject, jstring path, jint threads, jint context_tokens) {
+    if (path == nullptr || threads < 1 || threads > 16 || context_tokens < 512 || context_tokens > 32768) return JNI_FALSE;
 #ifndef LOLA_HAS_LLAMA_CPP
     return JNI_FALSE;
 #else
@@ -55,10 +55,10 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeLoadModel(JNIEnv* env, jobjec
     if (g_model == nullptr) return JNI_FALSE;
 
     llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = 2048;
-    cparams.n_batch = 512;
+    cparams.n_ctx = static_cast<uint32_t>(context_tokens);
+    cparams.n_batch = static_cast<uint32_t>(std::min<jint>(512, context_tokens));
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    cparams.n_threads = static_cast<int32_t>(std::min(4u, hw));
+    cparams.n_threads = static_cast<int32_t>(std::min<unsigned>(static_cast<unsigned>(threads), hw));
     cparams.n_threads_batch = cparams.n_threads;
     g_ctx = llama_init_from_model(g_model, cparams);
     if (g_ctx == nullptr) {
@@ -70,12 +70,17 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeLoadModel(JNIEnv* env, jobjec
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_msa_lola_engine_JniGgufNativeBridge_nativeGenerate(JNIEnv* env, jobject, jstring prompt) {
+Java_com_msa_lola_engine_JniGgufNativeBridge_nativeGenerate(JNIEnv* env, jobject, jstring prompt, jint max_new_tokens) {
 #ifndef LOLA_HAS_LLAMA_CPP
     jclass ex = env->FindClass("java/lang/IllegalStateException");
     env->ThrowNew(ex, "llama.cpp runtime is not packaged");
     return nullptr;
 #else
+    if (max_new_tokens < 1 || max_new_tokens > 2048) {
+        jclass ex = env->FindClass("java/lang/IllegalArgumentException");
+        env->ThrowNew(ex, "Invalid max token budget");
+        return nullptr;
+    }
     if (prompt == nullptr) return env->NewStringUTF("");
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_model == nullptr || g_ctx == nullptr) {
@@ -95,7 +100,7 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeGenerate(JNIEnv* env, jobject
     else count = -count;
     std::vector<llama_token> tokens(static_cast<size_t>(count));
     count = llama_tokenize(vocab, text.c_str(), static_cast<int32_t>(text.size()), tokens.data(), count, true, true);
-    if (count <= 0 || static_cast<uint32_t>(count + 128) >= llama_n_ctx(g_ctx)) {
+    if (count <= 0 || static_cast<uint32_t>(count + max_new_tokens) >= llama_n_ctx(g_ctx)) {
         jclass ex = env->FindClass("java/lang/IllegalArgumentException");
         env->ThrowNew(ex, "Prompt is empty or exceeds local context budget");
         return nullptr;
@@ -117,7 +122,6 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeGenerate(JNIEnv* env, jobject
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     std::string output;
-    constexpr int32_t max_new_tokens = 128;
     for (int32_t i = 0; i < max_new_tokens; ++i) {
         const llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
