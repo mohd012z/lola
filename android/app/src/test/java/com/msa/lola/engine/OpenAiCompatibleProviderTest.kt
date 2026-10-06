@@ -25,8 +25,8 @@ class OpenAiCompatibleProviderTest {
         assertFalse(result.local)
         assertEquals("https://example.test/v1/chat/completions", capturedUrl)
         assertEquals("Bearer secret-test-key", capturedHeaders["Authorization"])
-        assertTrue(capturedBody.contains(""model":"model-x""))
-        assertTrue(capturedBody.contains(""role":"user""))
+        assertTrue(capturedBody.contains("""\"model\":\"model-x\""""))
+        assertTrue(capturedBody.contains("""\"role\":\"user\""""))
     }
 
     @Test fun providerErrorDoesNotLeakKey() = runTest {
