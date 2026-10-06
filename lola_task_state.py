@@ -8,7 +8,7 @@ frozensets as sorted lists) so two equal TaskStates serialize identically.
 from __future__ import annotations
 import json
 from dataclasses import dataclass, field
-from typing import Mapping, Sequence
+from typing import Iterable, Mapping
 
 _PRIVACY = frozenset({"PUBLIC", "LOCAL_ONLY", "PRIVATE", "SENSITIVE"})
 _PROOF_STATES = frozenset({"OPEN", "PARTIAL", "PROVED", "FALSIFIED", "UNKNOWN"})
@@ -25,12 +25,12 @@ class TaskState:
     required_capability: str
     cir: Mapping | None = None
     context: Mapping = field(default_factory=dict)
-    known: frozenset[str] = frozenset()
-    unknown: frozenset[str] = frozenset()
+    known: Iterable[str] = ()
+    unknown: Iterable[str] = ()
     constraints: Mapping = field(default_factory=dict)
-    hypotheses: frozenset[str] = frozenset()
-    evidence_refs: frozenset[str] = frozenset()
-    failed_attempts: frozenset[str] = frozenset()
+    hypotheses: Iterable[str] = ()
+    evidence_refs: Iterable[str] = ()
+    failed_attempts: Iterable[str] = ()
     proof_state: str = "OPEN"
     reasoning_state: str = "IDLE"
     privacy: str = "LOCAL_ONLY"
