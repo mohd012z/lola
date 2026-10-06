@@ -33,6 +33,11 @@ _MODULES = (
     "lola_gguf",
     "lola_capability_envelope",
     "lola_preferences",
+    "lola_cir",
+    "lola_cognitive_store",
+    "lola_cognitive_blackboard",
+    "lola_cee",
+    "lola_structural_transfer",
 )
 
 
@@ -136,6 +141,22 @@ def _preferences_ok() -> bool:
         return False
 
 
+def _lcf_cee_ok() -> bool:
+    try:
+        from lola_lcf_cee_smoke import run_lcf_cee_smoke
+        return bool(run_lcf_cee_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _structural_transfer_ok() -> bool:
+    try:
+        from lola_structural_transfer import run_structural_transfer_smoke
+        return bool(run_structural_transfer_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -150,6 +171,8 @@ def verify_merged_stack() -> dict:
         "gguf": _gguf_ok(),
         "envelope": _envelope_ok(),
         "preferences": _preferences_ok(),
+        "lcf_cee": _lcf_cee_ok(),
+        "structural_transfer": _structural_transfer_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {

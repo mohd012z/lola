@@ -274,7 +274,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--preferences-smoke",
         action="store_true",
-        help="Run the preferences + profiles smoke: range-checked editable parameters (font size, TTS, template, instruction, chat style), named save/list/get/remove profiles with atomic writes, active-profile fallback, corrupt-file tolerance — zero model calls.",
+        help="Run the preferences + profiles smoke: range-checked editable parameters (font size, TTS rate, chat style, template, instruction), named save/list/get/remove profiles with atomic writes, active-profile fallback, corrupt-file tolerance — zero model calls.",
+    )
+    p.add_argument(
+        "--lcf-cee-smoke",
+        action="store_true",
+        help="Run the S0 LCF+CEE proof: deterministic causal root-cause diagnosis (battery -> fuse -> motor) over the logical SQLite cognitive store with five CEE operators, fused to an OBSERVED verdict — zero neural calls, zero external calls, no network required.",
+    )
+    p.add_argument(
+        "--structural-transfer-smoke",
+        action="store_true",
+        help="Run the P5 structural transfer gate: the S0 causal operator must diagnose unseen renamed chains (mains -> breaker -> pump, hydraulic_supply -> valve -> actuator) with zero entity-name overlap with the taught chain, and fail closed (UNKNOWN / AMBIGUOUS) on unobserved or ambiguous topology — zero model calls.",
     )
     p.add_argument(
         "--code-intel",
@@ -581,6 +591,24 @@ def main() -> int:
         from lola_preferences import run_preferences_smoke
 
         result = run_preferences_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.lcf_cee_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--lcf-cee-smoke must run without target inputs.")
+        from lola_lcf_cee_smoke import run_lcf_cee_smoke
+
+        result = run_lcf_cee_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.structural_transfer_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--structural-transfer-smoke must run without target inputs.")
+        from lola_structural_transfer import run_structural_transfer_smoke
+
+        result = run_structural_transfer_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
