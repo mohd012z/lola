@@ -46,3 +46,40 @@ jobs:
           name: lola-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  runtime-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lola-debug-apk
+          path: /tmp/lola-apk
+      - name: Emulator install, launch and relaunch smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -eu
+            test -f /tmp/lola-apk/app-debug.apk
+            adb install -r /tmp/lola-apk/app-debug.apk
+            adb logcat -c
+            adb shell am start -n com.msa.lola/.MainActivity
+            sleep 8
+            adb shell dumpsys activity activities > /tmp/activity-1.txt
+            adb logcat -d > /tmp/logcat-1.txt
+            grep -q "com.msa.lola/.MainActivity" /tmp/activity-1.txt
+            ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-1.txt
+            adb shell am force-stop com.msa.lola
+            adb logcat -c
+            adb shell am start -n com.msa.lola/.MainActivity
+            sleep 8
+            adb shell dumpsys activity activities > /tmp/activity-2.txt
+            adb logcat -d > /tmp/logcat-2.txt
+            grep -q "com.msa.lola/.MainActivity" /tmp/activity-2.txt
+            ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-2.txt
