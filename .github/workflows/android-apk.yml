@@ -65,9 +65,8 @@ jobs:
           disable-animations: true
           script: |
             set -eu
-            APK=/tmp/lola-apk/app-debug.apk
-            test -f "$APK"
-            adb install -r "$APK"
+            test -f /tmp/lola-apk/app-debug.apk
+            adb install -r /tmp/lola-apk/app-debug.apk
             adb shell am start -W -n com.msa.lola/.MainActivity | tee /tmp/launch-1.txt
             grep -q "Status: ok" /tmp/launch-1.txt
             sleep 2
