@@ -30,15 +30,12 @@ class GgufLocalEngine(
     }
 
     suspend fun applyResourceDecision(decision: ResourceDecision): ProviderHealth {
-        if (!decision.allowLocalInference) {
+        val compact = CompactRuntimeOptimizer().plan(decision)
+        if (!decision.allowLocalInference || !compact.keepModelResident) {
             unload()
-            return ProviderHealth(false, "Local inference paused by resource governor: " + decision.reasons.joinToString(","))
+            return ProviderHealth(false, "Local inference paused/unloaded by compact resource policy: " + decision.reasons.joinToString(","))
         }
-        val next = GgufRuntimeConfig(
-            threads = decision.maxThreads,
-            contextTokens = decision.maxContextTokens,
-            maxNewTokens = decision.maxNewTokens,
-        )
+        val next = compact.config
         val path = modelPath
         if (path != null && (next.threads != runtimeConfig.threads || next.contextTokens != runtimeConfig.contextTokens)) {
             return loadModel(path, next)
