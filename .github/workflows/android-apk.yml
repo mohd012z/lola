@@ -23,6 +23,21 @@ jobs:
         run: gradle :app:testDebugUnitTest --stacktrace
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
+      - name: Verify APK package structure
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK"
+          unzip -l "$APK" | tee /tmp/lola-apk-contents.txt
+          grep -q "lib/arm64-v8a/liblola_llama.so" /tmp/lola-apk-contents.txt
+          grep -q "AndroidManifest.xml" /tmp/lola-apk-contents.txt
+      - name: Report real-runtime proof boundary
+        run: |
+          if [ -d "third_party/llama.cpp" ]; then
+            echo "Native llama.cpp source is provisioned for this build."
+          else
+            echo "::warning::APK CI is build GREEN only: android/third_party/llama.cpp is absent, so real GGUF inference is not proven."
+          fi
+          echo "::warning::Install, launch, real GGUF load/inference, lifecycle, and physical resource behavior require emulator/device evidence."
       - uses: actions/upload-artifact@v4
         with:
           name: lola-debug-apk
