@@ -322,6 +322,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P12 mobile-optimization gate (only after cognition is proven — P11): SQLite optimize (WAL/NORMAL/mmap + integer rowid skill IDs), binary packed-graph LCF (checksummed), bounded LRU hot skill cache, incremental reasoning (order-invariant query fingerprint), and cognitive bytecode (check/diagnose/recover program). A performance layer over P0-P11 — it never changes what a skill reasons. Deterministic, zero model calls.",
     )
     p.add_argument(
+        "--decisive-experiment",
+        action="store_true",
+        help="Run the north-star decisive smoke experiment (thread section 24): 20 verified training episodes -> compile local competence -> remove internet/external AI/GGUF (P11 sealed gate) -> 20 unseen problems (5 structural, 5 renamed, 5 topology, 5 counterexample) -> scorecard: solution/causal accuracy, evidence correctness, transfer distance, FALSE-SOLVED rate (must stay extremely low), unknown rate, active nodes, rules executed, RAM, latency, neural calls = 0. Plus P12: the competence survives binary packed-graph LCF and executes identically in cognitive bytecode. Deterministic, zero test-time intelligence calls.",
+    )
+    p.add_argument(
         "--code-intel",
         help="Index a Python directory with the Code Intelligence layer and print the stats JSON (root path required; DB stored outside the root).",
     )
@@ -671,6 +676,15 @@ def main() -> int:
         from lola_mobile_opt import run_mobile_opt_smoke
 
         result = run_mobile_opt_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.decisive_experiment:
+        if args.target_option or args.target_positional:
+            parser.error("--decisive-experiment must run without target inputs.")
+        from lola_decisive_experiment import run_decisive_smoke
+
+        result = run_decisive_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

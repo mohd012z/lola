@@ -55,6 +55,7 @@ on:
       - "lola_knowledge_compiler.py"
       - "lola_learn_once.py"
       - "lola_mobile_opt.py"
+      - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
       - "fixtures/adaptive_execution/high_phone.json"
@@ -121,6 +122,7 @@ on:
       - "lola_knowledge_compiler.py"
       - "lola_learn_once.py"
       - "lola_mobile_opt.py"
+      - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
       - "fixtures/adaptive_execution/high_phone.json"
@@ -212,6 +214,7 @@ jobs:
             lola_knowledge_compiler.py \
             lola_learn_once.py \
             lola_mobile_opt.py \
+            lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
             lola_library.py \
@@ -259,6 +262,8 @@ jobs:
         run: python lola.py --learn-once-smoke
       - name: P12 mobile optimization gate (SQLite/packed-graph/cache/bytecode)
         run: python lola.py --mobile-opt-smoke
+      - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
+        run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test
         run: python lola.py --tiny-beast-smoke
       - name: Controlled T2/T3 transfer benchmark
