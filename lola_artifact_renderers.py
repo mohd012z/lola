@@ -59,7 +59,10 @@ def render_pdf(a:ArtifactIR,path):
     for title,origin,conf,body in blocks:
         page=doc.new_page();rect=fitz.Rect(54,54,page.rect.width-54,page.rect.height-54)
         text=f"{title}\n{origin} • confidence {conf:.2f}\n\n{body}"
-        page.insert_textbox(rect,text,fontsize=11)
+        remaining=page.insert_textbox(rect,text,fontsize=11)
+        if remaining < 0:
+            doc.close()
+            raise ValueError(f"PDF render overflow for block: {title}")
     Path(path).parent.mkdir(parents=True,exist_ok=True);doc.save(path);doc.close();return str(path)
 
 def render_artifact(a:ArtifactIR,path):
