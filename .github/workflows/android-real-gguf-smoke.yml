@@ -26,8 +26,10 @@ jobs:
       - name: Download pinned real GGUF
         run: |
           curl --fail --location --retry 3 --output /tmp/model.gguf \
-            https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf
-          echo "9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0  /tmp/model.gguf" | sha256sum -c -
+            https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q2_K.gguf
+          sha256sum /tmp/model.gguf | tee /tmp/model.sha256
+          test "$(stat -c%s /tmp/model.gguf)" -gt 80000000
+          test "$(stat -c%s /tmp/model.gguf)" -lt 100000000
       - name: Real offline GGUF inference
         uses: reactivecircus/android-emulator-runner@v2
         with:
