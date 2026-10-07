@@ -64,7 +64,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: |
-            set -euxo pipefail
+            set -eu
             APK=/tmp/lola-apk/app-debug.apk
             test -f "$APK"
             adb install -r "$APK"
