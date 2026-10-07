@@ -56,6 +56,7 @@ on:
       - "lola_learn_once.py"
       - "lola_mobile_opt.py"
       - "lola_live_knowledge.py"
+      - "lola_cognitive_skill.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -124,6 +125,7 @@ on:
       - "lola_learn_once.py"
       - "lola_mobile_opt.py"
       - "lola_live_knowledge.py"
+      - "lola_cognitive_skill.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -217,6 +219,7 @@ jobs:
             lola_learn_once.py \
             lola_mobile_opt.py \
             lola_live_knowledge.py \
+            lola_cognitive_skill.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -267,6 +270,8 @@ jobs:
         run: python lola.py --mobile-opt-smoke
       - name: P13 internet live knowledge gate (S4 source router + P6 revalidation)
         run: python lola.py --live-knowledge-smoke
+      - name: P14 cognitive skill compiler gate (S9 object + S35 bytecode)
+        run: python lola.py --cognitive-skill-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test
