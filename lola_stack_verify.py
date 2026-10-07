@@ -55,6 +55,7 @@ _MODULES = (
     "lola_cognitive_skill",
     "lola_cognitive_vm",
     "lola_lcf_file",
+    "lola_gguf_competition",
     "lola_decisive_experiment",
 )
 
@@ -265,6 +266,14 @@ def _lcf_file_ok() -> bool:
         return False
 
 
+def _gguf_competition_ok() -> bool:
+    try:
+        from lola_gguf_competition import run_gguf_competition_smoke
+        return bool(run_gguf_competition_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _decisive_experiment_ok() -> bool:
     try:
         from lola_decisive_experiment import run_decisive_smoke
@@ -300,6 +309,7 @@ def verify_merged_stack() -> dict:
         "cognitive_skill": _cognitive_skill_ok(),
         "cognitive_vm": _cognitive_vm_ok(),
         "lcf_file": _lcf_file_ok(),
+        "gguf_competition": _gguf_competition_ok(),
         "decisive_experiment": _decisive_experiment_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
