@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.2.7 network security config.
+     Rationale: the app talks to (a) public providers over HTTPS
+     (HuggingFace, GitHub Copilot, OpenAI — the UI only offers
+     https:// base URLs for those) or (b) LOCAL inference servers
+     (llama.cpp / Ollama) that users run on their LAN over plain
+     HTTP at arbitrary private IPs. Android's domain-config cannot
+     express arbitrary LAN addresses, so cleartext is enabled in
+     base-config; public provider traffic remains HTTPS by
+     construction (their base URLs are https://). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

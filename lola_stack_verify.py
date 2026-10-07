@@ -28,11 +28,36 @@ _MODULES = (
     "lola_candidate",
     "lola_causal_codegraph",
     "lola_concurrent_learning",
+    "lola_environment_fabric",
     "lola_lks",
     "lola_model_tiers",
     "lola_gguf",
     "lola_capability_envelope",
     "lola_preferences",
+    "lola_minima", "lola_minima_metrics", "lola_minima_shadow",
+    "lola_cir",
+    "lola_cognitive_store",
+    "lola_cognitive_blackboard",
+    "lola_cee",
+    "lola_structural_transfer",
+    "lola_immunity_admission",
+    "lola_adaptive_execution",
+    "lola_task_state",
+    "lola_candidate_ir",
+    "lola_trusted_edge",
+    "lola_gap_package",
+    "lola_tiny_encoder",
+    "lola_neural_fallback",
+    "lola_knowledge_compiler",
+    "lola_learn_once",
+    "lola_mobile_opt",
+    "lola_live_knowledge",
+    "lola_cognitive_skill",
+    "lola_cognitive_vm",
+    "lola_lcf_file",
+    "lola_gguf_competition",
+    "lola_android_runtime",
+    "lola_decisive_experiment",
 )
 
 
@@ -136,6 +161,136 @@ def _preferences_ok() -> bool:
         return False
 
 
+def _lcf_cee_ok() -> bool:
+    try:
+        from lola_lcf_cee_smoke import run_lcf_cee_smoke
+        return bool(run_lcf_cee_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _structural_transfer_ok() -> bool:
+    try:
+        from lola_structural_transfer import run_structural_transfer_smoke
+        return bool(run_structural_transfer_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _immunity_ok() -> bool:
+    try:
+        from lola_immunity_admission import run_immunity_smoke
+        return bool(run_immunity_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _adaptive_execution_ok() -> bool:
+    try:
+        from lola_adaptive_execution import run_adaptive_smoke
+        return bool(run_adaptive_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _trusted_edge_ok() -> bool:
+    try:
+        from lola_trusted_edge import run_trusted_edge_smoke
+        return bool(run_trusted_edge_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _neural_fallback_ok() -> bool:
+    try:
+        from lola_tiny_encoder import run_tiny_encoder_smoke
+        from lola_neural_fallback import run_neural_fallback_smoke
+        return (bool(run_tiny_encoder_smoke()["passed"])
+                and bool(run_neural_fallback_smoke()["passed"]))
+    except Exception:
+        return False
+
+
+def _knowledge_compiler_ok() -> bool:
+    try:
+        from lola_knowledge_compiler import run_knowledge_compiler_smoke
+        return bool(run_knowledge_compiler_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _learn_once_ok() -> bool:
+    try:
+        from lola_learn_once import run_learn_once_smoke
+        return bool(run_learn_once_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _mobile_opt_ok() -> bool:
+    try:
+        from lola_mobile_opt import run_mobile_opt_smoke
+        return bool(run_mobile_opt_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _live_knowledge_ok() -> bool:
+    try:
+        from lola_live_knowledge import run_live_knowledge_smoke
+        return bool(run_live_knowledge_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _cognitive_skill_ok() -> bool:
+    try:
+        from lola_cognitive_skill import run_cognitive_skill_smoke
+        return bool(run_cognitive_skill_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _cognitive_vm_ok() -> bool:
+    try:
+        from lola_cognitive_vm import run_cognitive_vm_smoke
+        return bool(run_cognitive_vm_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _lcf_file_ok() -> bool:
+    try:
+        from lola_lcf_file import run_lcf_file_smoke
+        return bool(run_lcf_file_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _gguf_competition_ok() -> bool:
+    try:
+        from lola_gguf_competition import run_gguf_competition_smoke
+        return bool(run_gguf_competition_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _android_runtime_ok() -> bool:
+    try:
+        from lola_android_runtime import run_android_runtime_smoke
+        return bool(run_android_runtime_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _decisive_experiment_ok() -> bool:
+    try:
+        from lola_decisive_experiment import run_decisive_smoke
+        return bool(run_decisive_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -150,6 +305,22 @@ def verify_merged_stack() -> dict:
         "gguf": _gguf_ok(),
         "envelope": _envelope_ok(),
         "preferences": _preferences_ok(),
+        "lcf_cee": _lcf_cee_ok(),
+        "structural_transfer": _structural_transfer_ok(),
+        "immunity": _immunity_ok(),
+        "adaptive_execution": _adaptive_execution_ok(),
+        "trusted_edge": _trusted_edge_ok(),
+        "neural_fallback": _neural_fallback_ok(),
+        "knowledge_compiler": _knowledge_compiler_ok(),
+        "learn_once": _learn_once_ok(),
+        "mobile_opt": _mobile_opt_ok(),
+        "live_knowledge": _live_knowledge_ok(),
+        "cognitive_skill": _cognitive_skill_ok(),
+        "cognitive_vm": _cognitive_vm_ok(),
+        "lcf_file": _lcf_file_ok(),
+        "gguf_competition": _gguf_competition_ok(),
+        "android_runtime": _android_runtime_ok(),
+        "decisive_experiment": _decisive_experiment_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {

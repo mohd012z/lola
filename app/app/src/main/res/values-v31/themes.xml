@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 31+ system splash: navy background + the untinted LOLA mark.
+         core-splashscreen cross-fades to the app UI (kept on screen until
+         the WebView's first frame via setKeepOnScreenCondition). -->
+    <style name="Theme.Lola" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@drawable/ic_lola</item>
+        <item name="android:colorBackground">#08111F</item>
+        <item name="android:statusBarColor">#08111F</item>
+        <item name="android:navigationBarColor">#08111F</item>
+        <item name="android:windowSplashScreenBackground">#08111F</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_lola_fg</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#08111F</item>
+    </style>
+</resources>

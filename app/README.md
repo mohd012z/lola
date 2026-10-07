@@ -1,0 +1,91 @@
+# LOLA Aigentic — portable Android runtime
+
+An **actual installable APK** for the portable rung of the single LOLA kernel
+(one kernel, three runtimes — see `docs/superpowers/specs/capability-envelope-v1.md`
+and PR #72). The Python/Termux `lola_mobile.py` web UI stays as the development
+surface; this APK is the on-phone runtime for users who don't have Termux.
+
+## What it is
+
+- **Standalone Android app** (Kotlin + WebView, `com.lola.aigentic`).
+- **GGUF import from Android storage** — SAF document picker (no storage
+  permission needed): pick any `.gguf` from Files/Downloads/SD, and
+  `ModelStore` validates the header (magic/version/metadata/tensors) and
+  copies it into app storage with a sha256 sidecar.
+- **Kotlin GGUF parser** — faithful port of `lola_gguf.py`, verified
+  cross-language against the real TinyLlama-1.1B Q4_K_M artifact (same
+  total_params, same tensor names — see `GgufTest.realTinyLlamaSliceMatchesPythonParser`).
+- **Capability envelope** — same constants as the Python kernel
+  (`PROTOCOL_VERSION = "lola-kernel/v1"`, `MEMORY_MODEL = "lks/v1"`,
+  evidence E0-E6). L5/L6 appear only when GGUF models are imported
+  (<2B → L5 `tiny_local`, ≥2B → L6 `large_local`); L7 from a **live**
+  network check (`ConnectivityManager`), so the offline phone is honest.
+- **Settings** — font size (10-40, rem-scaled WebView), **real Android
+  TextToSpeech** (not just a flag: a working speak/test button), chat style,
+  system template, standing instruction — persisted per device.
+
+## What it is NOT (honest scope)
+
+- No on-device inference yet: the envelope declares which rungs are *available*
+  (the model is validated + stored); executing weights needs the llama.cpp
+  native engine (planned phase 2 — a `tiny_local` adapter binding).
+- No APK-scan features (those live in the Python analyzer stack; the APK
+  runtime can later reach them over localhost if you run the Termux server).
+
+## Build
+
+Requires JDK 17+ and the Android SDK (platform 34, build-tools 34):
+
+```
+cd app
+export ANDROID_HOME=/path/to/android-sdk
+./gradlew assembleDebug          # -> app/app/build/outputs/apk/debug/app-debug.apk
+./gradlew test                   # JVM unit tests (incl. the real-artifact cross-language test)
+```
+
+Or on GitHub: the `android-build` workflow builds on push and publishes the
+APK as a workflow artifact (download link lives on the PR page).
+
+## Install on the phone
+
+```
+adb install app/app/build/outputs/apk/debug/app-debug.apk
+```
+or copy `app-debug.apk` to the phone and open it (allow "install unknown
+apps" for your file manager). Then: tap the Model Store card → pick the
+`.gguf` → the envelope line gains `L5`.
+
+## Test evidence
+
+- `GgufTest.realTinyLlamaSliceMatchesPythonParser` — the committed 2 MB
+  real-artifact fixture (complete header of TheBloke TinyLlama-1.1B Q4_K_M)
+  must parse to the exact same values the Python reader produced:
+  version 3, 201 tensors, 23 KV, arch llama, ctx 2048, file_type 15,
+  total_params 1,100,048,384, first tensor `output.weight` (2048×32000).
+- `ModelStoreTest.fullRealModelIfPresent` — when the 638 MB full model is on
+  disk (`/opt/data/cache/scratch/tinyllama-full.gguf`), a full import run
+  asserts sha256 `9fecc3b3…2776a0`, 201 tensors, 1,100,048,384 params,
+  668,788,096 bytes. Skipped (not failed) on machines without it.
+- `EnvelopeTest` — the same-kernel invariants (identical protocol/memory/
+  evidence across runtimes) + every rung rule, mirroring `test_capability_envelope.py`.
+
+## Repo layout
+
+```
+app/
+  settings.gradle.kts, build.gradle.kts, gradle.properties
+  gradle/wrapper/...                    (wrapper: gradle 8.7)
+  app/
+    build.gradle.kts
+    src/main/AndroidManifest.xml
+    src/main/java/com/lola/aigentic/
+      Gguf.kt          (header parser, port of lola_gguf.py)
+      Envelope.kt      (port of lola_capability_envelope.py — android edition)
+      ModelStore.kt    (import/store/remove, port of lola_gguf.ModelStore)
+      Preferences.kt   (font/TTS/template/instruction/chat-style, port of lola_preferences.py)
+      MainActivity.kt  (WebView + SAF import + Android TTS + network check)
+    src/main/assets/index.html          (the UI)
+    src/main/res/...
+    src/test/java/com/lola/aigentic/    (JVM unit tests)
+    src/test/resources/tinyllama-1.1b-head-2mb.gguf  (real-artifact fixture, 2 MB)
+```

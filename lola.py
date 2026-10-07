@@ -274,7 +274,87 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--preferences-smoke",
         action="store_true",
-        help="Run the preferences + profiles smoke: range-checked editable parameters (font size, TTS, template, instruction, chat style), named save/list/get/remove profiles with atomic writes, active-profile fallback, corrupt-file tolerance — zero model calls.",
+        help="Run the preferences + profiles smoke: range-checked editable parameters (font size, TTS rate, chat style, template, instruction), named save/list/get/remove profiles with atomic writes, active-profile fallback, corrupt-file tolerance — zero model calls.",
+    )
+    p.add_argument(
+        "--lcf-cee-smoke",
+        action="store_true",
+        help="Run the S0 LCF+CEE proof: deterministic causal root-cause diagnosis (battery -> fuse -> motor) over the logical SQLite cognitive store with five CEE operators, fused to an OBSERVED verdict — zero neural calls, zero external calls, no network required.",
+    )
+    p.add_argument(
+        "--structural-transfer-smoke",
+        action="store_true",
+        help="Run the P5 structural transfer gate: the S0 causal operator must diagnose unseen renamed chains (mains -> breaker -> pump, hydraulic_supply -> valve -> actuator) with zero entity-name overlap with the taught chain, and fail closed (UNKNOWN / AMBIGUOUS) on unobserved or ambiguous topology — zero model calls.",
+    )
+    p.add_argument(
+        "--immunity-smoke",
+        action="store_true",
+        help="Run the P6 immune/evidence admission gate: external info reaches trusted knowledge only past temporal validity, scope binding, lineage independence, conditional contradiction (active in-scope cuts; expired/out-of-scope neutralized) and the epistemic fuse — defaults deny, fail-closed, deterministic, zero model calls.",
+    )
+    p.add_argument(
+        "--adaptive-execution-smoke",
+        action="store_true",
+        help="Run the P7 Adaptive Execution Fabric routing gate on SIMULATION device profiles (weak_phone/mid_phone/high_phone/home_server): capability vector (cpu/ram/gpu/npu/storage/thermal/battery/network independent), dynamic-state policy change (same device hot+low-battery vs cool+charging routes differently), RESTRICTED_LOCAL policy boundary, and smallest-capability agent selection — no hardware, zero model calls, no network.",
+    )
+    p.add_argument(
+        "--trusted-edge-smoke",
+        action="store_true",
+        help="Run the P8 trusted-edge round-trip gate: phone -> authenticated edge -> TaskState -> remote agent -> CandidateIR -> phone fuse/admission. The server never modifies trusted memory directly (remote writes are refused; only the phone commits ADMITTED candidates). Zero model calls, no network, deterministic.",
+    )
+    p.add_argument(
+        "--neural-fallback-smoke",
+        action="store_true",
+        help="Run the P9 neural-fallback gate: GapPackage (bounded cognitive surface, section 30) -> tiny encoder (deterministic tokens/latency/RAM/energy measures, bounded truncation) -> neural engine seam that receives ONLY the canonical package -> prose normalized to a CandidateIR (claims/hypotheses/actions/assumptions) and discarded from the reasoning path (section 31). Budgets (max_external_calls/max_retries/max_reasoning_depth) fail closed. Zero real neural/network calls: the engine is a seam, neural_calls is a count.",
+    )
+    p.add_argument(
+        "--knowledge-compiler-smoke",
+        action="store_true",
+        help="Run the P10 Knowledge Compiler gate: episodes -> common structure -> exceptions -> candidate skill -> run -> transfer -> regression. Compiles COMPETENCE (causal topology, discriminating tests, failure recovery), not a text summary. Deterministic, zero model calls.",
+    )
+    p.add_argument(
+        "--learn-once-smoke",
+        action="store_true",
+        help="Run the P11 learn-once/reuse cognition proof: train with external intelligence allowed (P9 engine, counted on the cloud channel), compile local competence (P10), SEAL the IntelligenceGate (internet/cloud/GGUF physically/logically off), then REUSE on an unseen scenario set asserting zero intelligence-channel calls. First meaningful LOLA cognition proof. Deterministic, no real network/model.",
+    )
+    p.add_argument(
+        "--mobile-opt-smoke",
+        action="store_true",
+        help="Run the P12 mobile-optimization gate (only after cognition is proven — P11): SQLite optimize (WAL/NORMAL/mmap + integer rowid skill IDs), binary packed-graph LCF (checksummed), bounded LRU hot skill cache, incremental reasoning (order-invariant query fingerprint), and cognitive bytecode (check/diagnose/recover program). A performance layer over P0-P11 — it never changes what a skill reasons. Deterministic, zero model calls.",
+    )
+    p.add_argument(
+        "--android-runtime-smoke",
+        action="store_true",
+        help="Run the P17 Android native runtime gate (thread §25 P17 / Phase D): the ON-DEVICE cognitive runtime. Loads a P16 .lcf, executes the P15 bytecode under the mobile envelope (only the skill segment is held), and routes honestly per the P18 S10 ownership + the device capability vector + dynamic state. The CEE is the L0 deterministic agent (runs on every device, 0 neural calls — 'structured knowledge + CEE performs useful cognition WITHOUT GGUF'); GGUF is the L5/L7 neural agent (routed via the adaptive ladder, not assumed): mid_phone cedes free_language to local GGUF (L5), weak_phone escalates to cloud (L7), thermal throttling / low battery block L5. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--gguf-competition-smoke",
+        action="store_true",
+        help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--lcf-file-smoke",
+        action="store_true",
+        help="Run the P16 binary .lcf gate (thread S8): the durable, versioned, SEGMENTED, memory-mappable cognitive container. It wraps P12's LCPK packed-graph + LBCO bytecode into one file with independent per-segment integrity (header CRC + per-section CRC: corrupt any byte -> LCFError, never a wrong answer). Headline proof: compile the power domain -> write .lcf -> read it back -> the graph segment reconstructs the skill's discriminative content losslessly AND the bytecode segment, EXECUTED BY THE P15 VM, reproduces run_skill's verdicts on every power structural/counterexample problem. open_lcf() mmaps the file and hands out payloads by absolute offset (don't load the whole .lcf). Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--cognitive-vm-smoke",
+        action="store_true",
+        help="Run the P15 cognitive VM gate (thread sections 36 + 37): a strict, sandboxed interpreter for LBCO bytecode that executes the ACTUAL BYTES. v1 = P12 skill bytecode (CHECK/DIAGNOSE/RECOVER/HALT) — it must reproduce P14's verified verdicts (STOP / FAIL / ACTIVATION_NOT_MET) on all 20 decisive-experiment problems, because section 37's order is 'prove semantic correctness before runtime optimization'. v2 = the section-36 causal instruction set (LOAD_GOAL, FETCH_CAUSES, MATCH_STATE, ASSERT_EVIDENCE, CREATE_HYPOTHESIS, FALSIFY, BRANCH_UNKNOWN, EMIT_GAP, CALL_SKILL, RETURN) — a deterministic causal tournament that verifies one hypothesis or honestly says UNKNOWN (never invents). CALL_SKILL composes nested programs under a recursion + instruction-budget sandbox; the byte decoder is strict (bad magic/version/op/truncation/trailing -> error, never a wrong answer). Deterministic, zero model calls.",
+    )
+    p.add_argument(
+        "--cognitive-skill-smoke",
+        action="store_true",
+        help="Run the P14 cognitive skill compiler gate (thread section 25 'P14', sections 9-12 + 34 + 35): compile P10's CandidateSkill into the full section-9 CognitiveSkill object (activation_conditions, required_inputs, preconditions, operators, decision_points, evidence_requirements, termination/failure conditions, recovery, exceptions, maturity, version, provenance), expose a section-35 STEP program (PRECONDITION/STEP/STOP/FAIL), run it deterministically and fail-closed (STOP / FAIL-on-insufficient-evidence / ACTIVATION_NOT_MET), walk the section-10 maturity ladder (CANDIDATE..MATURE, demote on regression), fork instead of corrupt (section 11), compose skill networks (section 12), and compile to section-35 -> P12 cognitive bytecode. Builds on P10 + P12; zero model calls.",
+    )
+    p.add_argument(
+        "--live-knowledge-smoke",
+        action="store_true",
+        help="Run the P13 internet live-knowledge gate (thread S4 'Internet teacher' + section 9 hard boundary): a precise-target retrieval request (section 22) -> source router (preferred class, then trust rank) -> retrieve (caller-provided fetch seam, COUNTED on the P11 internet channel) -> isolate -> claim extraction -> revalidate through the P6 admission gate + epistemic fuse. Trusted source classes (official_doc/research/primary_source) can produce VALIDATED knowledge; weak classes (general_web/ai) produce HYPOTHESSES only; wrong version / stale revision / missing required field / class mismatch -> QUARANTINED; a sealed P11 gate means NO internet at all. The internet never writes directly into LCF — it returns candidate knowledge. Deterministic, zero model calls.",
+    )
+    p.add_argument(
+        "--decisive-experiment",
+        action="store_true",
+        help="Run the north-star decisive smoke experiment (thread section 24): 20 verified training episodes -> compile local competence -> remove internet/external AI/GGUF (P11 sealed gate) -> 20 unseen problems (5 structural, 5 renamed, 5 topology, 5 counterexample) -> scorecard: solution/causal accuracy, evidence correctness, transfer distance, FALSE-SOLVED rate (must stay extremely low), unknown rate, active nodes, rules executed, RAM, latency, neural calls = 0. Plus P12: the competence survives binary packed-graph LCF and executes identically in cognitive bytecode. Deterministic, zero test-time intelligence calls.",
     )
     p.add_argument(
         "--code-intel",
@@ -581,6 +661,157 @@ def main() -> int:
         from lola_preferences import run_preferences_smoke
 
         result = run_preferences_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.lcf_cee_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--lcf-cee-smoke must run without target inputs.")
+        from lola_lcf_cee_smoke import run_lcf_cee_smoke
+
+        result = run_lcf_cee_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.structural_transfer_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--structural-transfer-smoke must run without target inputs.")
+        from lola_structural_transfer import run_structural_transfer_smoke
+
+        result = run_structural_transfer_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.immunity_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--immunity-smoke must run without target inputs.")
+        from lola_immunity_admission import run_immunity_smoke
+
+        result = run_immunity_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.adaptive_execution_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--adaptive-execution-smoke must run without target inputs.")
+        from lola_adaptive_execution import run_adaptive_smoke
+
+        result = run_adaptive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_runtime_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-runtime-smoke must run without target inputs.")
+        from lola_android_runtime import run_android_runtime_smoke
+
+        result = run_android_runtime_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.gguf_competition_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--gguf-competition-smoke must run without target inputs.")
+        from lola_gguf_competition import run_gguf_competition_smoke
+
+        result = run_gguf_competition_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.lcf_file_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--lcf-file-smoke must run without target inputs.")
+        from lola_lcf_file import run_lcf_file_smoke
+
+        result = run_lcf_file_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.cognitive_vm_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--cognitive-vm-smoke must run without target inputs.")
+        from lola_cognitive_vm import run_cognitive_vm_smoke
+
+        result = run_cognitive_vm_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.cognitive_skill_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--cognitive-skill-smoke must run without target inputs.")
+        from lola_cognitive_skill import run_cognitive_skill_smoke
+
+        result = run_cognitive_skill_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.live_knowledge_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--live-knowledge-smoke must run without target inputs.")
+        from lola_live_knowledge import run_live_knowledge_smoke
+
+        result = run_live_knowledge_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.mobile_opt_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--mobile-opt-smoke must run without target inputs.")
+        from lola_mobile_opt import run_mobile_opt_smoke
+
+        result = run_mobile_opt_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.decisive_experiment:
+        if args.target_option or args.target_positional:
+            parser.error("--decisive-experiment must run without target inputs.")
+        from lola_decisive_experiment import run_decisive_smoke
+
+        result = run_decisive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.learn_once_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--learn-once-smoke must run without target inputs.")
+        from lola_learn_once import run_learn_once_smoke
+
+        result = run_learn_once_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.knowledge_compiler_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--knowledge-compiler-smoke must run without target inputs.")
+        from lola_knowledge_compiler import run_knowledge_compiler_smoke
+
+        result = run_knowledge_compiler_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.neural_fallback_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--neural-fallback-smoke must run without target inputs.")
+        from lola_tiny_encoder import run_tiny_encoder_smoke
+        from lola_neural_fallback import run_neural_fallback_smoke
+
+        enc = run_tiny_encoder_smoke()
+        fb = run_neural_fallback_smoke()
+        result = {
+            "passed": bool(enc["passed"]) and bool(fb["passed"]),
+            "tiny_encoder": enc,
+            "neural_fallback": fb,
+        }
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.trusted_edge_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--trusted-edge-smoke must run without target inputs.")
+        from lola_trusted_edge import run_trusted_edge_smoke
+
+        result = run_trusted_edge_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

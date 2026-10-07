@@ -1,0 +1,128 @@
+name: Android APK build
+
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - ".github/workflows/android-build.yml"
+  workflow_dispatch:
+    # manual run — also where the hf-token-check job gets the secret
+    # (fork PRs never expose secrets)
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK platform + build tools
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -sSL -o /tmp/ct.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          (cd /tmp && python3 -m zipfile -e ct.zip ct)
+          mv /tmp/ct/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+      - name: JVM unit tests (incl. real-artifact GGUF cross-language test)
+        working-directory: app
+        run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Build debug APK
+        working-directory: app
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Verify APK (aapt2 + apksigner)
+        run: |
+          APK=app/app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | head -5
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK" && echo "zipalign OK"
+          ls -lh "$APK"
+          sha256sum "$APK"
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-aigentic-apk
+          path: app/app/build/outputs/apk/debug/app-debug.apk
+
+  # Verifies the HF_TOKEN repo secret (used by the v0.2.7 HuggingFace
+  # provider). The token is NEVER printed — only its format, length and
+  # the authenticated account name. Non-blocking (continue-on-error): on
+  # pull_request events from forks GitHub does not expose secrets, so the
+  # job skips cleanly there; it performs the real check on
+  # workflow_dispatch and on runs where the secret is available.
+  hf-token-check:
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify HF_TOKEN
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "SKIP: HF_TOKEN secret not available for this event (fork PRs do not expose secrets). Use workflow_dispatch to verify."
+            exit 0
+          fi
+          case "$HF_TOKEN" in
+            hf_*) echo "token format: hf_… (standard)" ;;
+            *) echo "token format: non-standard prefix (fine-grained tokens are ok)" ;;
+          esac
+          echo "token length: ${#HF_TOKEN} chars"
+          resp="$(curl -sS --max-time 20 -H "Authorization: Bearer $HF_TOKEN" https://huggingface.co/api/whoami-v2)" || {
+            echo "HF token INVALID — whoami request failed (network or expired token)."
+            exit 1
+          }
+          user="$(printf '%s' "$resp" | jq -r '.name // "PARSE_FAIL"')"
+          if [ "$user" = "PARSE_FAIL" ] || [ "$user" = "null" ]; then
+            echo "HF token INVALID — whoami did not return a user (expired / revoked / typo)."
+            exit 1
+          fi
+          echo "HF token VALID — authenticated as: $user"
+
+  # Verifies the GROQ_TOKEN repo secret (used by the v0.2.9 Groq / mt4_ai
+  # provider). Same safe pattern as hf-token-check: the key is NEVER printed —
+  # only its format, length and a /models reachability check. Non-blocking and
+  # self-skips on fork PR events where secrets are not exposed.
+  groq-token-check:
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify GROQ_TOKEN
+        env:
+          GROQ_TOKEN: ${{ secrets.GROQ_TOKEN }}
+        run: |
+          set -uo pipefail
+          if [ -z "${GROQ_TOKEN:-}" ]; then
+            echo "SKIP: GROQ_TOKEN secret not available for this event (fork PRs do not expose secrets)."
+            exit 0
+          fi
+          case "$GROQ_TOKEN" in
+            gsk_*) echo "token format: gsk_… (standard)" ;;
+            *) echo "token format: non-standard prefix" ;;
+          esac
+          echo "token length: ${#GROQ_TOKEN} chars"
+          status="$(curl -sS --max-time 20 --output /tmp/groq.json --write-out '%{http_code}' \
+            -H "Authorization: Bearer $GROQ_TOKEN" https://api.groq.com/openai/v1/models)" || {
+            echo "Groq /models request failed"
+            exit 1
+          }
+          if [ "$status" = "401" ] || [ "$status" = "403" ]; then
+            echo "GROQ token INVALID (HTTP $status — expired / revoked / typo)."
+            exit 1
+          fi
+          if [ "$status" != "200" ]; then
+            echo "GROQ /models returned HTTP $status"
+            exit 1
+          fi
+          n="$(printf '%s' "$(cat /tmp/groq.json)" | jq -r '(.data | length) // 0')"
+          echo "GROQ token VALID — /models returned $n models"
+          rm -f /tmp/groq.json

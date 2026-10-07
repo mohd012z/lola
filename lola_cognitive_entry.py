@@ -48,6 +48,7 @@ class EntryResult:
     escalation: tuple | None    # (session_id, transport, reason) on denial
     session_id: str
     transport: str
+    minima_shadow: dict | None  # MINIMA Task-10 shadow routing facts (observation only)
 
 
 def _default_s0(capability: str) -> CapabilityEnvelope:
@@ -97,9 +98,28 @@ def cognitive_entry(
             report=None, roles=None, flow=None, governor=None,
             recheck=None, fuse=None, escalation=gate.escalation,
             session_id=session_id, transport=transport,
+            minima_shadow=None,
         )
 
-    # 3. RUN — the envelope's input is the question
+    # 3. MINIMA SHADOW (Task 10) — record the minimum-intervention routing
+    #    decision for observation only, computed BEFORE the run so the safe
+    #    routing facts can be shown in /flow. Deterministic, derived from
+    #    facts already held (envelope, external_hits, verified_state,
+    #    inventory, frozen_idea); it does NOT alter the pipeline below.
+    from lola_minima_shadow import (MinimaShadowFacts, minima_shadow_decision,
+                                    to_routing_facts)
+    _inv = inventory or {}
+    _shadow_facts = MinimaShadowFacts(
+        capability=capability,
+        availability=availability,
+        external_hits=tuple(external_hits),
+        verified_state=dict(verified_state or {}),
+        unknowns=tuple(_inv.get("unknown") or ()),
+        novelty_frozen=bool(frozen_idea) if frozen_idea is not None else False,
+    )
+    minima_shadow = to_routing_facts(minima_shadow_decision(_shadow_facts))
+
+    # 4. RUN — the envelope's input is the question
     loop_input = {
         "question": envelope.payload["input"],
         "verified_state": verified_state or {},
@@ -109,11 +129,12 @@ def cognitive_entry(
         "external_hits": tuple(external_hits),
         "prediction": prediction,
         "observed": observed,
+        "minima_facts": minima_shadow,
     }
     runner = run_cognitive_loop(loop_input, task_id="entry")
     report = runner["report"]
 
-    # 4. FUSE (Law 1) — only when external evidence is involved
+    # 5. FUSE (Law 1) — only when external evidence is involved
     fuse = None
     if external_hits:
         confidence = report["confidence"]
@@ -137,4 +158,5 @@ def cognitive_entry(
         governor=runner["governor"], recheck=runner.get("recheck"),
         fuse=fuse, escalation=None, session_id=session_id,
         transport=transport,
+        minima_shadow=minima_shadow,
     )

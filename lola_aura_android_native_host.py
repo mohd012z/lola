@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from threading import RLock
+from threading import Condition, Lock, RLock
 from typing import Protocol
 
 
@@ -39,30 +39,37 @@ class AndroidMNNNativeHost:
     def __init__(self, api: NativeContextApi, config: NativeHostConfig) -> None:
         self._api = api
         self._config = config
-        self._lock = RLock()
+        self._state_lock = RLock()
+        self._state_condition = Condition(self._state_lock)
+        self._generation_lock = Lock()
         self._handle = 0
         self._backend = ""
         self._closed = False
+        self._generation_active = False
+        self._cancel_inflight = 0
+
+    def _ensure_context_locked(self) -> None:
+        if self._closed:
+            raise RuntimeError("native_host_closed")
+        if self._handle:
+            return
+        model = str(Path(self._config.model_path).resolve())
+        attempts = [NativeBackend.OPENCL.value] if self._config.prefer_opencl else [NativeBackend.CPU.value]
+        if self._config.prefer_opencl and self._config.allow_cpu_fallback:
+            attempts.append(NativeBackend.CPU.value)
+        last_code = 0
+        for backend in attempts:
+            handle = int(self._api.create(model, backend))
+            if handle > 0:
+                self._handle = handle
+                self._backend = backend
+                return
+            last_code = handle
+        raise RuntimeError(f"native_context_create_failed_{last_code}")
 
     def _ensure_context(self) -> None:
-        with self._lock:
-            if self._closed:
-                raise RuntimeError("native_host_closed")
-            if self._handle:
-                return
-            model = str(Path(self._config.model_path).resolve())
-            attempts = [NativeBackend.OPENCL.value] if self._config.prefer_opencl else [NativeBackend.CPU.value]
-            if self._config.prefer_opencl and self._config.allow_cpu_fallback:
-                attempts.append(NativeBackend.CPU.value)
-            last_code = 0
-            for backend in attempts:
-                handle = int(self._api.create(model, backend))
-                if handle > 0:
-                    self._handle = handle
-                    self._backend = backend
-                    return
-                last_code = handle
-            raise RuntimeError(f"native_context_create_failed_{last_code}")
+        with self._state_lock:
+            self._ensure_context_locked()
 
     def generate_image(self, *, prompt: str, model_path: str, output_path: str,
                        width: int, height: int, steps: int, seed: int) -> int:
@@ -70,24 +77,58 @@ class AndroidMNNNativeHost:
         supplied = Path(model_path).resolve()
         if supplied != configured:
             raise ValueError("model_path_mismatch")
-        self._ensure_context()
-        with self._lock:
-            if self._closed or not self._handle:
-                raise RuntimeError("native_host_closed")
-            return int(self._api.generate(self._handle, prompt, output_path, width, height, steps, seed))
+
+        with self._generation_lock:
+            with self._state_lock:
+                self._ensure_context_locked()
+                if self._closed or not self._handle:
+                    raise RuntimeError("native_host_closed")
+                handle = self._handle
+                self._generation_active = True
+            try:
+                return int(self._api.generate(handle, prompt, output_path, width, height, steps, seed))
+            finally:
+                with self._state_condition:
+                    self._generation_active = False
+                    self._state_condition.notify_all()
 
     def cancel(self) -> None:
-        with self._lock:
-            if self._handle and not self._closed:
-                self._api.cancel(self._handle)
-
-    def close(self) -> None:
-        with self._lock:
-            if self._closed:
+        with self._state_condition:
+            if self._closed or not self._generation_active or not self._handle:
                 return
             handle = self._handle
-            self._handle = 0
+            self._cancel_inflight += 1
+        try:
+            self._api.cancel(handle)
+        finally:
+            with self._state_condition:
+                self._cancel_inflight -= 1
+                self._state_condition.notify_all()
+
+    def close(self) -> None:
+        with self._state_condition:
+            if self._closed:
+                return
             self._closed = True
+            active_handle = self._handle if self._generation_active else 0
+            if active_handle:
+                self._cancel_inflight += 1
+
+        if active_handle:
+            try:
+                self._api.cancel(active_handle)
+            finally:
+                with self._state_condition:
+                    self._cancel_inflight -= 1
+                    self._state_condition.notify_all()
+
+        with self._generation_lock:
+            with self._state_condition:
+                while self._cancel_inflight:
+                    self._state_condition.wait()
+                handle = self._handle
+                self._handle = 0
+                self._backend = ""
             if handle:
                 self._api.destroy(handle)
 
@@ -96,7 +137,8 @@ class AndroidMNNNativeHost:
 
     def backend_name(self) -> str:
         self._ensure_context()
-        return self._backend
+        with self._state_lock:
+            return self._backend
 
     def __enter__(self):
         self._ensure_context()

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108">
+  <!-- LOLA Aigentic — brand mark (navy tile + rounded L + evidence dot) -->
+  <rect width="108" height="108" rx="22" fill="#08111F"/>
+  <path fill="#77A9FF" d="M38,30 a4,4 0 0 1 8,0 l0,30 l18,0 a4,4 0 0 1 0,8 l-22,0 a4,4 0 0 1 -4,-4 z"/>
+  <circle cx="70" cy="34" r="6" fill="#58D7A7"/>
+</svg>
