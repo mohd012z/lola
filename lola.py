@@ -322,6 +322,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P12 mobile-optimization gate (only after cognition is proven — P11): SQLite optimize (WAL/NORMAL/mmap + integer rowid skill IDs), binary packed-graph LCF (checksummed), bounded LRU hot skill cache, incremental reasoning (order-invariant query fingerprint), and cognitive bytecode (check/diagnose/recover program). A performance layer over P0-P11 — it never changes what a skill reasons. Deterministic, zero model calls.",
     )
     p.add_argument(
+        "--lcf-file-smoke",
+        action="store_true",
+        help="Run the P16 binary .lcf gate (thread S8): the durable, versioned, SEGMENTED, memory-mappable cognitive container. It wraps P12's LCPK packed-graph + LBCO bytecode into one file with independent per-segment integrity (header CRC + per-section CRC: corrupt any byte -> LCFError, never a wrong answer). Headline proof: compile the power domain -> write .lcf -> read it back -> the graph segment reconstructs the skill's discriminative content losslessly AND the bytecode segment, EXECUTED BY THE P15 VM, reproduces run_skill's verdicts on every power structural/counterexample problem. open_lcf() mmaps the file and hands out payloads by absolute offset (don't load the whole .lcf). Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--cognitive-vm-smoke",
         action="store_true",
         help="Run the P15 cognitive VM gate (thread sections 36 + 37): a strict, sandboxed interpreter for LBCO bytecode that executes the ACTUAL BYTES. v1 = P12 skill bytecode (CHECK/DIAGNOSE/RECOVER/HALT) — it must reproduce P14's verified verdicts (STOP / FAIL / ACTIVATION_NOT_MET) on all 20 decisive-experiment problems, because section 37's order is 'prove semantic correctness before runtime optimization'. v2 = the section-36 causal instruction set (LOAD_GOAL, FETCH_CAUSES, MATCH_STATE, ASSERT_EVIDENCE, CREATE_HYPOTHESIS, FALSIFY, BRANCH_UNKNOWN, EMIT_GAP, CALL_SKILL, RETURN) — a deterministic causal tournament that verifies one hypothesis or honestly says UNKNOWN (never invents). CALL_SKILL composes nested programs under a recursion + instruction-budget sandbox; the byte decoder is strict (bad magic/version/op/truncation/trailing -> error, never a wrong answer). Deterministic, zero model calls.",
@@ -682,6 +687,15 @@ def main() -> int:
         from lola_adaptive_execution import run_adaptive_smoke
 
         result = run_adaptive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.lcf_file_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--lcf-file-smoke must run without target inputs.")
+        from lola_lcf_file import run_lcf_file_smoke
+
+        result = run_lcf_file_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
