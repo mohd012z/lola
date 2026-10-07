@@ -45,8 +45,8 @@ class CompactRuntimeOptimizer {
                 contextTokens = context,
                 maxNewTokens = output,
             ),
-            keepModelResident = !decision.unloadModel,
-            reusePromptPrefix = !decision.disablePrefetch,
+            keepModelResident = !decision.unloadInactiveModels,
+            reusePromptPrefix = !decision.unloadInactiveModels,
             prefillChunkTokens = prefill.coerceAtMost(context),
         )
     }
