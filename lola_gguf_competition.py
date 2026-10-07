@@ -290,6 +290,23 @@ def _lcf_caveats(cap: dict) -> list[str]:
     ]
 
 
+def _synthetic_gguf_path() -> str:
+    """A small, structurally-valid GGUF built on the fly. Used whenever the
+    real model is not materialized (e.g. a Git LFS pointer in CI) so the
+    benchmark still has a real, measurable GGUF to describe — CI-safe."""
+    import tempfile
+    from lola_gguf import TensorInfo, build_gguf_bytes
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "synth.gguf")
+    with open(p, "wb") as f:
+        f.write(build_gguf_bytes(
+            metadata={"general.architecture": "tiny", "tiny.context_length": 8},
+            tensors=[TensorInfo("tok", 1, (4,), 0, 0),
+                     TensorInfo("w", 1, (8,), 0, 0)],
+            tensor_data=b"\x00" * 16))
+    return p
+
+
 def benchmark(gguf_path: str | None = None) -> dict:
     """Run the controlled LCF/CEE vs GGUF competition and return per-class
     scores with measured-vs-estimated provenance. NO overall IQ score."""
@@ -298,6 +315,12 @@ def benchmark(gguf_path: str | None = None) -> dict:
         gguf_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
             "app", "models", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf")
+        # In CI the model is a Git LFS pointer (~41 B, not materialized): the
+        # adapter would choke on read_gguf_header. Fall back to a synthetic,
+        # structurally-valid GGUF so benchmark() (and everything that calls it,
+        # e.g. P17's workload_owner) is CI-safe.
+        if not _is_materialized_gguf(gguf_path):
+            gguf_path = _synthetic_gguf_path()
     gguf = GgufAdapter.open(gguf_path)
     cap = lcf_capability()
 
