@@ -11,15 +11,18 @@ import com.msa.lola.chat.LolaChatBridge
 import com.msa.lola.chat.LolaLiveChatScreen
 import com.msa.lola.engine.GgufLocalEngine
 import com.msa.lola.engine.IntelligenceRouter
+import com.msa.lola.model.AndroidModelLoader
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bridge = LolaChatBridge(IntelligenceRouter(GgufLocalEngine()))
+        val localEngine = GgufLocalEngine()
+        val modelLoader = AndroidModelLoader(this, localEngine)
+        val bridge = LolaChatBridge(IntelligenceRouter(localEngine))
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    LolaLiveChatScreen(bridge)
+                    LolaLiveChatScreen(bridge, modelLoader)
                 }
             }
         }
