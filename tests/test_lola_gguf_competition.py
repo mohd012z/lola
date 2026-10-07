@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import lola_gguf_competition as g  # noqa: E402
 from lola_gguf_competition import (  # noqa: E402
-    GgufAdapter, GgufAdapterError, WORKLOAD_CLASSES, benchmark, lcf_capability,
+    GgufAdapter, GgufAdapterError, WORKLOAD_CLASSES, benchmark, lcf_capability, _is_materialized_gguf,
     ownership, run_gguf_competition_smoke,
 )
 from lola_gguf import TensorInfo, build_gguf_bytes  # noqa: E402
@@ -41,7 +41,7 @@ def _real_gguf_or_synth(tmp_path):
     real = os.path.join(os.path.dirname(os.path.abspath(g.__file__)),
                         "app", "models",
                         "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf")
-    return real if os.path.exists(real) else _synth_gguf(tmp_path)
+    return real if _is_materialized_gguf(real) else _synth_gguf(tmp_path)
 
 
 def test_smoke_passes():
@@ -193,8 +193,8 @@ def test_real_model_when_present():
     real = os.path.join(os.path.dirname(os.path.abspath(g.__file__)),
                         "app", "models",
                         "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf")
-    if not os.path.exists(real):
-        pytest.skip("real GGUF model not in this checkout")
+    if not _is_materialized_gguf(real):
+        pytest.skip("real GGUF model not materialized in this checkout")
     a = GgufAdapter.open(real)
     # the 0.5B qwen2: measured facts must be real (not estimated)
     assert a.disk_bytes > 100_000_000          # a real model, not a fixture
@@ -212,3 +212,14 @@ def test_smoke_falls_back_to_synthetic_when_no_model(tmp_path):
     b = benchmark(p)
     assert b["gguf"]["disk_bytes"] == os.path.getsize(p)
     assert b["classes"]
+
+
+def test_lfs_pointer_is_not_treated_as_materialized_gguf(tmp_path):
+    p = tmp_path / "model.gguf"
+    p.write_text(
+        "version https://git-lfs.github.com/spec/v1\n"
+        "oid sha256:" + "0" * 64 + "\n"
+        "size 491400064\n",
+        encoding="utf-8",
+    )
+    assert _is_materialized_gguf(str(p)) is False
