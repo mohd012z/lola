@@ -53,6 +53,7 @@ _MODULES = (
     "lola_mobile_opt",
     "lola_live_knowledge",
     "lola_cognitive_skill",
+    "lola_cognitive_vm",
     "lola_decisive_experiment",
 )
 
@@ -247,6 +248,14 @@ def _cognitive_skill_ok() -> bool:
         return False
 
 
+def _cognitive_vm_ok() -> bool:
+    try:
+        from lola_cognitive_vm import run_cognitive_vm_smoke
+        return bool(run_cognitive_vm_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _decisive_experiment_ok() -> bool:
     try:
         from lola_decisive_experiment import run_decisive_smoke
@@ -280,6 +289,7 @@ def verify_merged_stack() -> dict:
         "mobile_opt": _mobile_opt_ok(),
         "live_knowledge": _live_knowledge_ok(),
         "cognitive_skill": _cognitive_skill_ok(),
+        "cognitive_vm": _cognitive_vm_ok(),
         "decisive_experiment": _decisive_experiment_ok(),
     }
     passed = all(modules.values()) and all(stages.values())

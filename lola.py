@@ -322,6 +322,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P12 mobile-optimization gate (only after cognition is proven — P11): SQLite optimize (WAL/NORMAL/mmap + integer rowid skill IDs), binary packed-graph LCF (checksummed), bounded LRU hot skill cache, incremental reasoning (order-invariant query fingerprint), and cognitive bytecode (check/diagnose/recover program). A performance layer over P0-P11 — it never changes what a skill reasons. Deterministic, zero model calls.",
     )
     p.add_argument(
+        "--cognitive-vm-smoke",
+        action="store_true",
+        help="Run the P15 cognitive VM gate (thread sections 36 + 37): a strict, sandboxed interpreter for LBCO bytecode that executes the ACTUAL BYTES. v1 = P12 skill bytecode (CHECK/DIAGNOSE/RECOVER/HALT) — it must reproduce P14's verified verdicts (STOP / FAIL / ACTIVATION_NOT_MET) on all 20 decisive-experiment problems, because section 37's order is 'prove semantic correctness before runtime optimization'. v2 = the section-36 causal instruction set (LOAD_GOAL, FETCH_CAUSES, MATCH_STATE, ASSERT_EVIDENCE, CREATE_HYPOTHESIS, FALSIFY, BRANCH_UNKNOWN, EMIT_GAP, CALL_SKILL, RETURN) — a deterministic causal tournament that verifies one hypothesis or honestly says UNKNOWN (never invents). CALL_SKILL composes nested programs under a recursion + instruction-budget sandbox; the byte decoder is strict (bad magic/version/op/truncation/trailing -> error, never a wrong answer). Deterministic, zero model calls.",
+    )
+    p.add_argument(
         "--cognitive-skill-smoke",
         action="store_true",
         help="Run the P14 cognitive skill compiler gate (thread section 25 'P14', sections 9-12 + 34 + 35): compile P10's CandidateSkill into the full section-9 CognitiveSkill object (activation_conditions, required_inputs, preconditions, operators, decision_points, evidence_requirements, termination/failure conditions, recovery, exceptions, maturity, version, provenance), expose a section-35 STEP program (PRECONDITION/STEP/STOP/FAIL), run it deterministically and fail-closed (STOP / FAIL-on-insufficient-evidence / ACTIVATION_NOT_MET), walk the section-10 maturity ladder (CANDIDATE..MATURE, demote on regression), fork instead of corrupt (section 11), compose skill networks (section 12), and compile to section-35 -> P12 cognitive bytecode. Builds on P10 + P12; zero model calls.",
@@ -677,6 +682,15 @@ def main() -> int:
         from lola_adaptive_execution import run_adaptive_smoke
 
         result = run_adaptive_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.cognitive_vm_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--cognitive-vm-smoke must run without target inputs.")
+        from lola_cognitive_vm import run_cognitive_vm_smoke
+
+        result = run_cognitive_vm_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
