@@ -50,6 +50,10 @@ _MODULES = (
     "lola_neural_fallback",
     "lola_knowledge_compiler",
     "lola_learn_once",
+    "lola_mobile_opt",
+    "lola_live_knowledge",
+    "lola_cognitive_skill",
+    "lola_decisive_experiment",
 )
 
 
@@ -219,6 +223,38 @@ def _learn_once_ok() -> bool:
         return False
 
 
+def _mobile_opt_ok() -> bool:
+    try:
+        from lola_mobile_opt import run_mobile_opt_smoke
+        return bool(run_mobile_opt_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _live_knowledge_ok() -> bool:
+    try:
+        from lola_live_knowledge import run_live_knowledge_smoke
+        return bool(run_live_knowledge_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _cognitive_skill_ok() -> bool:
+    try:
+        from lola_cognitive_skill import run_cognitive_skill_smoke
+        return bool(run_cognitive_skill_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _decisive_experiment_ok() -> bool:
+    try:
+        from lola_decisive_experiment import run_decisive_smoke
+        return bool(run_decisive_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def verify_merged_stack() -> dict:
     modules = {name: _import_ok(name) for name in _MODULES}
     stages = {
@@ -241,6 +277,10 @@ def verify_merged_stack() -> dict:
         "neural_fallback": _neural_fallback_ok(),
         "knowledge_compiler": _knowledge_compiler_ok(),
         "learn_once": _learn_once_ok(),
+        "mobile_opt": _mobile_opt_ok(),
+        "live_knowledge": _live_knowledge_ok(),
+        "cognitive_skill": _cognitive_skill_ok(),
+        "decisive_experiment": _decisive_experiment_ok(),
     }
     passed = all(modules.values()) and all(stages.values())
     return {
