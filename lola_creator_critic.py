@@ -25,7 +25,7 @@ def inspect_artifact(a:ArtifactIR)->CriticReport:
         ids.add(b.id)
         if not str(b.content).strip():out.append(Finding("ERROR","EMPTY_CONTENT","block content is empty",b.id))
         if b.origin==Origin.DERIVED and not b.evidence:
-            out.append(Finding("WARNING","DERIVED_NO_EVIDENCE","derived block has no evidence",b.id))
+            out.append(Finding("ERROR","DERIVED_NO_EVIDENCE","derived block requires evidence",b.id))
         if b.origin==Origin.GENERATED and b.confidence>=1:
             out.append(Finding("WARNING","GENERATED_CERTAINTY","generated content claims certainty",b.id))
     return CriticReport(out)
