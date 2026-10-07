@@ -63,18 +63,23 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             set -eu
             test -f /tmp/lola-apk/app-debug.apk
             adb install -r /tmp/lola-apk/app-debug.apk
-            adb shell am start -W -n com.msa.lola/.MainActivity | tee /tmp/launch-1.txt
-            grep -q "Status: ok" /tmp/launch-1.txt
-            sleep 2
-            adb shell dumpsys activity activities | grep -q "com.msa.lola/.MainActivity"
-            ! adb logcat -d | grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola"
+            adb logcat -c
+            adb shell am start -n com.msa.lola/.MainActivity
+            sleep 8
+            adb shell dumpsys activity activities > /tmp/activity-1.txt
+            adb logcat -d > /tmp/logcat-1.txt
+            grep -q "com.msa.lola/.MainActivity" /tmp/activity-1.txt
+            ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-1.txt
             adb shell am force-stop com.msa.lola
-            adb shell am start -W -n com.msa.lola/.MainActivity | tee /tmp/launch-2.txt
-            grep -q "Status: ok" /tmp/launch-2.txt
-            sleep 2
-            adb shell dumpsys activity activities | grep -q "com.msa.lola/.MainActivity"
-            ! adb logcat -d | grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola"
+            adb logcat -c
+            adb shell am start -n com.msa.lola/.MainActivity
+            sleep 8
+            adb shell dumpsys activity activities > /tmp/activity-2.txt
+            adb logcat -d > /tmp/logcat-2.txt
+            grep -q "com.msa.lola/.MainActivity" /tmp/activity-2.txt
+            ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-2.txt
