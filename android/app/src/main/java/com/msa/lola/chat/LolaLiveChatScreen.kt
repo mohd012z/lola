@@ -6,21 +6,41 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.msa.lola.model.AndroidModelLoader
 import androidx.compose.ui.unit.dp
 import com.msa.lola.engine.RoutingMode
 import kotlinx.coroutines.launch
 
 @Composable
-fun LolaLiveChatScreen(bridge: LolaChatBridge) {
+fun LolaLiveChatScreen(bridge: LolaChatBridge, modelLoader: AndroidModelLoader) {
     var prompt by remember { mutableStateOf("") }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var mode by remember { mutableStateOf(RoutingMode.AUTO) }
     val scope = rememberCoroutineScope()
+    var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val health = modelLoader.importAndLoad(uri)
+            modelStatus = health.detail
+        }
+    }
+    LaunchedEffect(Unit) {
+        val health = modelLoader.restoreActive()
+        modelStatus = health.detail
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("LOLA", style = MaterialTheme.typography.headlineMedium)
             Text(mode.name, style = MaterialTheme.typography.labelMedium)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { modelPicker.launch(arrayOf("application/octet-stream", "application/*")) }) {
+                Text("Select GGUF")
+            }
+            Text(modelStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
