@@ -43,6 +43,7 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
                 "AURA MNN Native Build Proof",
                 "Android APK",
                 "Android APK build",
+                "Android Real GGUF Smoke",
                 "Groq Token Check",
                 "Hugging Face Token Check",
                 "LLM Guardrail CI",
