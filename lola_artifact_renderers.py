@@ -26,12 +26,19 @@ def render_docx(a:ArtifactIR,path):
         if b.evidence:d.add_paragraph("Evidence: "+_evidence(b))
     Path(path).parent.mkdir(parents=True,exist_ok=True);d.save(path);return str(path)
 
+def _xlsx_text(value):
+    """Keep artifact-controlled spreadsheet values literal, never executable."""
+    value=str(value)
+    if value.startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
 def render_xlsx(a:ArtifactIR,path):
     from openpyxl import Workbook
     a.validate(); w=Workbook(); s=w.active;s.title="Artifact"
     s.append(["Kind","Origin","Confidence","Content","Evidence"])
-    for b in a.blocks:s.append([b.kind,b.origin.value,b.confidence,_text(b.content),_evidence(b)])
-    meta=w.create_sheet("Metadata");meta.append(["Title",a.title]);meta.append(["Artifact Type",a.artifact_type])
+    for b in a.blocks:s.append([_xlsx_text(b.kind),_xlsx_text(b.origin.value),b.confidence,_xlsx_text(_text(b.content)),_xlsx_text(_evidence(b))])
+    meta=w.create_sheet("Metadata");meta.append(["Title",_xlsx_text(a.title)]);meta.append(["Artifact Type",_xlsx_text(a.artifact_type)])
     Path(path).parent.mkdir(parents=True,exist_ok=True);w.save(path);return str(path)
 
 def render_pptx(a:ArtifactIR,path):
