@@ -367,13 +367,22 @@ def ownership(bench: Mapping) -> dict:
     }
 
 
+def _is_materialized_gguf(path: str) -> bool:
+    """True only when path contains GGUF bytes, not an LFS pointer/placeholder."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"GGUF"
+    except OSError:
+        return False
+
+
 def run_gguf_competition_smoke() -> dict:
     import os as _os
     # pick the real model if present (resolve against repo root), else a synthetic fixture
     real = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
                          "app", "models",
                          "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf")
-    if _os.path.exists(real):
+    if _is_materialized_gguf(real):
         gguf_path = real
     else:
         import tempfile
