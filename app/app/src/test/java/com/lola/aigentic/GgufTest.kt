@@ -87,6 +87,13 @@ class GgufTest {
     fun realTinyLlamaSliceMatchesPythonParser() {
         val fixture = File("src/test/resources/tinyllama-1.1b-head-2mb.gguf")
         assumeTrue("real-artifact fixture not present", fixture.isFile)
+        // LFS guard: the fixture is a *.gguf LFS object. If the checkout did not
+        // materialize it, the file is a ~132-byte pointer (first bytes "version
+        // https://git-lfs.github.com"), not the "GGUF" magic — a pointer is still
+        // isFile=true, so without this guard parseHeader would read the pointer
+        // text and the test would go red in CI. Skip it, like an absent fixture.
+        val head = fixture.inputStream().use { it.readNBytes(4) }
+        assumeTrue("fixture is an unmaterialized LFS pointer", head == "GGUF".toByteArray())
         val m = Gguf.parseHeader(fixture)
         assertEquals(3, m.version)
         assertEquals(201L, m.tensorCount)
