@@ -23,7 +23,7 @@ class RealGgufInferenceInstrumentedTest {
             model.absolutePath,
             GgufRuntimeConfig(threads = 2, contextTokens = 512, maxNewTokens = 24)
         )
-        assertTrue("Real GGUF load failed: ${health.detail}", health.healthy)
+        assertTrue("Real GGUF load failed: ${health.detail}", health.ready)
 
         val result = engine.generate(
             GenerateRequest(prompt = "Reply with the single word LOLA.")
