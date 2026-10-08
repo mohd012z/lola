@@ -63,6 +63,7 @@ on:
       - "lola_android_runtime.py"
       - "lola_android_runtime_controller.py"
       - "lola_android_credentials.py"
+      - "lola_android_provider_factory.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -138,6 +139,7 @@ on:
       - "lola_android_runtime.py"
       - "lola_android_runtime_controller.py"
       - "lola_android_credentials.py"
+      - "lola_android_provider_factory.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -238,6 +240,7 @@ jobs:
             lola_android_runtime.py \
             lola_android_runtime_controller.py \
             lola_android_credentials.py \
+            lola_android_provider_factory.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -302,6 +305,8 @@ jobs:
         run: python lola.py --android-runtime-controller-smoke
       - name: "P41 Android secure provider credentials gate (thread P19B: two-store split, AES-GCM, no token in DataStore)"
         run: python lola.py --android-credentials-smoke
+      - name: "P42 Android provider factory + real injection gate (thread P19C: single construction point, composition root, Keystore binding, brain adapter)"
+        run: python lola.py --android-provider-factory-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test

@@ -9,24 +9,48 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import com.msa.lola.chat.LolaChatBridge
 import com.msa.lola.chat.LolaLiveChatScreen
+import com.msa.lola.cloud.ProviderFactory
+import com.msa.lola.data.ProviderConfigRepository
 import com.msa.lola.engine.GgufLocalEngine
 import com.msa.lola.model.AndroidModelLoader
+import com.msa.lola.runtime.LolaCloudInjector
 import com.msa.lola.runtime.LolaRuntimeController
+import com.msa.lola.security.AndroidKeyStoreKeyProvider
+import com.msa.lola.security.KeystoreCipher
+import com.msa.lola.security.SecretStore
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // P40: the runtime controller is the governing composition boundary —
-        // the UI never builds the IntelligenceRouter or a provider directly.
-        // Cloud provider injection arrives here (P19C) via registerProviders().
+        // the UI never builds the IntelligenceRouter. P42 (thread P19C) wires real
+        // cloud injection here via the LolaCloudInjector (single construction point).
         val localEngine = GgufLocalEngine()
         val controller = LolaRuntimeController(localEngine)
         val modelLoader = AndroidModelLoader(this, localEngine)
         val bridge = LolaChatBridge(controller)
+        // P42 (thread P19C): REAL cloud injection — the composition root is the
+        // only place providers are built. Two-store split: public config from
+        // DataStore, tokens from the Keystore-backed SecretStore; the factory
+        // is the single construction point; the controller owns the router.
+        // No configuration yet => empty list => fail-closed, exactly as before.
+        val configRepo = ProviderConfigRepository(this)
+        val secrets = SecretStore(SecretStore.defaultFile(filesDir), KeystoreCipher(AndroidKeyStoreKeyProvider()))
+        val factory = ProviderFactory()
+        val injector = LolaCloudInjector(configRepo, secrets, factory)
+        lifecycleScope.launch {
+            // P42 (thread P19C): REAL cloud injection — the composition root is
+            // the only place providers are built. No configuration => empty list =>
+            // fail-closed, exactly as before. Live re-injection on every config
+            // change: a provider saved/removed in settings flows in with no restart.
+            injector.injectNow(controller)
+            configRepo.ids.collect { injector.injectNow(controller) }
+        }
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    LolaLiveChatScreen(bridge, modelLoader)
+                    LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
                 }
             }
         }

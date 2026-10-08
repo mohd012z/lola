@@ -337,6 +337,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P41 Android secure provider credentials gate (thread P19B; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §3). Source-level gate over the Kotlin two-store split: security/KeystoreCipher (AES/GCM/NoPadding envelope — version||IV||ciphertext, fresh SecureRandom IV per encryption, fail-closed CipherEnvelopeException, key material behind the KeystoreKeyProvider seam) + security/SecretStore (per-provider token envelope, app-private file, LOLA-SECRETS-V1 magic, token never plaintext on disk) + data/ProviderConfigRepository (DataStore holds ONLY non-secret config: id/baseUrl/model/enabled — the token is never a DataStore key or field). JVM tests for all three run in the Android APK job (no local SDK); DataStore repository test is Robolectric. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-provider-factory-smoke",
+        action="store_true",
+        help="Run the P42 Android provider factory + real injection gate (thread P19C; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §5/§8/§10). Source-level gate over the cloud-injection proper: cloud/ProviderFactory (the single construction point — builds OpenAiCompatibleProvider from (ProviderConfig, token) via an injectable ProviderTransport seam; skips disabled / blank-token / non-https providers) + runtime/LolaCloudInjector (the one place that pairs repo+secrets+factory into controller.registerProviders) + MainActivity (dumb composition root — calls the injector, never builds a provider, never touches the router) + security/AndroidKeyStoreKeyProvider (on-device Keystore binding: non-exportable AES-256-GCM under lola.credential.master) + brain/EngineProviderAdapter (engine.AIProvider -> brain.ExternalProvider convergence) + settings/LolaProviderSettingsScreen (masked token + test-connection) + chat entry point. JVM tests (transport-seam answers-a-chat, injected provider serves a request when local is down, adapter, Keystore round-trip) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -734,6 +739,15 @@ def main() -> int:
         from lola_android_credentials import run_android_credentials_smoke
 
         result = run_android_credentials_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_provider_factory_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-provider-factory-smoke must run without target inputs.")
+        from lola_android_provider_factory import run_android_provider_factory_smoke
+
+        result = run_android_provider_factory_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
