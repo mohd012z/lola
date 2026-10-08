@@ -6,7 +6,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertThrows
+import org.junit.Assert.fail
 import org.junit.Test
 import java.net.SocketTimeoutException
 
@@ -21,7 +21,7 @@ import java.net.SocketTimeoutException
 class ProviderStateFalsificationTest {
 
     /** Drives the real provider: counts posts, returns a fixed response or throws. */
-    private class CountingTransport(
+    private inner class CountingTransport(
         var response: HttpResponse? = null,
         var exception: Throwable? = null,
         var okContent: String = "cloud-answer",
@@ -57,6 +57,19 @@ class ProviderStateFalsificationTest {
         ExternalProviderConfig(id, "https://api.openai.com/v1", "gpt-4o-mini", "tok")
 
     private fun req(p: String) = GenerateRequest(prompt = p)
+
+    /** JUnit's assertThrows lambda is non-suspend; this runs a SUSPEND block and
+     *  asserts the expected exception type, returning it for further assertions. */
+    private suspend fun <T : Throwable> assertThrowsSuspend(expected: KClass<T>, block: suspend () -> Unit): T {
+        try {
+            block()
+        } catch (e: Throwable) {
+            check(e::class.isSubclassOf(expected)) { "expected ${expected.simpleName}, got ${e::class.simpleName}: $e" }
+            @Suppress("UNCHECKED_CAST")
+            return e as T
+        }
+        fail("expected ${expected.simpleName} but nothing was thrown")
+    }
 
     // ── PRIVACY: LOCAL_ONLY never touches external ─────────────────────────────
     @Test fun local_only_never_calls_external_when_local_ready() = runTest {
@@ -97,7 +110,7 @@ class ProviderStateFalsificationTest {
         val t = CountingTransport(exception = SocketTimeoutException("read timed out"))
         val cloud = OpenAiCompatibleProvider(cfg(), t)
         val router = IntelligenceRouter(Local(ready = false), listOf(cloud))
-        val e = assertThrows(Timeout::class.java) { router.generate(req("hi"), RoutingMode.AUTO) }
+        val e = assertThrowsSuspend(Timeout::class.java) { router.generate(req("hi"), RoutingMode.AUTO) }
         assertEquals(FailureKind.Timeout, e.kind)
         assertEquals(ProviderState.TIMEOUT, cloud.state)
         // A timeout keeps the provider reachable (transient), but not ready.
@@ -110,7 +123,7 @@ class ProviderStateFalsificationTest {
         val t = CountingTransport(response = HttpResponse(401, "unauthorized"))
         val cloud = OpenAiCompatibleProvider(cfg(), t)
         val router = IntelligenceRouter(Local(ready = false), listOf(cloud))
-        val e = assertThrows(AuthenticationFailure::class.java) {
+        val e = assertThrowsSuspend(AuthenticationFailure::class.java) {
             router.generate(req("hi"), RoutingMode.AUTO)
         }
         assertEquals(FailureKind.AuthenticationFailure, e.kind)
@@ -124,7 +137,7 @@ class ProviderStateFalsificationTest {
         val t = CountingTransport(response = HttpResponse(429, "slow down"))
         val cloud = OpenAiCompatibleProvider(cfg(), t)
         val router = IntelligenceRouter(Local(ready = false), listOf(cloud))
-        val e = assertThrows(RateLimited::class.java) { router.generate(req("hi"), RoutingMode.AUTO) }
+        val e = assertThrowsSuspend(RateLimited::class.java) { router.generate(req("hi"), RoutingMode.AUTO) }
         assertEquals(FailureKind.RateLimited, e.kind)
         assertEquals(ProviderState.RATE_LIMITED, cloud.state)
     }
@@ -146,7 +159,7 @@ class ProviderStateFalsificationTest {
     // ── NO PROVIDER: local down + nothing configured -> controlled error ───────
     @Test fun no_provider_is_a_controlled_error_not_a_crash() = runTest {
         val router = IntelligenceRouter(Local(ready = false), emptyList())
-        val e = assertThrows(NoProviderAvailable::class.java) {
+        val e = assertThrowsSuspend(NoProviderAvailable::class.java) {
             router.generate(req("hi"), RoutingMode.AUTO)
         }
         assertEquals(FailureKind.NoProvider, e.kind)
@@ -158,11 +171,11 @@ class ProviderStateFalsificationTest {
         val cloud = OpenAiCompatibleProvider(cfg(), t)
         val router = IntelligenceRouter(Local(ready = false), listOf(cloud))
         // First call: attempted, returns 401 -> AUTH_FAILED.
-        assertThrows(AuthenticationFailure::class.java) { router.generate(req("hi"), RoutingMode.AUTO) }
+        assertThrowsSuspend(AuthenticationFailure::class.java) { router.generate(req("hi"), RoutingMode.AUTO) }
         assertEquals(1, t.posts)
         // Second call: the provider is AUTH_FAILED (not worth attempting) and
         // local is down, so the router must NOT retry it -> NoProvider, 0 new posts.
-        val e = assertThrows(NoProviderAvailable::class.java) { router.generate(req("hi"), RoutingMode.AUTO) }
+        val e = assertThrowsSuspend(NoProviderAvailable::class.java) { router.generate(req("hi"), RoutingMode.AUTO) }
         assertEquals(FailureKind.NoProvider, e.kind)
         assertEquals("an AUTH_FAILED provider must not be re-attempted (401 -> no retry)", 1, t.posts)
     }
