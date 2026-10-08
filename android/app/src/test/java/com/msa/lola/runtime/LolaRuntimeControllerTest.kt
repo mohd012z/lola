@@ -29,13 +29,14 @@ class LolaRuntimeControllerTest {
         }
     }
 
-    private class FakeCloud(id: String = "fake-cloud", ok: Boolean = true) : AIProvider {
+    private class FakeCloud(id: String = "fake-cloud", cloudOk: Boolean = true) : AIProvider {
         override val id = id
         override val isLocal = false
         var calls = 0
-        override suspend fun health(): ProviderHealth = ProviderHealth(ok, "fake cloud $id")
+        val up = cloudOk
+        override suspend fun health(): ProviderHealth = ProviderHealth(up, "fake cloud $id")
         override suspend fun generate(request: GenerateRequest): GenerateResult {
-            if (!ok) throw IllegalStateException("cloud down")
+            if (!up) throw IllegalStateException("cloud down")
             calls++
             return GenerateResult(text = "cloud:${request.prompt}", provider = id, local = false)
         }
