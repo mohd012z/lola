@@ -66,6 +66,19 @@ RED — 4 gap(s):
   P19B: two-store split, AES-GCM, no token in DataStore)"
 - The 16 JVM Kotlin tests execute in the **Android APK** CI job (path `android/**`
   + the DataStore dep change); no new production workflow (no observer update needed).
+- **CI result (head `b6e2559`): ALL GREEN** — Android APK success
+  (91 unit tests: 75 pre-existing + 16 new, incl. the Robolectric DataStore test;
+  APK build; emulator install/launch/relaunch smoke), Code Doctor success,
+  Toolchain smoke success. PR **MERGEABLE/CLEAN**.
+
+### CI repair log (honest record)
+1. `compileDebugKotlin` red — `Preferences.keys()` / `.entries()` both fail K2
+   inference in AGP 8.7.3 / Kotlin 2.0.21 ("Unresolved reference keys/entries"):
+   rewrote `ids` as a for-loop over `p.asMap()` deriving the id from the key name.
+2. `w.write(' ')` — `BufferedWriter` has no `Char` overload; now `w.write(" ")`.
+3. `SecretStoreTest.reload_fromDisk_persists` — two `InMemoryKeyProvider`s = two
+   different random keys, so reload couldn't decrypt; now shares one provider
+   (mirrors the real Keystore: same alias → same key).
 
 ## Design notes (honest boundaries)
 
