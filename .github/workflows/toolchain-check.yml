@@ -66,6 +66,7 @@ on:
       - "lola_android_provider_factory.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
+      - "lola_android_lifecycle_cancellation.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -144,6 +145,7 @@ on:
       - "lola_android_provider_factory.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
+      - "lola_android_lifecycle_cancellation.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -247,6 +249,7 @@ jobs:
             lola_android_provider_factory.py \
             lola_android_provider_state.py \
             lola_android_privacy_classifier.py \
+            lola_android_lifecycle_cancellation.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -317,6 +320,8 @@ jobs:
         run: python lola.py --android-provider-state-smoke
       - name: "P44 Android AUTO privacy classifier gate (thread P19E: deterministic local-first policy, sensitive never uploads, local-ready serves local-first)"
         run: python lola.py --privacy-classifier-smoke
+      - name: "P45 Android lifecycle + cancellation gate (thread P19E: stop aborts the transport, session CANCELLED, no stale state, model-switch cancels the previous session)"
+        run: python lola.py --android-lifecycle-cancellation-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test

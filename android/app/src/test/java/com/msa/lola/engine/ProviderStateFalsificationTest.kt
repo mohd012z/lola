@@ -1,5 +1,7 @@
 package com.msa.lola.engine
 
+import com.msa.lola.engine.Cancellation
+
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,7 +48,7 @@ class ProviderStateFalsificationTest {
         override suspend fun health() = ProviderHealth(up, "local")
         override suspend fun loadModel(path: String) = health()
         override suspend fun unload() { up = false }
-        override suspend fun generate(r: GenerateRequest): GenerateResult {
+        override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult {
             generates++
             return GenerateResult("local:${r.prompt}", id, local = true)
         }

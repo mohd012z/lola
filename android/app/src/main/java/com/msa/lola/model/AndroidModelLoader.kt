@@ -8,6 +8,7 @@ import com.msa.lola.engine.ProviderHealth
 class AndroidModelLoader(
     context: Context,
     private val engine: GgufLocalEngine,
+    private val onModelSwitch: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val store = GgufModelStore(java.io.File(appContext.filesDir, "models"))
@@ -21,6 +22,10 @@ class AndroidModelLoader(
         } catch (t: Throwable) {
             return ProviderHealth(false, t.message ?: "Unable to import GGUF model")
         }
+        // P45 (thread P19E, §9 Concurrency): a model switch mid-generation cancels
+        // the session it supersedes BEFORE the new model loads — the old generation
+        // reports CANCELLED, and no stale response can race the model swap.
+        onModelSwitch()
         return engine.loadModel(stored.file.absolutePath)
     }
 

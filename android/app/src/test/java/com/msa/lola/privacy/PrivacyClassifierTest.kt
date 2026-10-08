@@ -2,6 +2,7 @@ package com.msa.lola.privacy
 
 import kotlinx.coroutines.runBlocking
 import com.msa.lola.engine.AIProvider
+import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.IntelligenceRouter
@@ -75,7 +76,7 @@ class PrivacyClassifierTest {
         override suspend fun health() = ProviderHealth(up, "local")
         override suspend fun loadModel(path: String) = health()
         override suspend fun unload() { up = false }
-        override suspend fun generate(r: GenerateRequest): GenerateResult {
+        override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult {
             if (!up) throw IllegalStateException("down")
             return GenerateResult("local:${r.prompt}", id, local = true)
         }
@@ -86,7 +87,7 @@ class PrivacyClassifierTest {
         override val isLocal = false
         var posts = 0
         override suspend fun health() = ProviderHealth(true, "up")
-        override suspend fun generate(r: GenerateRequest): GenerateResult {
+        override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult {
             posts++
             return GenerateResult(answer, id, local = false)
         }

@@ -1,6 +1,7 @@
 package com.msa.lola.brain
 
 import com.msa.lola.engine.AIProvider
+import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.ProviderHealth
@@ -20,7 +21,7 @@ class EngineProviderAdapterTest {
         override val isLocal = false
         val up = ready
         override suspend fun health(): ProviderHealth = ProviderHealth(up, "fake")
-        override suspend fun generate(r: GenerateRequest): GenerateResult =
+        override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult =
             GenerateResult("ai:${r.prompt}", id, local = false)
     }
 

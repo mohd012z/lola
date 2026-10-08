@@ -99,7 +99,7 @@ class ProviderFactoryTest {
             override suspend fun health() = com.msa.lola.engine.ProviderHealth(false, "no model loaded")
             override suspend fun loadModel(path: String) = health()
             override suspend fun unload() {}
-            override suspend fun generate(r: com.msa.lola.engine.GenerateRequest) =
+            override suspend fun generate(r: com.msa.lola.engine.GenerateRequest, cancellation: com.msa.lola.engine.Cancellation) =
                 throw IllegalStateException("local not ready")
         }
         val router = IntelligenceRouter(localDown, injected)

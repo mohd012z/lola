@@ -55,12 +55,17 @@ class GgufLocalEngine(
         else -> ProviderHealth(true, "GGUF model ready")
     }
 
-    override suspend fun generate(request: GenerateRequest): GenerateResult {
+    override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
         check(ready && modelPath != null) { "GGUF model is not ready" }
+        // P45: a Stop pressed before the local engine starts is a clean cancel (no work).
+        if (cancellation.cancelled) throw com.msa.lola.engine.Cancelled("generation cancelled")
         val prompt = request.system?.takeIf { it.isNotBlank() }
             ?.let { "$it\n\n${request.prompt}" }
             ?: request.prompt
+        // A blocking native call cannot be interrupted mid-token (P19I territory); the
+        // guarantee is that a cancelled generation is reported CANCELLED, not DONE.
         val text = native.generate(prompt, runtimeConfig.maxNewTokens)
+        if (cancellation.cancelled) throw com.msa.lola.engine.Cancelled("generation cancelled after local inference")
         return GenerateResult(text = text, provider = id, local = true)
     }
 }

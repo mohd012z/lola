@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.CancellationException
 
 data class ExternalProviderConfig(
     val id: String,
@@ -25,12 +26,38 @@ data class ExternalProviderConfig(
 
 data class HttpResponse(val code: Int, val body: String)
 
-fun interface ProviderTransport {
+/**
+ * P45 (thread P19E): cancellation-aware transport.
+ *
+ * The interface has TWO members so the SAM stays 3-arg — every existing fake
+ * (`ProviderTransport { url, headers, body -> ... }`) compiles unchanged:
+ *   - `post(url, headers, body)` — the SAM; a plain fake's answer.
+ *   - `post4(url, headers, body, cancellation)` — the cancellation-aware
+ *     entry point. The interface default just calls `post` (a fake that doesn't
+ *     model cancellation); the real [UrlConnectionTransport] overrides it and
+ *     aborts the live connection when the token is cancelled.
+ */
+interface ProviderTransport {
     fun post(url: String, headers: Map<String, String>, body: String): HttpResponse
+
+    fun post4(
+        url: String,
+        headers: Map<String, String>,
+        body: String,
+        cancellation: Cancellation,
+    ): HttpResponse = post(url, headers, body)
 }
 
 class UrlConnectionTransport : ProviderTransport {
-    override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
+    override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse =
+        post4(url, headers, body, Cancellation.NONE)
+
+    override fun post4(
+        url: String,
+        headers: Map<String, String>,
+        body: String,
+        cancellation: Cancellation,
+    ): HttpResponse {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -38,8 +65,18 @@ class UrlConnectionTransport : ProviderTransport {
             connection.readTimeout = 60_000
             connection.doOutput = true
             headers.forEach(connection::setRequestProperty)
+
+            // P45: a Stop reaches the socket. Android's java.net.HttpURLConnection
+            // has no abort() (a desktop-JDK method absent from android.jar) — the
+            // platform way to interrupt an active request is disconnect(), which
+            // on Android also terminates the in-flight request.
+            cancellation.onDone { runCatching { connection.disconnect() } }
+            if (cancellation.cancelled) connection.disconnect()
+
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (cancellation.cancelled) throw CancellationException("cancelled before response")
             val code = connection.responseCode
+            if (cancellation.cancelled) throw CancellationException("cancelled while reading")
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             return HttpResponse(code, stream?.bufferedReader()?.use { it.readText() }.orEmpty())
         } finally {
@@ -94,7 +131,7 @@ class OpenAiCompatibleProvider(
         state = nextStateFor(id, state, kind)
     }
 
-    override suspend fun generate(request: GenerateRequest): GenerateResult {
+    override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
         require(request.prompt.isNotBlank()) { "Prompt must not be blank" }
         val messages = JSONArray()
         request.system?.takeIf { it.isNotBlank() }?.let {
@@ -108,23 +145,28 @@ class OpenAiCompatibleProvider(
 
         val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
         val response = try {
-            transport.post(
+            transport.post4(
                 endpoint,
                 mapOf(
                     "Authorization" to "Bearer " + config.apiKey,
                     "Content-Type" to "application/json",
                 ),
                 payload.toString(),
+                cancellation,
             )
         } catch (e: Throwable) {
             val failure = when (e) {
                 is ProviderFailure -> e
+                is CancellationException -> Cancelled("generation cancelled")
                 is SocketTimeoutException -> Timeout("provider timed out", e)
                 is ConnectException -> NetworkUnavailable("provider unreachable", e)
                 is UnknownHostException -> NetworkUnavailable("provider host unknown", e)
                 is IOException -> ServerFailure("provider io error", e)
                 else -> classifyProviderFailure(e)
             }
+            // P45: a cancellation does NOT move the provider state (nextStateFor maps
+            // Cancelled -> from). The socket is aborted by the token; the session is
+            // the thing that becomes CANCELLED, not the provider's reachability.
             transition(failure.kind)
             throw failure
         }

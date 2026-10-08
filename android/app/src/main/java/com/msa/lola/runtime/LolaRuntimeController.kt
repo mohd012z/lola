@@ -1,6 +1,8 @@
 package com.msa.lola.runtime
 
 import com.msa.lola.engine.AIProvider
+import com.msa.lola.engine.Cancellation
+import com.msa.lola.engine.Cancelled
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.IntelligenceRouter
@@ -60,6 +62,19 @@ class LolaRuntimeController(
     @Volatile
     private var external: List<AIProvider> = externalProviders
 
+    /**
+     * P45 (thread P19E): the session currently in flight, plus its cancellation
+     * token. `stopCurrent()` cancels the token (the transport aborts the socket);
+     * `cancelAll()` is the screen-close/rotation path (same set in v1 — one
+     * request in flight, heavy local serialized by admission).
+     */
+    @Volatile
+    var activeSession: InferenceSession? = null
+        private set
+
+    @Volatile
+    private var activeToken: Cancellation? = null
+
     private var activeHeavy: InferenceSession? = null
     private var sessionSeq = 0
     private val sessions = mutableListOf<InferenceSession>()
@@ -81,9 +96,22 @@ class LolaRuntimeController(
 
     fun snapshot(): List<InferenceSession> = sessions.toList()
 
-    /** The currently-running heavyweight local session, if any (UI "in progress" state). */
-    val activeSession: InferenceSession?
-        get() = activeHeavy?.takeIf { it.isRunning }
+    /**
+     * P45: stop the in-flight generation. Returns false when nothing is running
+     * (a double-Stop is a no-op, not an error). The transport sees the abort;
+     * the session outcome becomes CANCELLED; a response that was already on its
+     * way updates nothing (stale-safe — see the CANCELLED catch below).
+     */
+    fun stopCurrent(): Boolean {
+        val token = activeToken ?: return false
+        token.cancel()
+        return true
+    }
+
+    /** P45: cancel everything in flight — the screen-close / rotation path. */
+    fun cancelAll() {
+        activeToken?.cancel()
+    }
 
     /** One heavyweight local generation at a time; cloud-only and fast local paths are admitted freely. */
     fun admitLocalHeavyweight(): SessionAdmission =
@@ -95,12 +123,20 @@ class LolaRuntimeController(
         require(clean.isNotEmpty()) { "prompt must not be blank" }
         sessionSeq += 1
         val session = InferenceSession(newRequestId(), mode, now())
-        synchronized(this) { sessions.add(session) }
+        // P45: one cancellation token per request. Stop / model-switch /
+        // screen-close cancel THIS session's token; the transport aborts on it.
+        val token = Cancellation()
+        synchronized(this) {
+            sessions.add(session)
+            activeSession = session
+            activeToken = token
+        }
 
         if (mode == RoutingMode.LOCAL_ONLY) {
             when (val admission = admitLocalHeavyweight()) {
                 is SessionAdmission.REJECTED -> {
                     session.finish(now(), "REJECTED")
+                    synchronized(this) { clearActiveIf(session) }
                     throw IllegalStateException("Local inference busy (LOCAL_HEAVY_ALREADY_ACTIVE)")
                 }
                 is SessionAdmission.ADMITTED -> {
@@ -112,10 +148,17 @@ class LolaRuntimeController(
         var outcome = "FAILED"
         var provider: String? = null
         try {
-            val result = router.generate(GenerateRequest(prompt = clean), mode)
+            val result = router.generate(GenerateRequest(prompt = clean), mode, token)
             outcome = "DONE"
             provider = result.provider
             return RuntimeAnswer(session, result)
+        } catch (e: Cancelled) {
+            // P45 (thread P19E): the transport was aborted mid-generation. The
+            // session is CANCELLED (not FAILED — the user stopped it, nothing
+            // broke), and no stale response can overwrite this: `finish` below is
+            // guarded by `isRunning`, and this catch runs before the finally.
+            outcome = "CANCELLED"
+            throw e
         } catch (e: ProviderFailure) {
             // P43 (thread P19D): a typed provider failure. The outcome is the
             // failure KIND (not a bare "FAILED") so the UI can distinguish
@@ -129,7 +172,15 @@ class LolaRuntimeController(
             throw e
         } finally {
             if (mode == RoutingMode.LOCAL_ONLY && activeHeavy === session) activeHeavy = null
+            synchronized(this) { clearActiveIf(session) }
             if (session.isRunning) session.finish(now(), outcome, provider)
+        }
+    }
+
+    private fun clearActiveIf(session: InferenceSession) {
+        if (activeSession === session) {
+            activeSession = null
+            activeToken = null
         }
     }
 
