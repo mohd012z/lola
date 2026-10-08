@@ -81,7 +81,7 @@ class PrivacyClassifierTest {
         }
     }
 
-    private class Cloud(answer: String = "cloud") : AIProvider {
+    private class Cloud(val answer: String = "cloud") : AIProvider {
         override val id = "cloud"
         override val isLocal = false
         var posts = 0
