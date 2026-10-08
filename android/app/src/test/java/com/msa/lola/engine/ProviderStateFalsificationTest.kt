@@ -6,10 +6,8 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 import java.net.SocketTimeoutException
-import kotlin.reflect.KClass
 
 /**
  * P43 — falsification suite (thread P19D, architecture §9). Each test asserts the
@@ -61,15 +59,20 @@ class ProviderStateFalsificationTest {
 
     /** JUnit's assertThrows lambda is non-suspend; this runs a SUSPEND block and
      *  asserts the expected exception type, returning it for further assertions. */
-    private suspend fun <T : Throwable> assertThrowsSuspend(expected: KClass<T>, block: suspend () -> Unit): T {
+    private suspend fun <T : Throwable> assertThrowsSuspend(
+        expected: java.lang.Class<T>,
+        block: suspend () -> Unit,
+    ): T {
         try {
             block()
         } catch (e: Throwable) {
-            check(e::class.isSubclassOf(expected)) { "expected ${expected.simpleName}, got ${e::class.simpleName}: $e" }
+            if (!expected.isInstance(e)) {
+                throw AssertionError("expected ${expected.simpleName}, got ${e::class.java.simpleName}: $e", e)
+            }
             @Suppress("UNCHECKED_CAST")
             return e as T
         }
-        fail("expected ${expected.simpleName} but nothing was thrown")
+        throw AssertionError("expected ${expected.simpleName} but nothing was thrown")
     }
 
     // ── PRIVACY: LOCAL_ONLY never touches external ─────────────────────────────
