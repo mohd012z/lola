@@ -125,4 +125,10 @@ physical-device territory).
   platform way to interrupt an active request (also terminates the in-flight
   request on Android). The JVM test observes the *token's* onDone hook firing
   (transport aborted), so the proof is method-agnostic.
-- **Round 3** — pending (this spec's push).
+- **Round 3 RED** — two test-compile errors: (a) `loadModel { …; return true }`
+  block-body needed an explicit `: Boolean` (K2 "not a subtype" inference);
+  (b) `registerInputStream` is an INSTANCE method on the Robolectric shadow,
+  not static — corrected to `Shadows.shadowOf(ctx.contentResolver)
+  .registerInputStream(uri, stream)` (verified against the real 4.14.1
+  `shadows-framework` classfile with javap).
+- **Round 4** — pending (this spec's push).

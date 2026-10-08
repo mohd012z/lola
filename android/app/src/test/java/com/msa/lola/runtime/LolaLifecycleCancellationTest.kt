@@ -185,7 +185,7 @@ class LolaLifecycleCancellationTest {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val fakeBridge = object : GgufNativeBridge {
             var loads = 0
-            override fun loadModel(path: String, config: GgufRuntimeConfig) { loads++; return true }
+            override fun loadModel(path: String, config: GgufRuntimeConfig): Boolean { loads++; return true }
             override fun generate(prompt: String, maxNewTokens: Int) = "model:$prompt"
             override fun unload() {}
         }
@@ -203,7 +203,7 @@ class LolaLifecycleCancellationTest {
             repeat(64) { append("x") }
         }.toByteArray()
         val stream = java.io.BufferedInputStream(java.io.ByteArrayInputStream(bytes))
-        org.robolectric.shadows.ShadowContentResolver.registerInputStream(uri, stream)
+        org.robolectric.Shadows.shadowOf(ctx.contentResolver).registerInputStream(uri, stream)
         loader.importAndLoad(uri)
 
         assertEquals(1, stopped) // the callback fired exactly once (the model-switch path)
