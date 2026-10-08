@@ -70,9 +70,11 @@ prompt the CEE can answer deterministically never touches GGUF or the cloud.
   fails closed on `CYCLE`/`AMBIGUOUS`/`DEPTH_LIMIT`, `ROOT_CAUSE` on an observed
   abnormal validated dependency. 1:1 with `lola_cee`.
 - `cee/CeeEngine.kt` — `CeeEngine : LocalEngine` (`id = "local-cee"`),
-  `isApplicable`/`matchEntity` (fail-closed), deterministic evidence-cited
-  `generate`, respects the P45 `Cancellation` token; `CeeNotApplicable` for the
-  fall-through.
+  `isApplicable`/`matchEntity` (fail-closed), the causal trace's abnormal
+  observations are the neighbors the PROMPT itself names (deterministic,
+  prompt-grounded — the answer is fully determined by (store, prompt)),
+  deterministic evidence-cited `generate`, respects the P45 `Cancellation` token;
+  `CeeNotApplicable` for the fall-through.
 
 **Changed (main):**
 - `runtime/LolaRuntimeController.kt` — `cee: CeeEngine? = null` ctor param; a

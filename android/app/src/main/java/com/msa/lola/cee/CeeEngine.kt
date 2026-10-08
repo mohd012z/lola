@@ -62,6 +62,21 @@ class CeeEngine(
 
     fun isApplicable(prompt: String): Boolean = matchEntity(prompt) != null
 
+    /**
+     * Deterministic abnormal observations: neighbors the prompt itself names are
+     * treated as "observed abnormal" (the user reports them). This is the only
+     * input to the causal trace, so the answer is fully determined by (store,
+     * prompt) — no model, no randomness.
+     */
+    private fun observedAbnormal(entity: String, prompt: String): Map<String, Boolean> {
+        val p = prompt.lowercase()
+        val out = LinkedHashMap<String, Boolean>()
+        for (n in CeeOperators.graphExpand(store, entity)) {
+            if (n.lowercase().length >= 3 && p.contains(n.lowercase())) out[n] = true
+        }
+        return out
+    }
+
     override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
         val entity = matchEntity(request.prompt)
             ?: throw CeeNotApplicable(request.prompt)
@@ -70,7 +85,9 @@ class CeeEngine(
         val lookup = CeeOperators.lookup(store, entity)
         val neighbors = CeeOperators.graphExpand(store, entity)
         val evidence = lookup.map { it.evidenceId }.distinct().sorted()
-        val root = CeeOperators.causalTraceUpstream(store, entity, abnormal = emptyMap())
+        // The only input to the causal trace: neighbors the prompt itself names
+        // are treated as observed abnormal (the user reports them).
+        val root = CeeOperators.causalTraceUpstream(store, entity, abnormal = observedAbnormal(entity, request.prompt))
         CeeOperators.ruleExecute(
             condition = lookup.isNotEmpty(),
             conclusion = "entity_resolved:$entity",

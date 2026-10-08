@@ -68,6 +68,8 @@ def run_android_cee_integration_smoke(root: Path | None = None) -> dict:
     checks.append(("engine_deterministic_evidenced",
                    "DETERMINISTIC" in eng and "needsRecheck = false" in eng and "evidence" in eng))
     checks.append(("engine_respects_cancellation", "cancellation.cancelled" in eng))
+    checks.append(("engine_trace_input_prompt_grounded",
+                   "observedAbnormal(" in eng and "p.contains(n.lowercase())" in eng))
     # 6. the controller: CEE is the FIRST local tier (pre-router LOCAL_ONLY fast path)
     checks.append(("controller_optional_cee_param", "cee: CeeEngine? = null" in ctl))
     checks.append(("controller_cee_before_router",
