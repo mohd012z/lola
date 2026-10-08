@@ -33,6 +33,10 @@ jobs:
         run: gradle :app:assembleDebug --stacktrace
       - name: Build debug androidTest APK (P19H instrumentation)
         run: gradle :app:assembleDebugAndroidTest --stacktrace
+      - name: Locate the androidTest APK
+        run: |
+          find app/build/outputs/apk -name "*androidTest*.apk" -print
+          ls -la app/build/outputs/apk/androidTest/debug/
       - name: Verify APK package structure
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -53,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: lola-debug-androidtest-apk
-          path: android/app/build/outputs/apk/debug/androidTest/app-debug-androidTest.apk
+          path: android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
   connected-check:
@@ -79,10 +83,16 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             set -eu
-            test -f /tmp/lola-apk/app-debug.apk
-            test -f /tmp/lola-androidtest-apk/app-debug-androidTest.apk
-            adb install -r /tmp/lola-apk/app-debug.apk
-            adb install -r /tmp/lola-androidtest-apk/app-debug-androidTest.apk
+            # locate both APKs (the androidTest artifact carries a **/ glob, so
+            # the layout can vary — find by name, not a hardcoded path)
+            APP_APK=$(find /tmp/lola-apk -name "app-debug.apk" | head -1)
+            TEST_APK=$(find /tmp/lola-androidtest-apk -name "*androidTest*.apk" | head -1)
+            echo "app apk:    $APP_APK"
+            echo "test apk:   $TEST_APK"
+            test -n "$APP_APK"
+            test -n "$TEST_APK"
+            adb install -r "$APP_APK"
+            adb install -r "$TEST_APK"
             adb shell pm clear com.msa.lola
             adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.runtime.AdversarialControllerInstrumentedTest \
               > /tmp/instr-adversarial.txt
