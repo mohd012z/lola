@@ -74,10 +74,15 @@ this is a cross-cutting **policy**, not a provider.
   prompts (all 8 rule categories + all normal prompts) against the exact on-disk regex
   before the push.
 - **Round 3** — Android **build (compile + 100 unit tests) PASS**; the app launched and
-  was asserted alive on the emulator (no `FATAL EXCEPTION`). The emulator job's
-  teardown hit a known `adb shell input keyevent → Broken pipe (32)` / `adb emu kill`
-  exit-224 infrastructure flake (a race at shutdown, not an app failure) — **re-run of
-  the smoke job requested**.
+  was asserted alive on the emulator (no `FATAL EXCEPTION`). Two separate
+  **emulator-infrastructure flakes** (both on the `runtime-smoke` job only, never on
+  build) — not app regressions:
+  - teardown race: `adb shell input keyevent 82 → Broken pipe (32)` / `adb emu kill`
+    exit-224 (emulator had already booted + the app was already asserted alive).
+  - boot timeout: the `adb getprop sys.boot_completed` poll returned exit 1 repeatedly
+    (the emulator did not finish booting on a slow runner).
+  - **re-run of the smoke job requested**; the deterministic proof (unit tests + regex
+    verification + source gate) is independent of the emulator.
 
 
 ## Honest boundaries (measured / estimated / stated)
