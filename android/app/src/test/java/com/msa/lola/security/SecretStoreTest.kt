@@ -46,10 +46,11 @@ class SecretStoreTest {
 
     @Test fun reload_fromDisk_persists() {
         val f = File(tmp.root, "secrets_v1")
-        val first = SecretStore(f, KeystoreCipher(InMemoryKeyProvider()))
+        val keyProvider = InMemoryKeyProvider()
+        val first = SecretStore(f, KeystoreCipher(keyProvider))
         first.put("openai", "persisted-token")
-        // simulate relaunch: new store object, same file
-        val second = SecretStore(f, KeystoreCipher(InMemoryKeyProvider()))
+        // simulate relaunch: new store object, same file, SAME master key
+        val second = SecretStore(f, KeystoreCipher(keyProvider))
         assertEquals("persisted-token", second.get("openai"))
     }
 
