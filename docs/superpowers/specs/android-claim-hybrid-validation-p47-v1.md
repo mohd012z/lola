@@ -131,9 +131,12 @@ surfaces `evidenceState` / `provenance` / `needsRecheck` as before.
 
 ## CI log
 
-- **Round 1** (head `2a03a08`, PR #183): build + unit tests (incl. the 9 new
-  HybridSynthesizer tests + the 5 P10 router tests), Bot Health, Toolchain (P47
-  smoke step), and the flaky emulator `runtime-smoke`.
+- **Round 1 (FINAL GREEN)** (head `8585bf952544939de4144c215e6ff369661da903`,
+  PR #183): build PASS (compile + full unit-test suite, incl. the 9 new
+  HybridSynthesizer tests and the 5 P10 router tests unchanged), runtime-smoke
+  (emulator) PASS, Bot Health PASS, Python verification PASS, Toolchain PASS
+  (P47 smoke step), validate PASS. PR #183 MERGEABLE / CLEAN — all checks pass
+  on the first round (no real fixes needed).
 
 ## Honest caveats
 
