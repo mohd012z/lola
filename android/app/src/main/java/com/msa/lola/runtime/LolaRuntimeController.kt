@@ -1,5 +1,7 @@
 package com.msa.lola.runtime
 
+import com.msa.lola.cee.CeeEngine
+import com.msa.lola.cee.CeeNotApplicable
 import com.msa.lola.engine.AIProvider
 import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.Cancelled
@@ -56,6 +58,11 @@ class LolaRuntimeController(
     private val externalProviders: List<AIProvider> = emptyList(),
     private val now: () -> Long = System::currentTimeMillis,
     private val newRequestId: () -> String = { "req-" + UUID.randomUUID().toString().take(8) },
+    // P46 (thread P19F): the CEE / LCF Runtime — the FIRST local tier. Present-
+    // but-empty by default (fail-closed): with no CEE the routing behavior is
+    // byte-for-byte the P40–P45 behavior. "CEE → GGUF → cloud, only if all local
+    // unavailable."
+    private val cee: CeeEngine? = null,
 ) {
     val controllerId: String = UUID.randomUUID().toString().take(8)
 
@@ -148,6 +155,21 @@ class LolaRuntimeController(
         var outcome = "FAILED"
         var provider: String? = null
         try {
+            // P46 (thread P19F): the CEE / LCF Runtime is the FIRST local tier.
+            // LOCAL_ONLY = network-DENY, so the deterministic CEE is tried before
+            // the router; it answers only when the prompt maps to validated store
+            // content, otherwise it falls through to the router (GGUF, then a
+            // controlled NoProvider). A sensitive prompt answered by the CEE
+            // never reaches a cloud provider — the privacy invariant holds.
+            if (mode == RoutingMode.LOCAL_ONLY) {
+                val c = cee
+                if (c != null && c.isApplicable(clean)) {
+                    val result = c.generate(GenerateRequest(prompt = clean), token)
+                    outcome = "DONE"
+                    provider = result.provider
+                    return RuntimeAnswer(session, result)
+                }
+            }
             val result = router.generate(GenerateRequest(prompt = clean), mode, token)
             outcome = "DONE"
             provider = result.provider
