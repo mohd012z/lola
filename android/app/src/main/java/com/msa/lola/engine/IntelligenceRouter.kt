@@ -39,12 +39,12 @@ class IntelligenceRouter(
             st.isWorthAttempting
         }
 
-    suspend fun generate(request: GenerateRequest, mode: RoutingMode): GenerateResult {
+    suspend fun generate(request: GenerateRequest, mode: RoutingMode, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
         val localHealth = local.health()
         val candidates = pickExternal()
 
         if (localHealth.ready) {
-            val first = local.generate(request)
+            val first = local.generate(request, cancellation)
             if (mode != RoutingMode.HYBRID) return first
             val adviser = candidates.firstOrNull { it.health().ready } ?: return first.copy(
                 evidenceState = "SINGLE_SOURCE",
@@ -52,7 +52,7 @@ class IntelligenceRouter(
                 needsRecheck = true,
             )
             val advisory = try {
-                adviser.generate(request)
+                adviser.generate(request, cancellation)
             } catch (_: Throwable) {
                 return first.copy(
                     evidenceState = "SINGLE_SOURCE",
@@ -93,7 +93,9 @@ class IntelligenceRouter(
         var last: ProviderFailure? = null
         for (c in candidates) {
             try {
-                return c.generate(request)
+                return c.generate(request, cancellation)
+            } catch (e: Cancelled) {
+                throw e // P45: a Stop is not a provider to fail over — propagate it
             } catch (e: ProviderFailure) {
                 last = e
             } catch (e: Throwable) {

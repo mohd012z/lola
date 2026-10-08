@@ -33,6 +33,7 @@ fun LolaLiveChatScreen(
     }
     var prompt by remember { mutableStateOf("") }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
+    var stopRequested by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(RoutingMode.AUTO) }
     val scope = rememberCoroutineScope()
     var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
@@ -46,6 +47,10 @@ fun LolaLiveChatScreen(
         val health = modelLoader.restoreActive()
         modelStatus = health.detail
     }
+
+    // P45 (thread P19E, §6): screen-close / rotation cancels every in-flight
+    // session so a late response updates nothing (no stale state).
+    DisposableEffect(Unit) { onDispose { bridge.cancelAll() } }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -67,6 +72,7 @@ fun LolaLiveChatScreen(
             when (val current = state) {
                 ChatBridgeState.Idle -> Text("Ask LOLA anything.")
                 ChatBridgeState.Loading -> CircularProgressIndicator()
+                ChatBridgeState.Stopped -> Text("Stopped.")
                 is ChatBridgeState.Failed -> Card(Modifier.fillMaxWidth()) {
                     Text(current.message, Modifier.padding(16.dp))
                 }
@@ -86,24 +92,40 @@ fun LolaLiveChatScreen(
             }
         }
 
-        OutlinedTextField(
-            value = prompt,
-            onValueChange = { prompt = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Message") },
-            enabled = state !is ChatBridgeState.Loading,
-        )
-        Button(
-            onClick = {
-                val submitted = prompt
-                state = ChatBridgeState.Loading
-                scope.launch {
-                    state = bridge.submit(submitted, mode)
-                    if (state is ChatBridgeState.Ready) prompt = ""
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = prompt.isNotBlank() && state !is ChatBridgeState.Loading,
-        ) { Text("Send") }
+        val loading = state is ChatBridgeState.Loading
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = prompt,
+                onValueChange = { prompt = it },
+                modifier = Modifier.weight(1f),
+                label = { Text("Message") },
+                enabled = !loading,
+            )
+            // P45 (thread P19E, §9 Concurrency): Stop mid-generation — the
+            // transport aborts the live connection, the session is CANCELLED,
+            // and a late response updates nothing. Send and Stop never overlap.
+            if (loading) {
+                Button(onClick = {
+                    stopRequested = true
+                    if (!bridge.stopCurrent()) state = ChatBridgeState.Stopped
+                }) { Text("Stop") }
+            } else {
+                Button(
+                    onClick = {
+                        val submitted = prompt
+                        stopRequested = false
+                        state = ChatBridgeState.Loading
+                        scope.launch {
+                            val next = bridge.submit(submitted, mode)
+                            // P45: a late completion after the user pressed Stop
+                            // updates nothing — Stopped wins (no stale state).
+                            state = if (stopRequested) ChatBridgeState.Stopped else next
+                            if (state is ChatBridgeState.Ready) prompt = ""
+                        }
+                    },
+                    enabled = prompt.isNotBlank(),
+                ) { Text("Send") }
+            }
+        }
     }
 }

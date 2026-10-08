@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
         // cloud injection here via the LolaCloudInjector (single construction point).
         val localEngine = GgufLocalEngine()
         val controller = LolaRuntimeController(localEngine)
-        val modelLoader = AndroidModelLoader(this, localEngine)
+        val modelLoader = AndroidModelLoader(this, localEngine, onModelSwitch = { controller.stopCurrent() })
         val bridge = LolaChatBridge(controller)
         // P42 (thread P19C): REAL cloud injection — the composition root is the
         // only place providers are built. Two-store split: public config from

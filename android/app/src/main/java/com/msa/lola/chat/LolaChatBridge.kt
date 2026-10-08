@@ -6,6 +6,7 @@ import com.msa.lola.runtime.LolaRuntimeController
 sealed interface ChatBridgeState {
     data object Idle : ChatBridgeState
     data object Loading : ChatBridgeState
+    data object Stopped : ChatBridgeState
     data class Ready(val response: LolaResponseV1, val provider: String, val local: Boolean) : ChatBridgeState
     data class Failed(val message: String) : ChatBridgeState
 }
@@ -46,4 +47,14 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
             ChatBridgeState.Failed(t.message ?: "No AI provider available")
         }
     }
+
+    /**
+     * P45 (thread P19E): stop the in-flight generation. Returns false when
+     * nothing is running (a double-Stop is a no-op). The transport aborts the
+     * connection; the session becomes CANCELLED.
+     */
+    fun stopCurrent(): Boolean = controller.stopCurrent()
+
+    /** P45: cancel everything in flight — the screen-close / rotation path. */
+    fun cancelAll() = controller.cancelAll()
 }

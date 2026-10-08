@@ -17,5 +17,11 @@ interface AIProvider {
     val id: String
     val isLocal: Boolean
     suspend fun health(): ProviderHealth
-    suspend fun generate(request: GenerateRequest): GenerateResult
+
+    /**
+     * P45 (thread P19E): every request carries a [Cancellation] token. The default
+     * keeps callers source-compatible; the controller passes the per-session token
+     * so Stop / model-switch / screen-close can cancel an in-flight generation.
+     */
+    suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult
 }
