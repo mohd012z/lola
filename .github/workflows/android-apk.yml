@@ -31,6 +31,8 @@ jobs:
         run: gradle :app:testDebugUnitTest --stacktrace
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
+      - name: Build debug androidTest APK (P19H instrumentation)
+        run: gradle :app:assembleDebugAndroidTest --stacktrace
       - name: Verify APK package structure
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -48,6 +50,49 @@ jobs:
           name: lola-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-androidtest-apk
+          path: android/app/build/outputs/apk/debug/androidTest/app-debug-androidTest.apk
+          if-no-files-found: error
+
+  connected-check:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lola-debug-apk
+          path: /tmp/lola-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: lola-debug-androidtest-apk
+          path: /tmp/lola-androidtest-apk
+      - name: "P19H instrumentation adversarial suite (real Keystore + device timing; no model, no network)"
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -eu
+            test -f /tmp/lola-apk/app-debug.apk
+            test -f /tmp/lola-androidtest-apk/app-debug-androidTest.apk
+            adb install -r /tmp/lola-apk/app-debug.apk
+            adb install -r /tmp/lola-androidtest-apk/app-debug-androidTest.apk
+            adb shell pm clear com.msa.lola
+            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.runtime.AdversarialControllerInstrumentedTest \
+              > /tmp/instr-adversarial.txt
+            cat /tmp/instr-adversarial.txt
+            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.security.CredentialAtRestInstrumentedTest \
+              > /tmp/instr-credential.txt
+            cat /tmp/instr-credential.txt
+            grep -E "Tests run: [1-9]" /tmp/instr-adversarial.txt
+            grep -E "Tests run: [1-9]" /tmp/instr-credential.txt
+            ! grep -E "FAILED|INSTRUMENTATION_FAILED|Process crashed" /tmp/instr-adversarial.txt /tmp/instr-credential.txt
 
   runtime-smoke:
     needs: build

@@ -69,6 +69,7 @@ on:
       - "lola_android_lifecycle_cancellation.py"
       - "lola_android_cee_integration.py"
       - "lola_android_claim_hybrid_validation.py"
+      - "lola_android_adversarial_suite.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -150,6 +151,7 @@ on:
       - "lola_android_lifecycle_cancellation.py"
       - "lola_android_cee_integration.py"
       - "lola_android_claim_hybrid_validation.py"
+      - "lola_android_adversarial_suite.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -256,6 +258,7 @@ jobs:
             lola_android_lifecycle_cancellation.py \
             lola_android_cee_integration.py \
             lola_android_claim_hybrid_validation.py \
+            lola_android_adversarial_suite.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -332,6 +335,8 @@ jobs:
         run: python lola.py --android-cee-integration-smoke
       - name: "P47 Android claim-level hybrid validation gate (thread P19G: P10 upgrade — claims verified per-claim, partial contradictions quarantined with per-claim provenance, never silently choose)"
         run: python lola.py --android-claim-hybrid-validation-smoke
+      - name: "P48 Android instrumentation adversarial suite gate (thread P19H: real-device proof — rapid-fire serialization, stop→CANCELLED, sensitive never reaches cloud, credential at rest on the real Keystore)"
+        run: python lola.py --android-adversarial-suite-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test
