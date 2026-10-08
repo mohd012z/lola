@@ -60,7 +60,7 @@ class SecretStore(
             w.newLine()
             for ((id, env) in store) {
                 w.write(URLEncoder.encode(id, "UTF-8"))
-                w.write(' ')
+                w.write(" ")
                 w.write(Base64.getEncoder().encodeToString(env))
                 w.newLine()
             }
