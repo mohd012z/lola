@@ -104,6 +104,17 @@ class NoProviderAvailable(msg: String, cause: Throwable? = null) :
     ProviderFailure(msg, FailureKind.NoProvider, cause)
 
 /**
+ * P44 — a SENSITIVE prompt (per the §3.4 privacy classifier) whose local engines
+ * are all unavailable. It is NOT a provider error — it is the controlled "all
+ * local unavailable" outcome from §3.4: the prompt is kept local-preferred and,
+ * with no local engine to serve it, is a clear reason (not a silent cloud upload
+ * and not a raw crash). The UI can show WHY (the matched rule ids) and offer
+ * [Use local once] / [Send to cloud] / [Retry].
+ */
+class LocalPreferred(reasons: List<String>) :
+    RuntimeException("Local-preferred prompt, all local engines unavailable. Reason(s): " + reasons.joinToString(", "))
+
+/**
  * P43 — map an arbitrary transport/parse failure to a typed [ProviderFailure].
  * HTTP codes are surfaced in the message by the provider (see
  * OpenAiCompatibleProvider); here we classify by exception shape. A 401/403 with

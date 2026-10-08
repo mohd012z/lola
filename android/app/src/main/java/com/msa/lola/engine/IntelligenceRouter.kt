@@ -1,5 +1,8 @@
 package com.msa.lola.engine
 
+import com.msa.lola.privacy.PrivacyClassifier
+import com.msa.lola.privacy.PrivacySensitivity
+
 enum class RoutingMode { LOCAL_ONLY, AUTO, HYBRID }
 
 /**
@@ -28,6 +31,7 @@ class IntelligenceRouter(
     private val local: LocalEngine,
     private val external: List<AIProvider> = emptyList(),
     private val hybridSynthesizer: HybridSynthesizer = HybridSynthesizer(),
+    private val privacyClassifier: PrivacyClassifier = PrivacyClassifier(),
 ) {
     private fun pickExternal(): List<AIProvider> =
         external.filter {
@@ -71,6 +75,18 @@ class IntelligenceRouter(
         if (mode == RoutingMode.LOCAL_ONLY) {
             throw NoProviderAvailable("Local engine unavailable (LOCAL_ONLY; no cloud fallback)")
         }
+
+        // P44 (architecture §3.4/§9.4): the AUTO privacy policy. When local is
+        // down, a SENSITIVE prompt is local-preferred — it is NOT silently
+        // uploaded to a cloud provider; a controlled LocalPreferred outcome is
+        // returned (the UI shows WHY + offers Send-to-cloud / Retry). A NORMAL
+        // prompt keeps the normal AUTO cloud-fallback below. (LOCAL_ONLY never
+        // reaches here — it's a network-DENY policy, not a preference.)
+        val sensitivity = privacyClassifier.classify(request.prompt)
+        if (sensitivity is PrivacySensitivity.Sensitive) {
+            throw LocalPreferred(sensitivity.reasons)
+        }
+
         if (candidates.isEmpty()) {
             throw NoProviderAvailable("No AI provider available (local down, no external configured)")
         }

@@ -347,6 +347,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P43 Android provider state machine + typed results gate (thread P19D; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §4/§9). Source-level gate over the provider state machine: engine/ProviderState (UNCONFIGURED→CONFIGURED→REACHABLE→AUTHENTICATED→READY + AUTH_FAILED/RATE_LIMITED/TIMEOUT/NETWORK_UNAVAILABLE/MISCONFIGURED/SERVER_ERROR; isReady only for READY; isReachable for the reached set; isWorthAttempting attempt policy that excludes AUTH_FAILED — '401 → no retry') + sealed FailureKind/ProviderFailure typed results (replaces check()/error() crashes) + nextStateFor (transient keeps reachability, auth clears it) + classifyProviderFailure. engine/OpenAiCompatibleProvider now TRACKS state (starts CONFIGURED, honest health = state not a constant true, becomes READY only after a real successful round-trip, transitions on typed failure). engine/IntelligenceRouter is attempt-based (pickExternal), LOCAL_ONLY never touches external (privacy), catches typed ProviderFailure. runtime/LolaRuntimeController maps ProviderFailure to a typed session outcome (rethrown; NoProvider stays FAILED for P40 compat). Falsification suite (local-only=0 outbound, configured-not-ready, timeout/auth/rate states, no-retry-on-401, no-provider controlled error) runs in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--privacy-classifier-smoke",
+        action="store_true",
+        help="Run the P44 Android AUTO privacy classifier gate (thread P19E; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §3.4/§9.4). Source-level gate over the local-first policy: privacy/PrivacyClassifier (a deterministic, data-driven sensitivity classifier — NO AI — that flags credential-shaped strings, device paths, local file/DB contents, and private medical/financial/identity documents as local-preferred, with every matched reason reported) + engine/IntelligenceRouter integration (AUTO + local-down + SENSITIVE prompt -> a controlled LocalPreferred outcome, never a silent cloud upload; NORMAL prompt keeps cloud-fallback; LOCAL_ONLY still returns before the classifier — network-DENY, not a preference) + engine.LocalPreferred as a controlled, non-provider outcome. JVM tests (rule categories + router integration: sensitive never uploads, normal falls back, local-ready serves local-first) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -762,6 +767,15 @@ def main() -> int:
         from lola_android_provider_state import run_android_provider_state_smoke
 
         result = run_android_provider_state_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.privacy_classifier_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--privacy-classifier-smoke must run without target inputs.")
+        from lola_android_privacy_classifier import run_android_privacy_classifier_smoke
+
+        result = run_android_privacy_classifier_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
