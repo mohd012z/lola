@@ -5,16 +5,32 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.msa.lola.cloud.ProviderFactory
+import com.msa.lola.data.ProviderConfigRepository
 import com.msa.lola.model.AndroidModelLoader
+import com.msa.lola.security.SecretStore
+import com.msa.lola.settings.LolaProviderSettingsScreen
 import androidx.compose.ui.unit.dp
 import com.msa.lola.engine.RoutingMode
 import kotlinx.coroutines.launch
 
 @Composable
-fun LolaLiveChatScreen(bridge: LolaChatBridge, modelLoader: AndroidModelLoader) {
+fun LolaLiveChatScreen(
+    bridge: LolaChatBridge,
+    modelLoader: AndroidModelLoader,
+    configRepo: ProviderConfigRepository,
+    secrets: SecretStore,
+    factory: ProviderFactory,
+) {
+    var showSettings by remember { mutableStateOf(false) }
+    if (showSettings) {
+        LolaProviderSettingsScreen(configRepo, secrets, factory) { showSettings = false }
+        return
+    }
     var prompt by remember { mutableStateOf("") }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var mode by remember { mutableStateOf(RoutingMode.AUTO) }
@@ -34,7 +50,11 @@ fun LolaLiveChatScreen(bridge: LolaChatBridge, modelLoader: AndroidModelLoader) 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("LOLA", style = MaterialTheme.typography.headlineMedium)
-            Text(mode.name, style = MaterialTheme.typography.labelMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(mode.name, style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { showSettings = true }) { Text("Provider") }
+            }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { modelPicker.launch(arrayOf("application/octet-stream", "application/*")) }) {

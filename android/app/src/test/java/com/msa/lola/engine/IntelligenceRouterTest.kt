@@ -21,7 +21,11 @@ class IntelligenceRouterTest {
     ) : AIProvider {
         override val isLocal = false
         override suspend fun health() = ProviderHealth(ready, if (ready) "ready" else "down")
-        override suspend fun generate(request: GenerateRequest) = GenerateResult(answer, id, false)
+        override suspend fun generate(request: GenerateRequest): GenerateResult {
+            // A non-ready provider fails on attempt (mirrors a real down provider).
+            if (!ready) throw IllegalStateException("down")
+            return GenerateResult(answer, id, false)
+        }
     }
 
     @Test fun autoFallsBackToFirstHealthyExternalWhenLocalUnavailable() = runTest {
@@ -37,7 +41,9 @@ class IntelligenceRouterTest {
 
     @Test fun localOnlyFailsClosedWhenLocalUnavailable() = runTest {
         val router = IntelligenceRouter(FakeLocal(false), listOf(FakeExternal("cloud", true, "remote")))
-        assertThrows(IllegalStateException::class.java) {
+        // P43: LOCAL_ONLY with local down is a controlled typed error (never a
+        // silent cloud fallback).
+        assertThrows(NoProviderAvailable::class.java) {
             kotlinx.coroutines.runBlocking { router.generate(GenerateRequest("hello"), RoutingMode.LOCAL_ONLY) }
         }
     }

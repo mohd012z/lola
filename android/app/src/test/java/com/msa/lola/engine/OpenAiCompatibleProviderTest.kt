@@ -39,11 +39,14 @@ class OpenAiCompatibleProviderTest {
             ExternalProviderConfig("cloud", "https://example.test/v1", "model", "super-secret"),
             ProviderTransport { _, _, _ -> HttpResponse(401, "bad key") },
         )
-        val ex = assertThrows(IllegalStateException::class.java) {
+        // P43: a 401 is a typed AuthenticationFailure (state AUTH_FAILED), and the
+        // message names the status, never the token.
+        val ex = assertThrows(AuthenticationFailure::class.java) {
             kotlinx.coroutines.runBlocking { provider.generate(GenerateRequest("hello")) }
         }
         assertFalse(ex.message.orEmpty().contains("super-secret"))
         assertTrue(ex.message.orEmpty().contains("401"))
+        assertEquals(ProviderState.AUTH_FAILED, provider.state)
     }
 
     @Test(expected = IllegalArgumentException::class)
