@@ -26,7 +26,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class CredentialAtRestInstrumentedTest {
 
-    private fun appFiles(): File = ApplicationProvider.getApplicationContext().filesDir
+    private fun appFiles(): File = ApplicationProvider.getApplicationContext<android.content.Context>().filesDir
 
     @Test fun real_keystore_token_round_trip_and_absent_from_disk() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()

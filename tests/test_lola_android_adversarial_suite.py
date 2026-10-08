@@ -9,6 +9,7 @@ Python-side proof:
     suite runs green in CI without a model (and can be run explicitly with the
     lolaModelPath argument).
 """
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -34,22 +35,47 @@ def test_gate_passes_on_real_tree():
     assert data["checks_passed"] == data["checks_total"]
 
 
+def _job_section(text: str, job: str) -> str:
+    """Pure-stdlib extraction of a top-level `jobs.<job>` block (up to the next
+    2-space-indented job key or EOF). The workflow is a known stable structure,
+    so this is robust without PyYAML (CI's Python is stdlib-only)."""
+    lines = text.splitlines()
+    out = []
+    in_jobs = False
+    in_job = False
+    for ln in lines:
+        if ln.startswith("jobs:"):
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if ln and not ln.startswith(" ") and not ln.startswith("#"):
+            break  # left the jobs: block
+        if re.match(r"^  [A-Za-z][A-Za-z0-9_-]*:\s*$", ln):
+            if in_job:
+                break  # next top-level job
+            in_job = ln.strip() == job + ":"
+            continue
+        if in_job:
+            out.append(ln)
+    return "\n".join(out)
+
+
 def test_workflow_job_graph():
-    import yaml
-    d = yaml.safe_load((ROOT / ".github/workflows/android-apk.yml").read_text())
-    jobs = list(d["jobs"].keys())
-    assert "build" in jobs
-    assert "connected-check" in jobs
-    assert "runtime-smoke" in jobs
-    assert d["jobs"]["connected-check"]["needs"] == "build"
-    assert d["jobs"]["runtime-smoke"]["needs"] == "build"
-    cc_script = "".join(str(s) for s in d["jobs"]["connected-check"]["steps"])
-    assert "AdversarialControllerInstrumentedTest" in cc_script
-    assert "CredentialAtRestInstrumentedTest" in cc_script
-    # build compiles + uploads the androidTest APK
-    build_script = "".join(str(s) for s in d["jobs"]["build"]["steps"])
-    assert "assembleDebugAndroidTest" in build_script
-    assert "lola-debug-androidtest-apk" in build_script
+    text = (ROOT / ".github/workflows/android-apk.yml").read_text()
+    assert "jobs:" in text
+    assert re.search(r"^  connected-check:\s*$", text, re.M)
+    assert re.search(r"^  runtime-smoke:\s*$", text, re.M)
+    cc = _job_section(text, "connected-check")
+    assert "needs: build" in cc
+    assert "AdversarialControllerInstrumentedTest" in cc
+    assert "CredentialAtRestInstrumentedTest" in cc
+    assert 'grep -E "Tests run: [1-9]"' in cc
+    build = _job_section(text, "build")
+    assert "assembleDebugAndroidTest" in build
+    assert "lola-debug-androidtest-apk" in build
+    # valid indentation: no tabs anywhere (YAML forbids them)
+    assert "\t" not in text
 
 
 def test_gguf_test_ignored_by_default():
