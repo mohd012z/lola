@@ -68,3 +68,57 @@ UNVERIFIED: insufficient evidence; never equate with missing.
 Original phases 1-11: Python, data, SQL, mathematics, ML, deep learning, NLP, LLMs, prompting, APIs and embeddings.
 Extensions 12-20: RAG, memory, agents, multimodal, compression, hybrid runtime, safety/evaluation, MLOps and autonomous improvement.
 Learning modules are engineering competencies, not proof of implemented LOLA features.
+
+## Hybrid Engineering + Data Science extension (v2, proposed)
+### Existing integration candidates (source search, not execution proof)
+- lola_agent_roles.py, lola_agent_routing.py, lola_agent_episode.py and lola_agent_consolidation.py indicate agent scaffolding.
+- lola_delta_memory.py, lola_agent_memory_refresh.py and lola_stale_memory_detector.py indicate memory-related modules.
+- Default-branch code search returned no pandas or duckdb matches; absence from search is not proof of missing dependencies.
+
+### Hybrid execution strategy
+- Deterministic: SQL, statistics, parsing, schema checks and numeric computation must run in bounded deterministic tools.
+- Statistical/ML: use classical algorithms for prediction, classification, anomaly detection and calibration when justified by data.
+- LLM: interpret intent, plan bounded operations, generate explanations and cite validated results; never be the source of numeric truth.
+- Multimodal: OCR/audio/image/video adapters must expose typed outputs, provenance and confidence/quality metadata.
+- Execution locations: local Android first when qualified; LAN only when available and authorized; remote cloud only after explicit network/data permission.
+- Routing objective: satisfy privacy, permission, compatibility, quality and resource constraints before minimizing latency, cost and energy. No route may bypass authority checks.
+
+### LDSE: LOLA Data Science Engine (logical subsystem)
+Keep Kernel_AI semantic authority and AURA execution authority. LDSE is a capability provider, not a second orchestrator.
+1. Ingestion: CSV/JSON/Excel/SQL/Parquet; enforce source identity, byte size, file type and schema.
+2. Quality: nulls, duplicates, impossible values, outliers, drift, leakage, unit/timezone errors.
+3. Transform: versioned SQL/dataframes, joins with cardinality checks, deterministic features.
+4. Analyze: descriptive stats, uncertainty, confidence intervals, hypothesis testing with assumptions recorded.
+5. Learn: sklearn-compatible baselines, train/validation/test splits, temporal/group leakage safeguards, calibrated metrics.
+6. Explain: charts and narratives generated from immutable computed outputs; include data lineage and calculation provenance.
+7. Persist: versioned artifacts, hashes, experiment metadata, TTL, access control and privacy rules.
+
+### Data Science acceptance tests
+- Known fixture with exact expected aggregations and missing-value handling.
+- Join-cardinality mismatch must fail with diagnostic evidence.
+- Training must never see held-out target data; time-series split respects chronology.
+- Every prediction records model version, dataset version, input schema and confidence/calibration status.
+- Chart numbers must match underlying query results.
+- Re-run on identical inputs/seed yields equivalent results within documented tolerances.
+- Poisoned source text cannot override tool permissions or write into trusted memory.
+
+### Failure modes and mitigations
+- Hallucinated computations -> deterministic calculation and independent validation.
+- Data leakage -> split-first pipeline and feature lineage.
+- Statistical overconfidence -> uncertainty intervals and assumption checks.
+- Context contamination -> source trust levels, provenance, expiry and contradiction handling.
+- Agent loops -> bounded budgets, idempotency, cancellation and checkpointing.
+- Mobile heat/RAM spikes -> admission control, device probes, throttling and cancellation.
+- Silent remote upload -> explicit opt-in, sensitive-data policy and audit record.
+- Benchmark gaming -> distinguish mock CI from device proof; retain failed runs.
+
+### Delivery slices
+H0: inventory existing agent/memory/data modules, dependency versions and test coverage.
+H1: introduce typed DataTask/DataArtifact contracts and deterministic CSV/JSON statistical fixture.
+H2: add schema validation, lineage, SQL/dataframe adapters and isolated execution.
+H3: implement reproducible ML evaluation with leakage tests.
+H4: wire LDSE through existing ExecutionCapsule and AURA provider contracts.
+H5: add source-backed RAG/memory retrieval and prompt-injection regression tests.
+H6: qualify hybrid routing on real Android/LAN/cloud hardware with privacy and thermal evidence.
+H7: expose benchmark dashboard and gated CI release.
+Do not merge or claim performance improvement until required tests and checks pass.
