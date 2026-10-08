@@ -2,9 +2,8 @@ package com.msa.lola.security
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,7 +63,10 @@ class CredentialAtRestInstrumentedTest {
         val cipher = KeystoreCipher(AndroidKeyStoreKeyProvider())
         val e1 = cipher.encrypt(token.toByteArray(Charsets.UTF_8))
         val e2 = cipher.encrypt(token.toByteArray(Charsets.UTF_8))
-        assertNotEquals("fresh IV per envelope: two encryptions must differ", e1.toList(), e2.toList())
+        assertTrue(
+            "fresh IV per envelope: two encryptions of the same token must differ",
+            !e1.contentEquals(e2)
+        )
         assertEquals(token, String(cipher.decrypt(e1), Charsets.UTF_8))
         assertEquals(token, String(cipher.decrypt(e2), Charsets.UTF_8))
 

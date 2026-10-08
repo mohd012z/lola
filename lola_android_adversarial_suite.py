@@ -58,7 +58,7 @@ def run_android_adversarial_suite_smoke(root: Path | None = None) -> dict:
     checks.append(("credential_real_keystore", "AndroidKeyStoreKeyProvider()" in cred))
     checks.append(("credential_token_absent_from_disk", "plaintext token must not appear in the secrets file" in cred))
     checks.append(("credential_walks_datastore", "walkForPlaintext(datastoreDir)" in cred))
-    checks.append(("credential_fresh_iv", "fresh IV per envelope: two encryptions must differ" in cred))
+    checks.append(("credential_fresh_iv", "fresh IV per envelope" in cred))
     checks.append(("credential_gcm_tamper", "CipherEnvelopeException" in cred and "corrupted" in cred))
     # 3. the model-dependent test is @Ignore'd (runs explicitly with lolaModelPath)
     checks.append(("gguf_test_ignored_by_default", "@Ignore" in gguf and "lolaModelPath" in gguf))

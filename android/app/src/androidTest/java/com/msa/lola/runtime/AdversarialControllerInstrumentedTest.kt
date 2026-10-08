@@ -20,7 +20,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
-import kotlin.concurrent.withLock
 
 /**
  * P48 (thread P19H) — the in-process adversarial tests that run in connectedCheck
@@ -98,7 +97,6 @@ class AdversarialControllerInstrumentedTest {
         val local = SlowLocal(150)
         val c = LolaRuntimeController(local, emptyList())
         val outcomes = ArrayDeque<String>()
-        val lock = Any()
         val n = 8
         val threads = (1..n).map {
             thread(start = false) {
@@ -109,7 +107,7 @@ class AdversarialControllerInstrumentedTest {
                 } catch (e: Cancelled) {
                     "CANCELLED"
                 }
-                withLock(lock) { outcomes.addLast(outcome) }
+                synchronized(outcomes) { outcomes.addLast(outcome) }
             }
         }
         threads.forEach { it.start() }
