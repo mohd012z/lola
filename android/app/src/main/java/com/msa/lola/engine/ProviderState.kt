@@ -71,9 +71,8 @@ enum class ProviderState {
  *   timeout → fall back local if AUTO · offline → local · 500 → limited retry ·
  *   cancel → stop.
  */
-sealed class ProviderFailure(message: String, kind: FailureKind, cause: Throwable? = null) :
+sealed class ProviderFailure(message: String, val kind: FailureKind, cause: Throwable? = null) :
     RuntimeException("$kind: $message", cause) {
-    abstract val kind: FailureKind
 }
 
 sealed class FailureKind {
