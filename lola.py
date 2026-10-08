@@ -332,6 +332,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P40 Android governing runtime controller gate (thread P19A; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md). Source-level gate over the Kotlin tree: com.msa.lola.runtime.LolaRuntimeController is the stable orchestration boundary between the UI and every provider — it OWNS the IntelligenceRouter (nothing else may construct it), exposes the P19C injection seam (registerProviders on a volatile, blank-id-rejected provider set), and tracks each request as an InferenceSession (requestId/mode/outcome, one heavyweight local generation at a time). MainActivity is a dumb host composing through the controller; LolaChatBridge talks to the controller, not a raw router. The Kotlin behavior is proven by the JVM unit tests in the Android APK CI job (no local Android SDK); this gate proves the governing layer is present and wired. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-credentials-smoke",
+        action="store_true",
+        help="Run the P41 Android secure provider credentials gate (thread P19B; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §3). Source-level gate over the Kotlin two-store split: security/KeystoreCipher (AES/GCM/NoPadding envelope — version||IV||ciphertext, fresh SecureRandom IV per encryption, fail-closed CipherEnvelopeException, key material behind the KeystoreKeyProvider seam) + security/SecretStore (per-provider token envelope, app-private file, LOLA-SECRETS-V1 magic, token never plaintext on disk) + data/ProviderConfigRepository (DataStore holds ONLY non-secret config: id/baseUrl/model/enabled — the token is never a DataStore key or field). JVM tests for all three run in the Android APK job (no local SDK); DataStore repository test is Robolectric. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -720,6 +725,15 @@ def main() -> int:
         from lola_android_runtime_controller import run_android_runtime_controller_smoke
 
         result = run_android_runtime_controller_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_credentials_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-credentials-smoke must run without target inputs.")
+        from lola_android_credentials import run_android_credentials_smoke
+
+        result = run_android_credentials_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
