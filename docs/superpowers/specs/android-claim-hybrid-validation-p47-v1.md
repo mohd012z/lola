@@ -131,7 +131,7 @@ surfaces `evidenceState` / `provenance` / `needsRecheck` as before.
 
 ## CI log
 
-- **Round 1** (head `???????`, PR #183): build + unit tests (incl. the 9 new
+- **Round 1** (head `2a03a08`, PR #183): build + unit tests (incl. the 9 new
   HybridSynthesizer tests + the 5 P10 router tests), Bot Health, Toolchain (P47
   smoke step), and the flaky emulator `runtime-smoke`.
 
