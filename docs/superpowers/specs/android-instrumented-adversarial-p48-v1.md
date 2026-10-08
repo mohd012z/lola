@@ -121,7 +121,7 @@ point of P19H.
 
 ## CI log
 
-- **Round 1** (head `???????`, PR #184): build (compile unit + androidTest,
+- **Round 1** (head `eef29cc`, PR #184): build (compile unit + androidTest,
   full unit suite), connected-check (the adversarial + credential-at-rest suites
   on the emulator), runtime-smoke (launch/relaunch, flaky), Bot Health, Python
   verification, Toolchain (P48 smoke step).
