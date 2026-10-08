@@ -82,8 +82,18 @@ triple-registration in `lola.py` / `toolchain-check.yml` / `lola_stack_verify.py
   `toolchain-check.yml` (both `on.push.paths` + `on.pull_request.paths` + compile list
   + smoke step); `lola_stack_verify.py` (`_MODULES` + `_android_provider_state_ok` +
   stages dict) → **63 modules / 31 stages**.
-- **Kotlin:** the 8 falsification tests + updated factory test run in the **Android APK**
-  CI job. No new production workflow (no observer update needed).
+- **Kotlin:** the 8 falsification tests + updated factory/engine tests run in the
+  **Android APK** CI job. No new production workflow (no observer update needed).
+- **CI result (final head `4d01cab`): all green** — Android APK (compile, 112+ unit
+  tests incl. the 8 P43 falsifications + the updated engine/provider tests, then
+  the emulator install/launch/relaunch smoke), Toolchain, Code Doctor all pass.
+  5 compile/test fixes landed during CI (each verified against the gate before push):
+  1. `ProviderFailure.kind` made a real `val` (not `abstract`); 2. import
+  `FailureKind` in the controller; 3. `CountingTransport` made `inner` (okJson scope)
+  + a suspend-aware `assertThrowsSuspend` (JUnit's `assertThrows` lambda is
+  non-suspend); 4. that helper on pure JDK `Class.isInstance` (Kotlin 2.0 has no
+  `KClass.isSubclassOf`); 5. 3 pre-existing engine tests updated to the new contract
+  (typed `NoProviderAvailable`/`AuthenticationFailure`, attempt-based selection).
 
 ## Honest boundaries (measured / estimated / stated)
 
