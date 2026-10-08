@@ -1,8 +1,7 @@
 package com.msa.lola.chat
 
-import com.msa.lola.engine.GenerateRequest
-import com.msa.lola.engine.IntelligenceRouter
 import com.msa.lola.engine.RoutingMode
+import com.msa.lola.runtime.LolaRuntimeController
 
 sealed interface ChatBridgeState {
     data object Idle : ChatBridgeState
@@ -12,16 +11,18 @@ sealed interface ChatBridgeState {
 }
 
 /**
- * Thin live transport bridge. It never fabricates a provider result.
- * Until the full Python cognitive runtime is ported/served to Android, generated
- * provider text is explicitly marked UNVERIFIED and is not presented as evidence.
+ * Thin live transport bridge over the P40 governing runtime controller. It
+ * never fabricates a provider result. Until the full Python cognitive runtime
+ * is ported/served to Android, generated provider text is explicitly marked
+ * UNVERIFIED and is not presented as evidence.
  */
-class LolaChatBridge(private val router: IntelligenceRouter) {
+class LolaChatBridge(private val controller: LolaRuntimeController) {
     suspend fun submit(prompt: String, mode: RoutingMode = RoutingMode.AUTO): ChatBridgeState {
         val clean = prompt.trim()
         if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a message.")
         return try {
-            val result = router.generate(GenerateRequest(prompt = clean), mode)
+            val answer = controller.submit(clean, mode)
+            val result = answer.result
             ChatBridgeState.Ready(
                 response = LolaResponseV1(
                     breadcrumb = TaskBreadcrumb("LOLA", "Live Chat", clean.take(72), "ANSWER"),
