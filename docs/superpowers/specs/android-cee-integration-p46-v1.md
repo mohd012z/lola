@@ -116,8 +116,20 @@ prompt the CEE can answer deterministically never touches GGUF or the cloud.
 
 ## CI log
 
-- **Round 1** (head `9213039`, PR #182): build + unit tests (incl. the 9 new CEE tests),
-  Bot Health, Toolchain (P46 smoke step), and the flaky emulator `runtime-smoke`.
+- **Round 1** (head `9213039`, PR #182): build FAIL — `CeeEngineTest >
+  applicable_prompt_returns_deterministic_evidenced_answer` at CeeEngineTest.kt:73
+  (`assertTrue(r1.text.contains("root-cause: breaker"))`). Cause: the engine's
+  causal trace ran with `abnormal = emptyMap()`, so nothing was ever observed
+  abnormal → the trace returned `UNKNOWN` and no `root-cause:` line was emitted.
+  Fix (head `6d22dd5`): the trace's abnormal observations are now the **neighbors
+  the prompt itself names** (`observedAbnormal` — `power` + "check breaker" →
+  `breaker` abnormal → `ROOT_CAUSE: breaker`). Deterministic, prompt-grounded, no
+  model, no randomness; a neighbor not named in the prompt stays normal (the
+  `no-CEE-unchanged` / fall-through tests still pass).
+- **Round 2 (FINAL GREEN)** (head `6d22dd5458f59759833e44524fc40072f54d8cf9`):
+  build PASS (compile + full unit-test suite, 139 tests incl. the 9 CEE tests),
+  runtime-smoke (emulator) PASS, Bot Health PASS, Python verification PASS,
+  Toolchain PASS (P46 smoke step). PR #182 MERGEABLE / CLEAN.
 
 ## Honest caveats
 
