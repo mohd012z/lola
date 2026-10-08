@@ -103,7 +103,7 @@ class LolaLifecycleCancellationTest {
 
     // submit() rethrows the typed Cancelled (the UI's catch renders Stopped), so
     // job.join() rethrows it — swallow the expected one here.
-    private fun kotlinx.coroutines.Job.joinCancelled() {
+    private suspend fun kotlinx.coroutines.Job.joinCancelled() {
         try { join() } catch (_: Cancelled) { /* expected — the generation was stopped */ }
     }
 
