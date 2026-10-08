@@ -101,10 +101,19 @@ class LolaLifecycleCancellationTest {
         assertFalse(Cancellation.NONE.cancelled)
     }
 
-    // submit() rethrows the typed Cancelled (the UI's catch renders Stopped), so
-    // job.join() rethrows it — swallow the expected one here.
-    private suspend fun kotlinx.coroutines.Job.joinCancelled() {
-        try { join() } catch (_: Cancelled) { /* expected — the generation was stopped */ }
+    // The submit() rethrows the typed Cancelled (the UI's catch renders Stopped).
+    // Inside a child coroutine a thrown exception propagates through
+    // coroutineScope even after join(), so the child itself must catch it.
+    private suspend fun kotlinx.coroutines.CoroutineScope.runSubmit(
+        c: LolaRuntimeController,
+        prompt: String,
+        mode: RoutingMode,
+    ) {
+        try {
+            c.submit(prompt, mode)
+        } catch (_: Cancelled) {
+            // expected — the generation was stopped; the session is CANCELLED
+        }
     }
 
     // ── §9 Concurrency: Stop mid-generation → transport aborted, CANCELLED ────
@@ -112,10 +121,10 @@ class LolaLifecycleCancellationTest {
         val cloud = Cloud()
         val c = LolaRuntimeController(Local(ready = false), listOf(cloud))
         coroutineScope {
-            val job = launch { c.submit("hi", RoutingMode.AUTO) }
+            val job = launch { runSubmit(c, "hi", RoutingMode.AUTO) }
             delay(10) // let the generation go in flight
             assertTrue("stop must find an in-flight session", c.stopCurrent())
-            job.joinCancelled()
+            job.join()
         }
         assertTrue("the transport must see the abort", cloud.aborts >= 1)
         val s = c.snapshot().last()
@@ -127,10 +136,10 @@ class LolaLifecycleCancellationTest {
         val cloud = Cloud()
         val c = LolaRuntimeController(Local(ready = false), listOf(cloud))
         coroutineScope {
-            val job = launch { c.submit("hi", RoutingMode.AUTO) }
+            val job = launch { runSubmit(c, "hi", RoutingMode.AUTO) }
             delay(10)
             c.stopCurrent()
-            job.joinCancelled()
+            job.join()
         }
         assertEquals(null, c.activeSession) // no stale active session
         assertFalse("a Stop with nothing in flight is a no-op", c.stopCurrent())
@@ -140,10 +149,10 @@ class LolaLifecycleCancellationTest {
         val cloud = Cloud(inFlightMs = 40)
         val c = LolaRuntimeController(Local(ready = false), listOf(cloud))
         coroutineScope {
-            val job = launch { c.submit("hi", RoutingMode.AUTO) }
+            val job = launch { runSubmit(c, "hi", RoutingMode.AUTO) }
             delay(10)
             c.cancelAll() // the screen-close/rotation path
-            job.joinCancelled()
+            job.join()
         }
         assertEquals(null, c.activeSession)
         assertEquals("CANCELLED", c.snapshot().last().outcome)
@@ -177,10 +186,10 @@ class LolaLifecycleCancellationTest {
         }
         val c2 = LolaRuntimeController(slowLocal)
         coroutineScope {
-            val job = launch { c2.submit("hi", RoutingMode.LOCAL_ONLY) }
+            val job = launch { runSubmit(c2, "hi", RoutingMode.LOCAL_ONLY) }
             delay(10)
             assertTrue(c2.stopCurrent())
-            job.joinCancelled()
+            job.join()
         }
         assertEquals("CANCELLED", c2.snapshot().last().outcome)
         assertEquals(null, c2.activeSession)
