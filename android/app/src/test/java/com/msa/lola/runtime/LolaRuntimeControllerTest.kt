@@ -122,7 +122,7 @@ class LolaRuntimeControllerTest {
     }
 
     @Test fun failed_generation_marks_session_failed_and_releases_slot() = runTest {
-        val cloud = FakeCloud(ok = false)
+        val cloud = FakeCloud(cloudOk = false)
         val c = LolaRuntimeController(FakeLocal(ready = false), listOf(cloud))
         try {
             c.submit("x", RoutingMode.LOCAL_ONLY)
