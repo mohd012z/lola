@@ -62,7 +62,23 @@ this is a cross-cutting **policy**, not a provider.
 - **Triple-registration:** `lola.py --privacy-classifier-smoke`;
   `toolchain-check.yml` (both path lists + compile + step); `lola_stack_verify.py`
   → **64 modules / 32 stages**.
-- **Kotlin:** the 9 classifier tests run in the **Android APK** CI job.
+## CI evidence (measured, 2026-10-08)
+
+- **Round 1 RED** — `compileDebugUnitTestKotlin`: `Unresolved reference 'answer'` — the
+  `Cloud` test fake's ctor param `answer` needed `val` to become a property (same
+  Kotlin ctor-param pitfall as P43's `up`). Fixed.
+- **Round 2 RED** — `device_path_is_sensitive` runtime failure: the original device-path
+  regex required a **trailing slash** after `/Users/<name>` and `/home/<name>` and the
+  `C:\Users\` literal was over-escaped. Rewrote with a lookahead
+  `(?=\\|\\s|$)` and correct `C:\\Users\\` escaping. Re-verified **27/27** classifier
+  prompts (all 8 rule categories + all normal prompts) against the exact on-disk regex
+  before the push.
+- **Round 3** — Android **build (compile + 100 unit tests) PASS**; the app launched and
+  was asserted alive on the emulator (no `FATAL EXCEPTION`). The emulator job's
+  teardown hit a known `adb shell input keyevent → Broken pipe (32)` / `adb emu kill`
+  exit-224 infrastructure flake (a race at shutdown, not an app failure) — **re-run of
+  the smoke job requested**.
+
 
 ## Honest boundaries (measured / estimated / stated)
 
