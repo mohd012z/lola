@@ -53,7 +53,7 @@ class LolaLifecycleCancellationTest {
         override suspend fun health() = ProviderHealth(up, "local")
         override suspend fun loadModel(path: String) = health()
         override suspend fun unload() { up = false }
-        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
             generates++
             if (cancellation.cancelled) { cancelledSeen = true; throw Cancelled("cancelled") }
             return GenerateResult("local:${request.prompt}", id, true)
@@ -68,7 +68,7 @@ class LolaLifecycleCancellationTest {
         var posts = 0
         var inFlightToken: Cancellation? = null
         override suspend fun health() = ProviderHealth(true, "up")
-        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
             posts++
             inFlightToken = cancellation
             cancellation.onDone { aborts++ }
@@ -163,7 +163,7 @@ class LolaLifecycleCancellationTest {
             override suspend fun health() = ProviderHealth(true, "up")
             override suspend fun loadModel(path: String) = health()
             override suspend fun unload() {}
-            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
                 delay(40)
                 if (cancellation.cancelled) throw Cancelled("cancelled")
                 return GenerateResult("slow:${request.prompt}", id, true)

@@ -23,7 +23,7 @@ class LolaRuntimeControllerTest {
         override suspend fun loadModel(path: String): ProviderHealth =
             if (path.endsWith(".gguf")) { ready = true; health() } else ProviderHealth(false, "not a gguf")
         override suspend fun unload() { ready = false }
-        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
             if (!ready) throw IllegalStateException("local not ready")
             generates++
             return GenerateResult(text = "local:${request.prompt}", provider = id, local = true)
@@ -36,7 +36,7 @@ class LolaRuntimeControllerTest {
         var calls = 0
         val up = cloudOk
         override suspend fun health(): ProviderHealth = ProviderHealth(up, "fake cloud $id")
-        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
             if (!up) throw IllegalStateException("cloud down")
             calls++
             return GenerateResult(text = "cloud:${request.prompt}", provider = id, local = false)
@@ -47,7 +47,7 @@ class LolaRuntimeControllerTest {
         override val id = ""
         override val isLocal = false
         override suspend fun health(): ProviderHealth = ProviderHealth(true, "blank id")
-        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult =
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult =
             GenerateResult(text = "x", provider = id, local = false)
     }
 

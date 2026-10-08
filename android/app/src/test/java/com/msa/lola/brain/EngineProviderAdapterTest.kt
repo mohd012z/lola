@@ -21,7 +21,7 @@ class EngineProviderAdapterTest {
         override val isLocal = false
         val up = ready
         override suspend fun health(): ProviderHealth = ProviderHealth(up, "fake")
-        override suspend fun generate(r: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult =
+        override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult =
             GenerateResult("ai:${r.prompt}", id, local = false)
     }
 

@@ -55,7 +55,7 @@ class GgufLocalEngine(
         else -> ProviderHealth(true, "GGUF model ready")
     }
 
-    override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
+    override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
         check(ready && modelPath != null) { "GGUF model is not ready" }
         // P45: a Stop pressed before the local engine starts is a clean cancel (no work).
         if (cancellation.cancelled) throw com.msa.lola.engine.Cancelled("generation cancelled")

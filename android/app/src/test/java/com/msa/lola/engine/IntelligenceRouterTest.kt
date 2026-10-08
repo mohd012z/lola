@@ -11,7 +11,7 @@ class IntelligenceRouterTest {
         override val id = "local"
         override val isLocal = true
         override suspend fun health() = ProviderHealth(ready, if (ready) "ready" else "offline")
-        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE) = GenerateResult("local", id, true)
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation) = GenerateResult("local", id, true)
         override suspend fun loadModel(path: String) = health()
         override suspend fun unload() = Unit
     }
@@ -23,7 +23,7 @@ class IntelligenceRouterTest {
     ) : AIProvider {
         override val isLocal = false
         override suspend fun health() = ProviderHealth(ready, if (ready) "ready" else "down")
-        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
             // A non-ready provider fails on attempt (mirrors a real down provider).
             if (!ready) throw IllegalStateException("down")
             return GenerateResult(answer, id, false)

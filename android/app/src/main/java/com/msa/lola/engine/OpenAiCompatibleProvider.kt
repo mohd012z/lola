@@ -130,7 +130,7 @@ class OpenAiCompatibleProvider(
         state = nextStateFor(id, state, kind)
     }
 
-    override suspend fun generate(request: GenerateRequest, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
+    override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
         require(request.prompt.isNotBlank()) { "Prompt must not be blank" }
         val messages = JSONArray()
         request.system?.takeIf { it.isNotBlank() }?.let {
