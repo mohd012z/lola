@@ -4,6 +4,7 @@ import com.msa.lola.engine.AIProvider
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.IntelligenceRouter
+import com.msa.lola.engine.FailureKind
 import com.msa.lola.engine.LocalEngine
 import com.msa.lola.engine.ProviderFailure
 import com.msa.lola.engine.RoutingMode
