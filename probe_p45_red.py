@@ -39,10 +39,10 @@ s = rd(eng)
 if not eng.exists():
     gaps.append("OpenAiCompatibleProvider.kt absent")
 else:
-    if "fun post(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation" not in s:
-        gaps.append("ProviderTransport lacks the token-bearing post(url, headers, body, Cancellation)")
-    if "Cancellation.NONE" not in s.split("fun interface ProviderTransport")[1][:400]:
-        gaps.append("ProviderTransport must keep a default token (existing fakes still compile)")
+    if "fun post4(" not in s or "cancellation: Cancellation" not in s:
+        gaps.append("ProviderTransport lacks the cancellation-aware post4(url, headers, body, Cancellation)")
+    if "): HttpResponse = post(url, headers, body)" not in s:
+        gaps.append("ProviderTransport.post4 must default to post (existing 3-arg fakes still compile)")
     if "cancellation.onDone" not in s or "connection.abort()" not in s:
         gaps.append("UrlConnectionTransport must abort the live connection on cancel")
     if "generate(request: GenerateRequest, cancellation: Cancellation" not in s:

@@ -30,11 +30,13 @@ that gap:
   That last property is what makes the stale-response case safe: a transport
   that registers its abort callback after the Stop has happened aborts itself
   before returning.
-- **Transport seam** — `ProviderTransport.post(url, headers, body, cancellation)`.
-  The `fun interface` keeps a default (`Cancellation.NONE`) so every existing
-  fake and call site compiles unchanged; the real `UrlConnectionTransport`
-  registers `connection.abort()` on the token and checks `cancelled` at each
-  I/O boundary, throwing `CancellationException` if a Stop won the race.
+- **Transport seam** — `ProviderTransport` gets a second member
+  `post4(url, headers, body, cancellation)`: the SAM stays the 3-arg `post`, so
+  every existing fake and lambda compiles unchanged; `post4`'s interface default
+  just calls `post` (a fake that doesn't model cancellation), while the real
+  `UrlConnectionTransport` overrides it — registering `connection.abort()` on the
+  token and checking `cancelled` at each I/O boundary, throwing
+  `CancellationException` if a Stop won the race. The provider calls `post4`.
 - **Provider mapping** — `OpenAiCompatibleProvider` maps
   `CancellationException` → the already-existing typed `Cancelled` failure.
   `nextStateFor(Cancelled) = from` (P43): a Stop does NOT move the provider's
@@ -65,7 +67,7 @@ that gap:
 |------|---|------|
 | `engine/Cancellation.kt` | **new** | the token (idempotent `cancel()`, `onDone`, `NONE`) |
 | `engine/AIProvider.kt` | changed | `generate(request, cancellation = Cancellation.NONE)` — default keeps callers source-compatible |
-| `engine/OpenAiCompatibleProvider.kt` | changed | token-bearing `ProviderTransport` (+ default), aborts the live connection, `CancellationException → Cancelled`, every `generate` override carries its own default |
+| `engine/OpenAiCompatibleProvider.kt` | changed | two-member `ProviderTransport` (3-arg SAM preserved + `post4` with the token; interface default → `post`), aborts the live connection, `CancellationException → Cancelled`, every `generate` override carries its own default |
 | `engine/GgufLocalEngine.kt` | changed | token-aware `generate` (cancel-before = clean cancel; cancel-after native = CANCELLED, not DONE) |
 | `engine/IntelligenceRouter.kt` | changed | threads the token; `Cancelled` propagates (no fail-over on Stop) |
 | `runtime/LolaRuntimeController.kt` | changed | per-request token, `stopCurrent()`, `cancelAll()`, `CANCELLED` outcome, identity-guarded active-session clearing |

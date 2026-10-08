@@ -36,11 +36,14 @@ TOKEN = """
 
 ENGINE = """
     package com.msa.lola.engine
-    fun interface ProviderTransport {
-        fun post(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation = Cancellation.NONE): HttpResponse
+    interface ProviderTransport {
+        fun post(url: String, headers: Map<String, String>, body: String): HttpResponse
+        fun post4(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation): HttpResponse = post(url, headers, body)
     }
     class UrlConnectionTransport : ProviderTransport {
-        override fun post(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation): HttpResponse {
+        override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse =
+            post4(url, headers, body, Cancellation.NONE)
+        override fun post4(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation): HttpResponse {
             val connection = URL(url).openConnection() as HttpURLConnection
             cancellation.onDone { runCatching { connection.abort() } }
             connection.abort()
@@ -49,8 +52,15 @@ ENGINE = """
     }
     class OpenAiCompatibleProvider : AIProvider {
         override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
-            val failure = try { transport.post("u", mapOf(), "b", cancellation) }
-            catch (e: CancellationException) { is CancellationException -> Cancelled("x"); throw Cancelled("x") }
+            try {
+                transport.post4("u", mapOf(), "b", cancellation)
+            } catch (e: Throwable) {
+                val failure = when (e) {
+                    is CancellationException -> Cancelled("x")
+                    else -> ServerFailure("x")
+                }
+                throw failure
+            }
             return GenerateResult("x", id, false)
         }
     }

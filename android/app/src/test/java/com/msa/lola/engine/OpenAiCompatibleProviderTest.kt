@@ -10,11 +10,13 @@ class OpenAiCompatibleProviderTest {
         var capturedUrl = ""
         var capturedHeaders = emptyMap<String, String>()
         var capturedBody = ""
-        val transport = ProviderTransport { url, headers, body ->
-            capturedUrl = url
-            capturedHeaders = headers
-            capturedBody = body
-            HttpResponse(200, """{"choices":[{"message":{"content":"answer"}}]}""")
+        val transport = object : ProviderTransport {
+            override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
+                capturedUrl = url
+                capturedHeaders = headers
+                capturedBody = body
+                return HttpResponse(200, """{"choices":[{"message":{"content":"answer"}}]}""")
+            }
         }
         val provider = OpenAiCompatibleProvider(
             ExternalProviderConfig("test-cloud", "https://example.test/v1", "model-x", "secret-test-key"),
@@ -37,7 +39,10 @@ class OpenAiCompatibleProviderTest {
     @Test fun providerErrorDoesNotLeakKey() = runTest {
         val provider = OpenAiCompatibleProvider(
             ExternalProviderConfig("cloud", "https://example.test/v1", "model", "super-secret"),
-            ProviderTransport { _, _, _ -> HttpResponse(401, "bad key") },
+            object : ProviderTransport {
+                override fun post(url: String, headers: Map<String, String>, body: String) =
+                    HttpResponse(401, "bad key")
+            },
         )
         // P43: a 401 is a typed AuthenticationFailure (state AUTH_FAILED), and the
         // message names the status, never the token.

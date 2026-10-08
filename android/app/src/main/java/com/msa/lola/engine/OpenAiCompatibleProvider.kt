@@ -27,16 +27,37 @@ data class ExternalProviderConfig(
 data class HttpResponse(val code: Int, val body: String)
 
 /**
- * P45 (thread P19E): a POST with a cancellation token. The default delegates to
- * the 3-arg overload so existing fakes and the brain adapter compile unchanged;
- * the real [UrlConnectionTransport] aborts the live connection when cancelled.
+ * P45 (thread P19E): cancellation-aware transport.
+ *
+ * The interface has TWO members so the SAM stays 3-arg — every existing fake
+ * (`ProviderTransport { url, headers, body -> ... }`) compiles unchanged:
+ *   - `post(url, headers, body)` — the SAM; a plain fake's answer.
+ *   - `post4(url, headers, body, cancellation)` — the cancellation-aware
+ *     entry point. The interface default just calls `post` (a fake that doesn't
+ *     model cancellation); the real [UrlConnectionTransport] overrides it and
+ *     aborts the live connection when the token is cancelled.
  */
-fun interface ProviderTransport {
-    fun post(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation = Cancellation.NONE): HttpResponse
+interface ProviderTransport {
+    fun post(url: String, headers: Map<String, String>, body: String): HttpResponse
+
+    fun post4(
+        url: String,
+        headers: Map<String, String>,
+        body: String,
+        cancellation: Cancellation,
+    ): HttpResponse = post(url, headers, body)
 }
 
 class UrlConnectionTransport : ProviderTransport {
-    override fun post(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation = Cancellation.NONE): HttpResponse {
+    override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse =
+        post4(url, headers, body, Cancellation.NONE)
+
+    override fun post4(
+        url: String,
+        headers: Map<String, String>,
+        body: String,
+        cancellation: Cancellation,
+    ): HttpResponse {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -123,7 +144,7 @@ class OpenAiCompatibleProvider(
 
         val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
         val response = try {
-            transport.post(
+            transport.post4(
                 endpoint,
                 mapOf(
                     "Authorization" to "Bearer " + config.apiKey,

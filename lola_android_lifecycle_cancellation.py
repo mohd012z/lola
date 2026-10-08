@@ -42,13 +42,13 @@ def run_android_lifecycle_cancellation_smoke(root: Path | None = None) -> dict:
     checks.append(("token_onDone_callback", "fun onDone(" in tok))
     checks.append(("token_no_android", "android." not in tok))
     # 2. transport aborts on cancel
-    checks.append(("transport_token_bearing", "fun post(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation" in eng))
-    checks.append(("transport_default_for_compat", "cancellation: Cancellation = Cancellation.NONE" in eng))
+    checks.append(("transport_token_bearing", "fun post4(" in eng and "cancellation: Cancellation" in eng))
+    checks.append(("transport_default_for_compat", "): HttpResponse = post(url, headers, body)" in eng))
     checks.append(("transport_aborts_connection", "connection.abort()" in eng))
     # 3. provider maps cancel to a typed failure
     checks.append(("provider_cancelled_typed", "is CancellationException -> Cancelled(" in eng))
     # 4. local engine takes the token
-    checks.append(("local_engine_token", "generate(request: GenerateRequest, cancellation: Cancellation)" in ggg))
+    checks.append(("local_engine_token", "generate(request: GenerateRequest, cancellation: Cancellation" in ggg))
     # 5. router threads + propagates
     checks.append(("router_token_param", "generate(request: GenerateRequest, mode: RoutingMode, cancellation: Cancellation" in rtr))
     checks.append(("router_passes_token", ".generate(request, cancellation)" in rtr))
