@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.net.SocketTimeoutException
+import kotlin.reflect.KClass
 
 /**
  * P43 — falsification suite (thread P19D, architecture §9). Each test asserts the
