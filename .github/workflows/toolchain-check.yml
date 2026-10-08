@@ -67,6 +67,7 @@ on:
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
+      - "lola_android_cee_integration.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -146,6 +147,7 @@ on:
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
+      - "lola_android_cee_integration.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -250,6 +252,7 @@ jobs:
             lola_android_provider_state.py \
             lola_android_privacy_classifier.py \
             lola_android_lifecycle_cancellation.py \
+            lola_android_cee_integration.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -322,6 +325,8 @@ jobs:
         run: python lola.py --privacy-classifier-smoke
       - name: "P45 Android lifecycle + cancellation gate (thread P19E: stop aborts the transport, session CANCELLED, no stale state, model-switch cancels the previous session)"
         run: python lola.py --android-lifecycle-cancellation-smoke
+      - name: "P46 Android CEE / LCF Runtime integration gate (thread P19F: the CEE is the FIRST local tier — CEE → GGUF → cloud only if all local unavailable; deterministic, fail-closed, sensitive never uploads)"
+        run: python lola.py --android-cee-integration-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test

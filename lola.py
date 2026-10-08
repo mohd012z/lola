@@ -357,6 +357,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P45 Android lifecycle + cancellation hardening gate (thread P19E; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §6/§9). Source-level gate over the request-lifecycle invariants: engine/Cancellation (a per-request token, plain JVM, no Android) + engine/ProviderTransport post(url, headers, body, Cancellation) with the real UrlConnectionTransport ABORTING the live connection on cancel (Stop reaches the socket) + OpenAiCompatibleProvider/GgufLocalEngine/IntelligenceRouter threading the token (a Stop propagates as a typed Cancelled, not a provider to fail over) + runtime/LolaRuntimeController owning stopCurrent()/cancelAll() with a per-request token and a CANCELLED session outcome + model/AndroidModelLoader cancelling the superseded session on model switch + chat Stop button + DisposableEffect cancelAll on screen dispose (no stale state). JVM falsification tests (stop aborts transport, CANCELLED outcome, stale-safe, cancelAll, model-switch cancels previous) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-cee-integration-smoke",
+        action="store_true",
+        help="Run the P46 Android CEE / LCF Runtime integration gate (thread P19F; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md — the THIRD local pillar: CEE → GGUF → cloud only if all local unavailable). Source-level gate over: cee/ (a PURE-JVM Kotlin port of the P17 CEE core — CognitiveStore + Blackboard + 5 deterministic operators, the causal tracer FAILS CLOSED on CYCLE/AMBIGUOUS/DEPTH_LIMIT, the 'no guess' invariant) + cee/CeeEngine (bridges the core into the LocalEngine contract: READY only when the store is non-empty, answers a prompt ONLY when it maps to validated store content, deterministic evidence-cited answer, never fabricates) + runtime/LolaRuntimeController treating CEE as the FIRST local tier (a pre-router LOCAL_ONLY fast path, present-but-empty by default — no CEE = P40-P45 behavior; a sensitive prompt answered by the CEE never reaches a cloud provider). JVM falsification tests run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -790,6 +795,15 @@ def main() -> int:
         from lola_android_lifecycle_cancellation import run_android_lifecycle_cancellation_smoke
 
         result = run_android_lifecycle_cancellation_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_cee_integration_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-cee-integration-smoke must run without target inputs.")
+        from lola_android_cee_integration import run_android_cee_integration_smoke
+
+        result = run_android_cee_integration_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
