@@ -50,7 +50,7 @@ class CredentialAtRestInstrumentedTest {
         )
         // …not in the DataStore file, and not anywhere under the app files dir.
         fun walkForPlaintext(dir: File): Boolean {
-            if (dir.isFile) return dir.readBytes().contains(token.toByteArray())
+            if (dir.isFile) return fileContains(dir.readBytes(), token.toByteArray())
             dir.listFiles()?.forEach { if (walkForPlaintext(it)) return true }
             return false
         }
@@ -81,5 +81,18 @@ class CredentialAtRestInstrumentedTest {
 
         store.delete("openai")
         assertEquals(null, store.get("openai"))
+    }
+
+    /** True if [haystack] contains [needle] as a contiguous subsequence. */
+    private fun fileContains(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty()) return true
+        if (needle.size > haystack.size) return false
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return true
+        }
+        return false
     }
 }
