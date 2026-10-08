@@ -101,6 +101,12 @@ class LolaLifecycleCancellationTest {
         assertFalse(Cancellation.NONE.cancelled)
     }
 
+    // submit() rethrows the typed Cancelled (the UI's catch renders Stopped), so
+    // job.join() rethrows it — swallow the expected one here.
+    private fun kotlinx.coroutines.Job.joinCancelled() {
+        try { join() } catch (_: Cancelled) { /* expected — the generation was stopped */ }
+    }
+
     // ── §9 Concurrency: Stop mid-generation → transport aborted, CANCELLED ────
     @Test fun stop_mid_generation_aborts_transport() = runTest {
         val cloud = Cloud()
@@ -109,7 +115,7 @@ class LolaLifecycleCancellationTest {
             val job = launch { c.submit("hi", RoutingMode.AUTO) }
             delay(10) // let the generation go in flight
             assertTrue("stop must find an in-flight session", c.stopCurrent())
-            job.join()
+            job.joinCancelled()
         }
         assertTrue("the transport must see the abort", cloud.aborts >= 1)
         val s = c.snapshot().last()
@@ -124,7 +130,7 @@ class LolaLifecycleCancellationTest {
             val job = launch { c.submit("hi", RoutingMode.AUTO) }
             delay(10)
             c.stopCurrent()
-            job.join()
+            job.joinCancelled()
         }
         assertEquals(null, c.activeSession) // no stale active session
         assertFalse("a Stop with nothing in flight is a no-op", c.stopCurrent())
@@ -137,7 +143,7 @@ class LolaLifecycleCancellationTest {
             val job = launch { c.submit("hi", RoutingMode.AUTO) }
             delay(10)
             c.cancelAll() // the screen-close/rotation path
-            job.join()
+            job.joinCancelled()
         }
         assertEquals(null, c.activeSession)
         assertEquals("CANCELLED", c.snapshot().last().outcome)
@@ -174,7 +180,7 @@ class LolaLifecycleCancellationTest {
             val job = launch { c2.submit("hi", RoutingMode.LOCAL_ONLY) }
             delay(10)
             assertTrue(c2.stopCurrent())
-            job.join()
+            job.joinCancelled()
         }
         assertEquals("CANCELLED", c2.snapshot().last().outcome)
         assertEquals(null, c2.activeSession)
