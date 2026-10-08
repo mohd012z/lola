@@ -57,6 +57,7 @@ _MODULES = (
     "lola_lcf_file",
     "lola_gguf_competition",
     "lola_android_runtime",
+    "lola_android_runtime_controller",
     "lola_decisive_experiment",
 )
 
@@ -283,6 +284,14 @@ def _android_runtime_ok() -> bool:
         return False
 
 
+def _android_runtime_controller_ok() -> bool:
+    try:
+        from lola_android_runtime_controller import run_android_runtime_controller_smoke
+        return bool(run_android_runtime_controller_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _decisive_experiment_ok() -> bool:
     try:
         from lola_decisive_experiment import run_decisive_smoke
@@ -320,6 +329,7 @@ def verify_merged_stack() -> dict:
         "lcf_file": _lcf_file_ok(),
         "gguf_competition": _gguf_competition_ok(),
         "android_runtime": _android_runtime_ok(),
+        "android_runtime_controller": _android_runtime_controller_ok(),
         "decisive_experiment": _decisive_experiment_ok(),
     }
     passed = all(modules.values()) and all(stages.values())

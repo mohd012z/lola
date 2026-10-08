@@ -327,6 +327,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P17 Android native runtime gate (thread §25 P17 / Phase D): the ON-DEVICE cognitive runtime. Loads a P16 .lcf, executes the P15 bytecode under the mobile envelope (only the skill segment is held), and routes honestly per the P18 S10 ownership + the device capability vector + dynamic state. The CEE is the L0 deterministic agent (runs on every device, 0 neural calls — 'structured knowledge + CEE performs useful cognition WITHOUT GGUF'); GGUF is the L5/L7 neural agent (routed via the adaptive ladder, not assumed): mid_phone cedes free_language to local GGUF (L5), weak_phone escalates to cloud (L7), thermal throttling / low battery block L5. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-runtime-controller-smoke",
+        action="store_true",
+        help="Run the P40 Android governing runtime controller gate (thread P19A; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md). Source-level gate over the Kotlin tree: com.msa.lola.runtime.LolaRuntimeController is the stable orchestration boundary between the UI and every provider — it OWNS the IntelligenceRouter (nothing else may construct it), exposes the P19C injection seam (registerProviders on a volatile, blank-id-rejected provider set), and tracks each request as an InferenceSession (requestId/mode/outcome, one heavyweight local generation at a time). MainActivity is a dumb host composing through the controller; LolaChatBridge talks to the controller, not a raw router. The Kotlin behavior is proven by the JVM unit tests in the Android APK CI job (no local Android SDK); this gate proves the governing layer is present and wired. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -706,6 +711,15 @@ def main() -> int:
         from lola_android_runtime import run_android_runtime_smoke
 
         result = run_android_runtime_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_runtime_controller_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-runtime-controller-smoke must run without target inputs.")
+        from lola_android_runtime_controller import run_android_runtime_controller_smoke
+
+        result = run_android_runtime_controller_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
