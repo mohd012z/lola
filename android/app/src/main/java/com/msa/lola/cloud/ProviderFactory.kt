@@ -46,8 +46,8 @@ class ProviderFactory(
      * id with no token is skipped.
      */
     fun build(configs: List<ProviderConfig>, tokens: Map<String, String>): List<AIProvider> =
-        configs.flatMap { c ->
-            val token = tokens[c.id] ?: return@flatMap null
-            listOfNotNull(create(c, token))
+        configs.mapNotNull { c ->
+            val token = tokens[c.id]
+            if (token != null) create(c, token) else null
         }
 }

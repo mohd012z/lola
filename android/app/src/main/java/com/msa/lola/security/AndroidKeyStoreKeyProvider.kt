@@ -38,7 +38,6 @@ class AndroidKeyStoreKeyProvider(
                 setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 setKeySize(256)
-                setKeySizeRange(256, 256)
             }.build()
             val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, keyStoreName)
             kg.init(spec)
