@@ -44,7 +44,7 @@ def run_android_lifecycle_cancellation_smoke(root: Path | None = None) -> dict:
     # 2. transport aborts on cancel
     checks.append(("transport_token_bearing", "fun post4(" in eng and "cancellation: Cancellation" in eng))
     checks.append(("transport_default_for_compat", "): HttpResponse = post(url, headers, body)" in eng))
-    checks.append(("transport_aborts_connection", "connection.abort()" in eng))
+    checks.append(("transport_aborts_connection", "cancellation.onDone" in eng and "connection.disconnect()" in eng))
     # 3. provider maps cancel to a typed failure
     checks.append(("provider_cancelled_typed", "is CancellationException -> Cancelled(" in eng))
     # 4. local engine takes the token

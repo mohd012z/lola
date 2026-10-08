@@ -31,12 +31,14 @@ that gap:
   that registers its abort callback after the Stop has happened aborts itself
   before returning.
 - **Transport seam** — `ProviderTransport` gets a second member
-  `post4(url, headers, body, cancellation)`: the SAM stays the 3-arg `post`, so
-  every existing fake and lambda compiles unchanged; `post4`'s interface default
-  just calls `post` (a fake that doesn't model cancellation), while the real
-  `UrlConnectionTransport` overrides it — registering `connection.abort()` on the
-  token and checking `cancelled` at each I/O boundary, throwing
-  `CancellationException` if a Stop won the race. The provider calls `post4`.
+  `post4(url, headers, body, cancellation)`: the 3-arg SAM is preserved (the
+  interface default for `post4` just calls `post`), so every existing fake and
+  lambda compiles unchanged. The real `UrlConnectionTransport` overrides `post4` —
+  registering a `connection.disconnect()` teardown on the token and checking
+  `cancelled` at each I/O boundary, throwing `CancellationException` if a Stop
+  won the race. (Android's `HttpURLConnection` has no `abort()` — a desktop-JDK
+  method absent from android.jar; `disconnect()` is the platform way to interrupt
+  an active request.) The provider calls `post4`.
 - **Provider mapping** — `OpenAiCompatibleProvider` maps
   `CancellationException` → the already-existing typed `Cancelled` failure.
   `nextStateFor(Cancelled) = from` (P43): a Stop does NOT move the provider's
@@ -67,7 +69,7 @@ that gap:
 |------|---|------|
 | `engine/Cancellation.kt` | **new** | the token (idempotent `cancel()`, `onDone`, `NONE`) |
 | `engine/AIProvider.kt` | changed | `generate(request, cancellation = Cancellation.NONE)` — default keeps callers source-compatible |
-| `engine/OpenAiCompatibleProvider.kt` | changed | two-member `ProviderTransport` (3-arg SAM preserved + `post4` with the token; interface default → `post`), aborts the live connection, `CancellationException → Cancelled`, every `generate` override carries its own default |
+| `engine/OpenAiCompatibleProvider.kt` | changed | two-member `ProviderTransport` (3-arg SAM preserved + `post4` with the token; interface default → `post`), tears down the live connection on cancel (`disconnect()` — Android's `HttpURLConnection` has no `abort()`), `CancellationException → Cancelled` |
 | `engine/GgufLocalEngine.kt` | changed | token-aware `generate` (cancel-before = clean cancel; cancel-after native = CANCELLED, not DONE) |
 | `engine/IntelligenceRouter.kt` | changed | threads the token; `Cancelled` propagates (no fail-over on Stop) |
 | `runtime/LolaRuntimeController.kt` | changed | per-request token, `stopCurrent()`, `cancelAll()`, `CANCELLED` outcome, identity-guarded active-session clearing |
@@ -109,3 +111,18 @@ physical-device territory).
   token-aware signature (defaults added so every existing call site compiles).
 - Robolectric API verified against the actual 4.14.1 `shadows-framework` jar
   (`registerInputStream(Uri, InputStream)`), not guessed.
+
+## CI evidence (measured, 2026-10-08)
+
+- **Round 1 RED** — `compileDebugKotlin`: `An overriding function is not allowed
+  to specify default values for its parameters` — the bulk fix had added
+  `= Cancellation.NONE` to `override` functions; Kotlin allows defaults only on
+  the interface declaration. Stripped from all 13 overrides; kept on the two
+  interface declarations (`AIProvider.generate`, `IntelligenceRouter.generate`).
+- **Round 2 RED** — `Unresolved reference 'abort'` on `connection.abort()`:
+  Android's `java.net.HttpURLConnection` has no `abort()` (desktop-JDK method
+  absent from android.jar). Replaced with `connection.disconnect()` — the
+  platform way to interrupt an active request (also terminates the in-flight
+  request on Android). The JVM test observes the *token's* onDone hook firing
+  (transport aborted), so the proof is method-agnostic.
+- **Round 3** — pending (this spec's push).

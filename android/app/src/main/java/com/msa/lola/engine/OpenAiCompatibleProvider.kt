@@ -66,11 +66,12 @@ class UrlConnectionTransport : ProviderTransport {
             connection.doOutput = true
             headers.forEach(connection::setRequestProperty)
 
-            // P45: a Stop reaches the socket. The callback aborts the live
-            // connection from the cancelling thread; if the token is already
-            // cancelled (a late registration), abort before any I/O.
-            cancellation.onDone { runCatching { connection.abort() } }
-            if (cancellation.cancelled) connection.abort()
+            // P45: a Stop reaches the socket. Android's java.net.HttpURLConnection
+            // has no abort() (a desktop-JDK method absent from android.jar) — the
+            // platform way to interrupt an active request is disconnect(), which
+            // on Android also terminates the in-flight request.
+            cancellation.onDone { runCatching { connection.disconnect() } }
+            if (cancellation.cancelled) connection.disconnect()
 
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             if (cancellation.cancelled) throw CancellationException("cancelled before response")

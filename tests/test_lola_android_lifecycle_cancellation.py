@@ -45,8 +45,8 @@ ENGINE = """
             post4(url, headers, body, Cancellation.NONE)
         override fun post4(url: String, headers: Map<String, String>, body: String, cancellation: Cancellation): HttpResponse {
             val connection = URL(url).openConnection() as HttpURLConnection
-            cancellation.onDone { runCatching { connection.abort() } }
-            connection.abort()
+            cancellation.onDone { runCatching { connection.disconnect() } }
+            connection.disconnect()
             return HttpResponse(200, "")
         }
     }
@@ -182,7 +182,10 @@ def test_no_token_fails(tmp_path):
 def test_no_transport_abort_fails(tmp_path):
     root = _synthetic_root(tmp_path)
     p = root / "android/app/src/main/java/com/msa/lola/engine/OpenAiCompatibleProvider.kt"
-    p.write_text(p.read_text().replace("connection.abort()", "connection.disconnect()"), encoding="utf-8")
+    # remove the cancellation-aware teardown (the onDone hook) — the gate must fail
+    s = p.read_text()
+    s = s.replace("cancellation.onDone { runCatching { connection.disconnect() } }\n", "")
+    p.write_text(s, encoding="utf-8")
     r = run_android_lifecycle_cancellation_smoke(root)
     assert not r["passed"]
     assert any(c["check"] == "transport_aborts_connection" and not c["ok"] for c in r["checks"])

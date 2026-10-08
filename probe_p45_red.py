@@ -43,8 +43,8 @@ else:
         gaps.append("ProviderTransport lacks the cancellation-aware post4(url, headers, body, Cancellation)")
     if "): HttpResponse = post(url, headers, body)" not in s:
         gaps.append("ProviderTransport.post4 must default to post (existing 3-arg fakes still compile)")
-    if "cancellation.onDone" not in s or "connection.abort()" not in s:
-        gaps.append("UrlConnectionTransport must abort the live connection on cancel")
+    if "cancellation.onDone" not in s or "connection.disconnect()" not in s:
+        gaps.append("UrlConnectionTransport must tear down the live connection on cancel")
     if "generate(request: GenerateRequest, cancellation: Cancellation" not in s:
         gaps.append("OpenAiCompatibleProvider.generate must take a Cancellation token")
     if "Cancelled(" not in s:
