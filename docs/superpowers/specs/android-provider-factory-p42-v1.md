@@ -53,8 +53,16 @@ triple-registration in `lola.py` / `toolchain-check.yml` / `lola_stack_verify.py
   `toolchain-check.yml` (both `on.push.paths` + `on.pull_request.paths` + compile list +
   smoke step); `lola_stack_verify.py` (`_MODULES` + `_android_provider_factory_ok` +
   stages dict) → **62 modules / 30 stages**.
-- **Kotlin (16→ more JVM tests) + Robolectric + emulator:** run in the **Android APK**
+- **Kotlin (JVM + Robolectric) + real-device emulator:** run in the **Android APK**
   CI job (`android/**` path). No new production workflow (no observer update needed).
+- **CI result (final head `eeb7898`): all green** — Android APK (compile, 90+ JVM
+  unit tests incl. the P42 transport-seam chat answer, injected-provider-serves-
+  when-local-down, adapter, Robolectric Keystore round-trip, DataStore), plus the
+  **emulator install/launch/relaunch smoke** — which proves the full composition
+  root (real `AndroidKeyStore` + `DataStore` + `lifecycleScope` injection in
+  `MainActivity`) boots on a real device with no crash/ANR. 3 compile fixes
+  landed during CI (imports + `mapNotNull` + deprecated `setKeySizeRange`), each
+  verified against the gate before push.
 
 ## Honest boundaries (measured / estimated / stated)
 
