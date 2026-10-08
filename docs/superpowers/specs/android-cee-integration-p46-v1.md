@@ -114,7 +114,7 @@ prompt the CEE can answer deterministically never touches GGUF or the cloud.
 
 ## CI log
 
-- **Round 1** (head `???, PR #181): build + unit tests (incl. the 9 new CEE tests),
+- **Round 1** (head `9213039`, PR #182): build + unit tests (incl. the 9 new CEE tests),
   Bot Health, Toolchain (P46 smoke step), and the flaky emulator `runtime-smoke`.
 
 ## Honest caveats
