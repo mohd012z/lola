@@ -73,16 +73,15 @@ this is a cross-cutting **policy**, not a provider.
   `(?=\\|\\s|$)` and correct `C:\\Users\\` escaping. Re-verified **27/27** classifier
   prompts (all 8 rule categories + all normal prompts) against the exact on-disk regex
   before the push.
-- **Round 3** — Android **build (compile + 100 unit tests) PASS**; the app launched and
-  was asserted alive on the emulator (no `FATAL EXCEPTION`). Two separate
-  **emulator-infrastructure flakes** (both on the `runtime-smoke` job only, never on
-  build) — not app regressions:
+- **Round 3 (FINAL GREEN)** — on head `e81c940`: **build (compile + 100 unit tests incl.
+  the 9 classifier tests) PASS**, **emulator runtime-smoke PASS** (app launched,
+  asserted alive, relaunched, no `FATAL EXCEPTION`/`ANR`), **Toolchain check PASS
+  (P44 gate in CI)**. The two earlier emulator failures on `34971d5`/`4e7ad71` were
+  both `runtime-smoke`-only infrastructure flakes, never on build:
   - teardown race: `adb shell input keyevent 82 → Broken pipe (32)` / `adb emu kill`
     exit-224 (emulator had already booted + the app was already asserted alive).
   - boot timeout: the `adb getprop sys.boot_completed` poll returned exit 1 repeatedly
     (the emulator did not finish booting on a slow runner).
-  - **re-run of the smoke job requested**; the deterministic proof (unit tests + regex
-    verification + source gate) is independent of the emulator.
 
 
 ## Honest boundaries (measured / estimated / stated)
