@@ -65,8 +65,8 @@ class PrivacyClassifier(
             PrivacyRule(
                 "device-path",
                 Pattern.compile(
-                    "(/storage/emulated/\\d+/|/data/data/[\\w./]+|/Users/[^\\s]+/|" +
-                        "C:\\\\\\\\Users\\\\|/home/[^\\s]+/|/System/[A-Za-z]+)",
+                    "(/storage/emulated/\\d+/|/data/data/[\\w./]+|/Users/[^\\s]+(?=\\\\|\\\\s|$)|" +
+                        "C:\\\\Users\\\\|/home/[^\\s]+(?=\\\\|\\\\s|$)|/System/[A-Za-z]+)",
                 ),
             ),
             // local DB contents
