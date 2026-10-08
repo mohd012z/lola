@@ -60,6 +60,7 @@ _MODULES = (
     "lola_android_runtime_controller",
     "lola_android_credentials",
     "lola_android_provider_factory",
+    "lola_android_provider_state",
     "lola_decisive_experiment",
 )
 
@@ -310,6 +311,14 @@ def _android_provider_factory_ok() -> bool:
         return False
 
 
+def _android_provider_state_ok() -> bool:
+    try:
+        from lola_android_provider_state import run_android_provider_state_smoke
+        return bool(run_android_provider_state_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _decisive_experiment_ok() -> bool:
     try:
         from lola_decisive_experiment import run_decisive_smoke
@@ -350,6 +359,7 @@ def verify_merged_stack() -> dict:
         "android_runtime_controller": _android_runtime_controller_ok(),
         "android_credentials": _android_credentials_ok(),
         "android_provider_factory": _android_provider_factory_ok(),
+        "android_provider_state": _android_provider_state_ok(),
         "decisive_experiment": _decisive_experiment_ok(),
     }
     passed = all(modules.values()) and all(stages.values())

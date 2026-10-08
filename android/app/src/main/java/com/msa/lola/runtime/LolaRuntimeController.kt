@@ -5,6 +5,7 @@ import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.IntelligenceRouter
 import com.msa.lola.engine.LocalEngine
+import com.msa.lola.engine.ProviderFailure
 import com.msa.lola.engine.RoutingMode
 import java.util.UUID
 
@@ -114,6 +115,17 @@ class LolaRuntimeController(
             outcome = "DONE"
             provider = result.provider
             return RuntimeAnswer(session, result)
+        } catch (e: ProviderFailure) {
+            // P43 (thread P19D): a typed provider failure. The outcome is the
+            // failure KIND (not a bare "FAILED") so the UI can distinguish
+            // AUTH_FAILED / RATE_LIMITED / TIMEOUT / ... The exception is
+            // rethrown so the caller still sees the typed failure. NoProvider
+            // (local down, nothing to fall back to) keeps the P40 "FAILED" form.
+            outcome = when (e.kind) {
+                FailureKind.NoProvider -> "FAILED"
+                else -> "FAILED_${e.kind}"
+            }
+            throw e
         } finally {
             if (mode == RoutingMode.LOCAL_ONLY && activeHeavy === session) activeHeavy = null
             if (session.isRunning) session.finish(now(), outcome, provider)

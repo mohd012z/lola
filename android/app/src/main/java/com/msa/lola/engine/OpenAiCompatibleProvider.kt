@@ -2,8 +2,12 @@ package com.msa.lola.engine
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 
 data class ExternalProviderConfig(
     val id: String,
@@ -44,6 +48,20 @@ class UrlConnectionTransport : ProviderTransport {
     }
 }
 
+/**
+ * P43 — stateful OpenAI-compatible provider (thread P19D).
+ *
+ * Replaces the boolean `health()` lie (a merely-configured provider reported
+ * `ready=true`) with a real [ProviderState] machine:
+ *   - starts CONFIGURED (config + token present, never yet verified)
+ *   - becomes READY only after a real successful round-trip
+ *   - 200 → AUTHENTICATED then READY; 401/403 → AUTH_FAILED; 429 → RATE_LIMITED;
+ *     bad JSON / shape → MISCONFIGURED; timeout / network / 5xx → the transient state.
+ *
+ * `generate()` never crashes with a raw `check()`/`error()` — it throws a typed
+ * [ProviderFailure] and transitions [state] first, so the router policy can act
+ * on the KIND (architecture §4).
+ */
 class OpenAiCompatibleProvider(
     private val config: ExternalProviderConfig,
     private val transport: ProviderTransport = UrlConnectionTransport(),
@@ -51,8 +69,30 @@ class OpenAiCompatibleProvider(
     override val id: String = config.id
     override val isLocal: Boolean = false
 
+    @Volatile
+    var state: ProviderState = ProviderState.CONFIGURED
+        private set
+
     override suspend fun health(): ProviderHealth =
-        ProviderHealth(true, "External provider configured")
+        ProviderHealth(state.isReady, "state=${state.name}${healthDetail()}")
+
+    private fun healthDetail(): String = when (state) {
+        ProviderState.CONFIGURED -> " (configured, not yet verified)"
+        ProviderState.READY -> ""
+        ProviderState.AUTHENTICATED -> " (authenticated, not yet served)"
+        ProviderState.AUTH_FAILED -> " — check token"
+        ProviderState.MISCONFIGURED -> " — bad base URL or response format"
+        ProviderState.TIMEOUT -> " — last call timed out"
+        ProviderState.NETWORK_UNAVAILABLE -> " — no network"
+        ProviderState.RATE_LIMITED -> " — rate limited"
+        ProviderState.SERVER_ERROR -> " — upstream error"
+        else -> ""
+    }
+
+    /** Transition [state] for a failure KIND (the router uses the same mapping). */
+    fun transition(kind: FailureKind) {
+        state = nextStateFor(id, state, kind)
+    }
 
     override suspend fun generate(request: GenerateRequest): GenerateResult {
         require(request.prompt.isNotBlank()) { "Prompt must not be blank" }
@@ -67,25 +107,64 @@ class OpenAiCompatibleProvider(
             .put("stream", false)
 
         val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
-        val response = transport.post(
-            endpoint,
-            mapOf(
-                "Authorization" to "Bearer " + config.apiKey,
-                "Content-Type" to "application/json",
-            ),
-            payload.toString(),
-        )
-        check(response.code in 200..299) {
-            "External provider request failed with HTTP " + response.code
+        val response = try {
+            transport.post(
+                endpoint,
+                mapOf(
+                    "Authorization" to "Bearer " + config.apiKey,
+                    "Content-Type" to "application/json",
+                ),
+                payload.toString(),
+            )
+        } catch (e: Throwable) {
+            val failure = when (e) {
+                is ProviderFailure -> e
+                is SocketTimeoutException -> Timeout("provider timed out", e)
+                is ConnectException -> NetworkUnavailable("provider unreachable", e)
+                is UnknownHostException -> NetworkUnavailable("provider host unknown", e)
+                is IOException -> ServerFailure("provider io error", e)
+                else -> classifyProviderFailure(e)
+            }
+            transition(failure.kind)
+            throw failure
         }
-        val root = JSONObject(response.body)
+
+        val failure: ProviderFailure? = when {
+            response.code in 200..299 -> null
+            response.code == 401 || response.code == 403 ->
+                AuthenticationFailure("provider auth failed (HTTP ${response.code})")
+            response.code == 429 -> RateLimited("provider rate limited (HTTP 429)")
+            response.code in 400..499 ->
+                AuthenticationFailure("provider rejected request (HTTP ${response.code})")
+            else -> ServerFailure("provider error (HTTP ${response.code})")
+        }
+        if (failure != null) {
+            transition(failure.kind)
+            throw failure
+        }
+
+        // 200: auth succeeded. A full successful parse below advances to READY.
+        state = ProviderState.AUTHENTICATED
+        val root = try {
+            JSONObject(response.body)
+        } catch (e: Exception) {
+            transition(FailureKind.InvalidResponse)
+            throw InvalidResponse("provider returned invalid JSON", e)
+        }
         val choices = root.optJSONArray("choices")
-            ?: error("External provider response missing choices")
-        check(choices.length() > 0) { "External provider returned no choices" }
+            ?: run { transition(FailureKind.InvalidResponse); throw InvalidResponse("response missing choices") }
+        if (choices.length() == 0) {
+            transition(FailureKind.InvalidResponse)
+            throw InvalidResponse("response has no choices")
+        }
         val message = choices.getJSONObject(0).optJSONObject("message")
-            ?: error("External provider response missing message")
+            ?: run { transition(FailureKind.InvalidResponse); throw InvalidResponse("response missing message") }
         val text = message.optString("content").trim()
-        check(text.isNotEmpty()) { "External provider returned empty content" }
+        if (text.isEmpty()) {
+            transition(FailureKind.InvalidResponse)
+            throw InvalidResponse("response has empty content")
+        }
+        state = ProviderState.READY
         return GenerateResult(text, id, false)
     }
 }

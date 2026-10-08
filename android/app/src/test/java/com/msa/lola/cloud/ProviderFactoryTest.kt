@@ -1,6 +1,8 @@
 package com.msa.lola.cloud
 
 import com.msa.lola.data.ProviderConfig
+import com.msa.lola.engine.AuthenticationFailure
+import com.msa.lola.engine.FailureKind
 import com.msa.lola.engine.HttpResponse
 import com.msa.lola.engine.IntelligenceRouter
 import com.msa.lola.engine.LocalEngine
@@ -76,9 +78,10 @@ class ProviderFactoryTest {
         val p = ProviderFactory(FakeTransport(code = 401)).create(ProviderConfig("a", "https://x", "m", true), "bad")!!
         val err = runBlocking {
             try { p.generate(com.msa.lola.engine.GenerateRequest(prompt = "hi")); null }
-            catch (e: IllegalStateException) { e }
+            catch (e: AuthenticationFailure) { e }
         }
-        assertNotNull("a 401 should surface as a typed failure, not a silent answer", err)
+        assertNotNull("a 401 should surface as a typed AuthenticationFailure, not a silent answer", err)
+        assertEquals(FailureKind.AuthenticationFailure, err!!.kind)
     }
 
     /** The P19C end-to-end proof: a factory-built provider injected into the router
