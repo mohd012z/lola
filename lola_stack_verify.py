@@ -64,6 +64,7 @@ _MODULES = (
     "lola_android_privacy_classifier",
     "lola_android_lifecycle_cancellation",
     "lola_android_cee_integration",
+    "lola_android_claim_hybrid_validation",
     "lola_decisive_experiment",
 )
 
@@ -346,6 +347,14 @@ def _cee_integration_ok() -> bool:
         return False
 
 
+def _claim_hybrid_validation_ok() -> bool:
+    try:
+        from lola_android_claim_hybrid_validation import run_android_claim_hybrid_validation_smoke
+        return bool(run_android_claim_hybrid_validation_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _decisive_experiment_ok() -> bool:
     try:
         from lola_decisive_experiment import run_decisive_smoke
@@ -390,6 +399,7 @@ def verify_merged_stack() -> dict:
         "privacy_classifier": _privacy_classifier_ok(),
         "lifecycle_cancellation": _lifecycle_cancellation_ok(),
         "cee_integration": _cee_integration_ok(),
+        "claim_hybrid_validation": _claim_hybrid_validation_ok(),
         "decisive_experiment": _decisive_experiment_ok(),
     }
     passed = all(modules.values()) and all(stages.values())

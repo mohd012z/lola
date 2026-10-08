@@ -36,7 +36,9 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
                         state = result.evidenceState,
                         evidenceIds = result.provenance,
                         needsRecheck = result.needsRecheck,
-                        quarantined = result.evidenceState == "CONTRADICTION",
+                        // P47: a partial (claim-level) contradiction quarantines too.
+                        quarantined = result.evidenceState == "CONTRADICTION" ||
+                            result.evidenceState == "CONTRADICTION_PARTIAL",
                     ),
                     safeFlow = "Live provider: ${result.provider}\nProvenance: ${result.provenance.joinToString(", ")}\nEvidence state: ${result.evidenceState}",
                 ),

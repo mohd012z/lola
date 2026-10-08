@@ -21,7 +21,10 @@ enum class RoutingMode { LOCAL_ONLY, AUTO, HYBRID }
  *    provider). We move to the next provider on failure; if all fail, a typed
  *    error — never a raw `check()`/`error()` crash.
  *  - HYBRID: local is the source of truth (must be ready); external is advisory,
- *    and an advisory failure degrades to single-source (no crash).
+ *    and an advisory failure degrades to single-source (no crash). P47 (thread
+ *    P19G): the [HybridSynthesizer] validates at CLAIM level — per-claim
+ *    provenance, a partial-contradiction state, and the P10 "never silently
+ *    choose" invariant (kept byte-for-byte on the single-claim path).
  *
  * [pickExternal] returns providers that are NOT in a terminal-config state
  * (UNCONFIGURED / DISABLED / MISCONFIGURED) — i.e. worth attempting, including
