@@ -58,7 +58,7 @@ class SecretStore(
         tmp.bufferedWriter().use { w ->
             w.write(FILE_MAGIC)
             w.newLine()
-            store.forEach { (id, env) ->
+            for ((id, env) in store) {
                 w.write(URLEncoder.encode(id, "UTF-8"))
                 w.write(' ')
                 w.write(Base64.getEncoder().encodeToString(env))

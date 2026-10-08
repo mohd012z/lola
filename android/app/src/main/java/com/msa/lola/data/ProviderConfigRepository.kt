@@ -38,9 +38,9 @@ class ProviderConfigRepository(private val context: Context) {
 
     /** All configured provider ids. */
     val ids: Flow<List<String>> = context.providerDataStore.data.map { p ->
-        p.keys.filter { it.name.startsWith("provider.") && it.name.endsWith(".id") }
-            .map { p[key(it.name)] }
-            .filterNotNull()
+        p.entries
+            .filter { it.key.name.startsWith("provider.") && it.key.name.endsWith(".id") }
+            .mapNotNull { it.value as? String }
     }
 
     suspend fun save(config: ProviderConfig) {
