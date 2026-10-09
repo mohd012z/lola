@@ -125,6 +125,67 @@ point of P19H.
   full unit suite), connected-check (the adversarial + credential-at-rest suites
   on the emulator), runtime-smoke (launch/relaunch, flaky), Bot Health, Python
   verification, Toolchain (P48 smoke step).
+- **Round 2** (head `7cf70d6`): connected-check = `INSTRUMENTATION_FAILED`.
+  Root cause: `am instrument` was invoked with the **test class** as the
+  instrumentation component; it needs the **runner**
+  (`com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner`) and the test
+  class via `-e class`. Fixed both instrument lines.
+- **Round 3** (head `af21a45`): still `INSTRUMENTATION_FAILED` — the app process
+  **ANR'd during startup** under instrumentation (`failed to complete startup` →
+  `bg anr` → killed → `Process crashed`); the unchanged, known-good runtime-smoke
+  failed the same run (`adb exit 224`). This is the unaccelerated (swiftshader)
+  x86_64 emulator being too slow / a contended runner — an infra signature, not
+  a test defect. Re-run on a fresh runner.
+- **Round 4** (head `afd33b7`): added `cmd package compile -m speed` for app +
+  test dex (a cold instrumented process was dex2oat'ing under the ~20s
+  process-startup ANR window) and **removed the `pm clear`** (the suites are
+  self-contained and self-cleaning; clearing made the app cold and a killed
+  first-launch then re-dexopted into the ANR window). Emulator still flaky
+  (device offline) on this runner.
+- **Round 5** (head `aee8aa0`): the emulator came back healthy — **the suite
+  actually ran** and P19H did its job, surfacing three real defects:
+  1. `KeystoreCipher` (PRODUCTION, P19B latent): used the bare `IvParameterSpec`;
+     the JVM `AES/GCM/NoPadding` cipher tolerates it but the **real Android
+     Keystore cipher rejects it** (`Only GCMParameterSpec supported`). P19B was
+     only unit-tested with `InMemoryKeyProvider`, so the on-device token-save
+     path never ran. → `GCMParameterSpec` for the real-Keystore decrypt path.
+  2. `rapid_fire` (my assertion): `assertEquals(n, rejected)` but `1 done + n-1
+     rejected`; fixed to `n - 1`.
+  3. `stop` (slow-emulator race): a fixed `sleep(120)` was racy (the worker
+     thread may not have reached the synchronized block that sets
+     `activeSession` by 120ms → `stopCurrent()` saw nothing). → poll for an
+     in-flight session before stopping.
+- **Round 6** (head `887cefc`): adversarial suite **`OK (4 tests)`** (both test
+  fixes confirmed on-device). The credential suite surfaced the SECOND half of
+  the Android Keystore GCM contract: on **encrypt** the keystore-backed cipher
+  rejects a caller-provided IV (`Caller-provided IV not permitted`) — the store
+  must generate the IV (freshness) and you read it back with `cipher.iv()`.
+  → `KeystoreKeyProvider.keystoreBacked` flag (default false; `true` on
+  `AndroidKeyStoreKeyProvider`); `KeystoreCipher` dispatches on it: keystore
+  encrypt → `init(m,k)` w/o IV then store `cipher.iv` (guarded 12-byte,
+  `GeneralSecurityException` fallback); keystore decrypt → `GCMParameterSpec`;
+  JVM → `GCMParameterSpec` both modes (byte-identical P19B envelope). Also:
+  connected-check now **retries instrument up to 6×** with `adb wait-for-device`
+  (these runners drop to `device offline` mid-job).
+- **Round 7** (head `ade6a27`): **BOTH suites pass on the emulator** —
+  `OK (4 tests)` adversarial, `OK (1 test)` credential (keystore GCM fix
+  confirmed on-device, round-trips through the REAL non-exportable Keystore key,
+  plaintext absent from disk). The job still exited 1 from two grep
+  assumptions that only hold when a suite fails: the assertion-message
+  diagnostic grep (now `|| true`) and a negated `Process crashed` grep that
+  false-tripped on a *historical* cold-start crash line from an earlier,
+  recovered retry attempt (removed; the authoritative assertion is
+  `grep -q "OK ("` on each log). **Final: all 7 checks pass, MERGEABLE/CLEAN.**
+
+## Real defects P19H caught (the point of the instrumented suite)
+
+- **P19B token-save was broken on-device** and shipped green on JVM: the
+  `KeystoreCipher` used a cipher `init` the real Android Keystore rejects on
+  both axes (spec type + caller-provided IV on encrypt). The `InMemoryKeyProvider`
+  unit tests masked it because the JVM `AES/GCM/NoPadding` cipher is lenient.
+  Only an on-device `am instrument` run against the real `AndroidKeyStoreKeyProvider`
+  surfaced it. Fixed + locked by the `credential` instrumented test (the
+  credential round-trip through the real key is now a CI assertion).
 
 ## Honest caveats
 
