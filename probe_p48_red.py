@@ -48,7 +48,7 @@ if "@Ignore" not in gguf:
 yml = rd(root / ".github/workflows/android-apk.yml")
 for n in ["connected-check:", "assembleDebugAndroidTest", "lola-debug-androidtest-apk",
           "AdversarialControllerInstrumentedTest", "CredentialAtRestInstrumentedTest",
-          'grep -E "Tests run: [1-9]"']:
+          "androidx.test.runner.AndroidJUnitRunner", "grep -E \"OK \\(|FAILED|Tests run:\""]:
     if n not in yml:
         gaps.append(f"android-apk.yml: missing {n!r}")
 

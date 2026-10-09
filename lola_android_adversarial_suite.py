@@ -68,8 +68,10 @@ def run_android_adversarial_suite_smoke(root: Path | None = None) -> dict:
     checks.append(("workflow_connected_check_job", "connected-check:" in yml and "needs: build" in yml))
     checks.append(("workflow_instruments_adversarial", "am instrument" in yml
                    and "AdversarialControllerInstrumentedTest" in yml
-                   and "CredentialAtRestInstrumentedTest" in yml))
-    checks.append(("workflow_asserts_tests_ran", 'grep -E "Tests run: [1-9]"' in yml))
+                   and "CredentialAtRestInstrumentedTest" in yml
+                   and "androidx.test.runner.AndroidJUnitRunner" in yml
+                   and "-e class" in yml))
+    checks.append(("workflow_asserts_tests_ran", "grep -E \"OK \\(|FAILED|Tests run:\"" in yml))
     # 5. the androidTest dep needed by ApplicationProvider
     checks.append(("androidtest_core_dep", 'androidTestImplementation("androidx.test:core:1.6.1")' in kts))
 

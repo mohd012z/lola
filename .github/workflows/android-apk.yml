@@ -92,10 +92,10 @@ jobs:
             adb install -r "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
             adb shell pm clear com.msa.lola
             adb logcat -c
-            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.runtime.AdversarialControllerInstrumentedTest 2>&1 | tee /tmp/instr-adversarial.txt; tail -40 /tmp/instr-adversarial.txt
+            adb shell am instrument -w -e class com.msa.lola.runtime.AdversarialControllerInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee /tmp/instr-adversarial.txt; tail -40 /tmp/instr-adversarial.txt
             adb logcat -d | grep -E "AndroidRuntime|InstrumentationRegistry|com.msa.lola" | tail -80
             adb logcat -c
-            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.security.CredentialAtRestInstrumentedTest 2>&1 | tee /tmp/instr-credential.txt; tail -40 /tmp/instr-credential.txt
+            adb shell am instrument -w -e class com.msa.lola.security.CredentialAtRestInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee /tmp/instr-credential.txt; tail -40 /tmp/instr-credential.txt
             adb logcat -d | grep -E "AndroidRuntime|InstrumentationRegistry|com.msa.lola" | tail -80
             grep -E "OK \(|FAILED|Tests run:" /tmp/instr-adversarial.txt /tmp/instr-credential.txt
             grep -E "exactly one heavyweight|no stale active session|never more than one local in flight|session outcome is CANCELLED|sensitive prompt never reaches the cloud|real keystore|plaintext token must not appear|fresh IV per envelope|GCM envelope" /tmp/instr-adversarial.txt /tmp/instr-credential.txt

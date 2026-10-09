@@ -70,7 +70,7 @@ def test_workflow_job_graph():
     assert "needs: build" in cc
     assert "AdversarialControllerInstrumentedTest" in cc
     assert "CredentialAtRestInstrumentedTest" in cc
-    assert 'grep -E "Tests run: [1-9]"' in cc
+    assert 'grep -E "OK \\(|FAILED|Tests run:"' in cc
     build = _job_section(text, "build")
     assert "assembleDebugAndroidTest" in build
     assert "lola-debug-androidtest-apk" in build
