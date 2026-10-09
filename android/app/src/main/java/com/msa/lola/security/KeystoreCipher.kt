@@ -31,7 +31,16 @@ fun interface CipherFactory {
 
 class KeystoreCipher(
     private val keyProvider: KeystoreKeyProvider,
-    private val cipherFactory: CipherFactory = CipherFactory { m, k, s -> Cipher.getInstance("AES/GCM/NoPadding").apply { init(m, k, s) } },
+    private val cipherFactory: CipherFactory = CipherFactory { m, k, s ->
+        Cipher.getInstance("AES/GCM/NoPadding").apply {
+            // P48: the REAL Android Keystore AES-GCM cipher requires
+            // GCMParameterSpec (the JVM one tolerates the bare IvParameterSpec,
+            // which is why P19B's JVM unit tests passed but the on-device
+            // instrumented test threw "Only GCMParameterSpec supported"). Same
+            // envelope bytes (version || iv || ciphertext+tag) either way.
+            init(m, k, javax.crypto.spec.GCMParameterSpec(GCM_TAG_BITS, s.iv))
+        }
+    },
     private val random: SecureRandom = SecureRandom(),
 ) {
     companion object {

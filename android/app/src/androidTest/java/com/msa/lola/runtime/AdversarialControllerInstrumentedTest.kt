@@ -118,7 +118,7 @@ class AdversarialControllerInstrumentedTest {
         val rejected = outcomes.count { it == "REJECTED_LOCAL_HEAVY" }
         assertEquals("every rapid-fire submit ended DONE or REJECTED, got $outcomes", n, done + rejected)
         assertEquals("one submit served local, the rest rejected", 1, done)
-        assertEquals(n, rejected)
+        assertEquals("the other n-1 rapid-fire submits were rejected", n - 1, rejected)
         assertTrue("no stale active session after the storm", c.activeSession == null)
     }
 
@@ -133,7 +133,16 @@ class AdversarialControllerInstrumentedTest {
             }
         }
         t.start()
-        SystemClock.sleep(120) // mid-generation
+        // P48: the worker thread may not have REACHED the synchronized block
+        // (which sets activeSession) by a fixed sleep on the slow CI emulator —
+        // poll for an in-flight session instead, so stopCurrent() is called
+        // while the 400ms generation is genuinely mid-flight.
+        var inFlight = false
+        for (i in 0 until 500) {
+            if (c.activeSession != null) { inFlight = true; break }
+            SystemClock.sleep(2)
+        }
+        assertTrue("a session went in-flight before the stop", inFlight)
         assertTrue("stopCurrent found an in-flight session", c.stopCurrent())
         t.join()
         val finished = c.snapshot().firstOrNull { it.outcome == "CANCELLED" }
