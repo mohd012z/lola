@@ -91,6 +91,14 @@ jobs:
             adb install -r "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
             adb install -r "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
             adb shell pm clear com.msa.lola
+            # pre-warm: boot the app once as a foreground process (dexopt,
+            # DataStore init, first-start scans) so the instrumentation target
+            # process completes startup fast — on the slow unaccelerated CI
+            # emulator a cold instrumented startup can hit the background-process
+            # startup ANR ("failed to complete startup" -> Process crashed).
+            adb shell am start -W -n com.msa.lola/.MainActivity
+            sleep 15
+            adb shell am force-stop com.msa.lola
             adb logcat -c
             adb shell am instrument -w -e class com.msa.lola.runtime.AdversarialControllerInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee /tmp/instr-adversarial.txt; tail -40 /tmp/instr-adversarial.txt
             adb logcat -d | grep -E "AndroidRuntime|InstrumentationRegistry|com.msa.lola" | tail -80
