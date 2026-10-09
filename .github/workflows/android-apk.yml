@@ -92,11 +92,9 @@ jobs:
             adb install -r "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
             adb install -r "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
             adb shell pm clear com.msa.lola
-            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.runtime.AdversarialControllerInstrumentedTest \
-              > /tmp/instr-adversarial.txt
+            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.runtime.AdversarialControllerInstrumentedTest > /tmp/instr-adversarial.txt
             cat /tmp/instr-adversarial.txt
-            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.security.CredentialAtRestInstrumentedTest \
-              > /tmp/instr-credential.txt
+            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.security.CredentialAtRestInstrumentedTest > /tmp/instr-credential.txt
             cat /tmp/instr-credential.txt
             grep -E "Tests run: [1-9]" /tmp/instr-adversarial.txt
             grep -E "Tests run: [1-9]" /tmp/instr-credential.txt
