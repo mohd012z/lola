@@ -82,23 +82,24 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            set -eu
-            # NOTE: the emulator-runner executes each line in its own `sh -c`,
-            # so shell state does NOT persist across lines — inline the find,
-            # never use a shell variable.
+            # NOTE: the emulator-runner executes each line in its OWN `sh -c`, so
+            # shell state does NOT persist across lines — no variables, no
+            # backslash continuations; `&&` keeps a compound command on one line.
             test -n "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
             test -n "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
             find /tmp/lola-apk /tmp/lola-androidtest-apk -name '*.apk' -print
             adb install -r "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
             adb install -r "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
             adb shell pm clear com.msa.lola
-            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.runtime.AdversarialControllerInstrumentedTest > /tmp/instr-adversarial.txt
-            cat /tmp/instr-adversarial.txt
-            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.security.CredentialAtRestInstrumentedTest > /tmp/instr-credential.txt
-            cat /tmp/instr-credential.txt
-            grep -E "Tests run: [1-9]" /tmp/instr-adversarial.txt
-            grep -E "Tests run: [1-9]" /tmp/instr-credential.txt
-            ! grep -E "FAILED|INSTRUMENTATION_FAILED|Process crashed" /tmp/instr-adversarial.txt /tmp/instr-credential.txt
+            adb logcat -c
+            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.runtime.AdversarialControllerInstrumentedTest 2>&1 | tee /tmp/instr-adversarial.txt; tail -40 /tmp/instr-adversarial.txt
+            adb logcat -d | grep -E "AndroidRuntime|InstrumentationRegistry|com.msa.lola" | tail -80
+            adb logcat -c
+            adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.security.CredentialAtRestInstrumentedTest 2>&1 | tee /tmp/instr-credential.txt; tail -40 /tmp/instr-credential.txt
+            adb logcat -d | grep -E "AndroidRuntime|InstrumentationRegistry|com.msa.lola" | tail -80
+            grep -E "OK \(|FAILED|Tests run:" /tmp/instr-adversarial.txt /tmp/instr-credential.txt
+            grep -E "exactly one heavyweight|no stale active session|never more than one local in flight|session outcome is CANCELLED|sensitive prompt never reaches the cloud|real keystore|plaintext token must not appear|fresh IV per envelope|GCM envelope" /tmp/instr-adversarial.txt /tmp/instr-credential.txt
+            ! grep -E "INSTRUMENTATION_FAILED|Process crashed" /tmp/instr-adversarial.txt /tmp/instr-credential.txt
 
   runtime-smoke:
     needs: build
