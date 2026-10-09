@@ -83,16 +83,14 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             set -eu
-            # locate both APKs (the androidTest artifact carries a **/ glob, so
-            # the layout can vary — find by name, not a hardcoded path)
-            APP_APK=$(find /tmp/lola-apk -name "app-debug.apk" | head -1)
-            TEST_APK=$(find /tmp/lola-androidtest-apk -name "*androidTest*.apk" | head -1)
-            echo "app apk:    $APP_APK"
-            echo "test apk:   $TEST_APK"
-            test -n "$APP_APK"
-            test -n "$TEST_APK"
-            adb install -r "$APP_APK"
-            adb install -r "$TEST_APK"
+            # NOTE: the emulator-runner executes each line in its own `sh -c`,
+            # so shell state does NOT persist across lines — inline the find,
+            # never use a shell variable.
+            test -n "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
+            test -n "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
+            find /tmp/lola-apk /tmp/lola-androidtest-apk -name '*.apk' -print
+            adb install -r "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
+            adb install -r "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
             adb shell pm clear com.msa.lola
             adb shell am instrument -w -r com.msa.lola.test/com.msa.lola.runtime.AdversarialControllerInstrumentedTest \
               > /tmp/instr-adversarial.txt
