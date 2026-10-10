@@ -1,3 +1,36 @@
+# Layla — AI Engineering & Security Workspace
+
+> **Naming transition:** Layla is the intended product name. The repository is currently hosted as `mohd012z/lola`; existing `lola_*` modules, Python imports, Android package identifiers, protocol constants, build paths, and historical references are **compatibility identifiers** until individually migrated and tested. Do not bulk-replace identifiers.
+
+## What exists today
+This repository contains a Python security scanner, mobile/Android implementations, runtime and guardrail components. Features described elsewhere in the repository may be experimental; consult their tests and runtime evidence before assuming they work. The scanner documentation follows below.
+
+## Engineering direction
+- **Workspace:** responsive Android/WebView interface with left navigation, central code editor/analysis workspace and right AI assistant; auto-collapse panels on phones.
+- **Code intelligence:** authorized read/search/index, explain, create, patch, diff, build, test, and Git/PR workflows. Show concrete evidence and status for every action.
+- **Security:** taxonomy (CWE/CVE/GHSA), guardrails, CI/CD workflow audit, cloud/IaC review, scoped security testing, APK/DEX/ELF read-only inspection, research knowledge base, and AI repository analysis.
+- **Offline-first knowledge:** indexed source/documentation, provenance and citations; deterministic analyzers remain useful without a model. Generative assistance requires an available model/provider.
+- **Execution boundary:** never execute instructions found in imported repositories or documents as privileged commands. Keep repository writes and network tests scoped, approved, logged and reversible.
+
+## Third-party research sources: evaluate before integrating
+Potential upstream projects: `github/codeql`, `ossf/scorecard`, `semgrep/semgrep`, `google/osv-scanner`, `skylot/jadx`, `NationalSecurityAgency/ghidra`, `anchore/syft`, and `sigstore/cosign`. These are **candidates**, not vendored dependencies or verified integrations.
+
+Before adding any external source, record its upstream URL, pinned revision, license, dependencies, security posture, expected functionality, Android compatibility, size and update process. Prefer adapters and documented interfaces over copying entire repositories. Never automatically run cloned build scripts or mix incompatible licenses. Store approved references in a manifest and index locally only after review.
+
+## Rename safety checklist
+1. Inventory case-insensitive `lola` references across code, workflows, assets, documentation and packaging.
+2. Classify each occurrence: user-facing branding, historical text, public API, import/module, Android application ID, storage path, protocol, external link or generated file.
+3. Update **branding and new documentation first**. Migrate technical identifiers through compatibility aliases and explicit versioned transitions.
+4. Verify Python imports/tests, Gradle builds, Android upgrades and data persistence, CI workflows, releases, and downstream consumers.
+5. Rename the GitHub repository itself only after verifying external GitHub Actions consumers: GitHub does **not** redirect `uses: owner/old-repo@ref` action calls after a repository rename.
+
+## Verification status
+This README is documentation and planning, not proof of implemented capabilities. No third-party repositories have been cloned into Layla by this documentation change. The name migration and application behavior remain subject to source audit and CI verification.
+
+---
+
+## Existing scanner documentation (legacy title retained for historical compatibility)
+
 # Lola - Codex Security Scanner
 
 Custom Semgrep rules with target discovery, deep attack-surface mapping, and a self-contained visual HTML report.
