@@ -31,6 +31,12 @@ jobs:
         run: gradle :app:testDebugUnitTest --stacktrace
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
+      - name: Build debug androidTest APK (P19H instrumentation)
+        run: gradle :app:assembleDebugAndroidTest --stacktrace
+      - name: Locate the androidTest APK
+        run: |
+          find app/build/outputs/apk -name "*androidTest*.apk" -print
+          ls -la app/build/outputs/apk/androidTest/debug/
       - name: Verify APK package structure
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -48,6 +54,69 @@ jobs:
           name: lola-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-androidtest-apk
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  connected-check:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lola-debug-apk
+          path: /tmp/lola-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: lola-debug-androidtest-apk
+          path: /tmp/lola-androidtest-apk
+      - name: "P19H instrumentation adversarial suite (real Keystore + device timing; no model, no network)"
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            # NOTE: the emulator-runner executes each line in its OWN `sh -c`, so
+            # shell state does NOT persist across lines — no variables, no
+            # backslash continuations; `;`/`&&` keep a compound on ONE line.
+            test -n "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
+            test -n "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
+            find /tmp/lola-apk /tmp/lola-androidtest-apk -name '*.apk' -print
+            adb install -r "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
+            adb install -r "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
+            # Pre-compile the app AND test dex on THIS unaccelerated x86_64
+            # emulator (a cold instrumented process would otherwise dex2oat under
+            # the ~20s process-startup ANR window -> "failed to complete startup"
+            # -> Process crashed). No `pm clear`: the suites are self-contained
+            # and self-cleaning (credential test deletes its token; adversarial
+            # uses in-memory fakes), so the DataStore/secrets start clean anyway.
+            adb shell cmd package compile -m speed com.msa.lola
+            adb shell cmd package compile -m speed com.msa.lola.test
+            adb logcat -c
+            adb shell am instrument -w -e class com.msa.lola.runtime.AdversarialControllerInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee /tmp/instr-adversarial.txt; tail -40 /tmp/instr-adversarial.txt
+            for i in 1 2 3 4 5 6; do ! grep -q "OK (" /tmp/instr-adversarial.txt && adb logcat -c && sleep 3 && adb wait-for-device && adb shell am instrument -w -e class com.msa.lola.runtime.AdversarialControllerInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee -a /tmp/instr-adversarial.txt; grep -q "OK (" /tmp/instr-adversarial.txt && break; echo "instrument attempt $i (adversarial) not OK — device may be flaking, retrying in 15s"; sleep 15; done; tail -40 /tmp/instr-adversarial.txt
+            adb logcat -d | grep -E "AndroidRuntime: E|InstrumentationRegistry|FAILED|at com.msa.lola" | tail -60
+            adb logcat -c
+            adb shell am instrument -w -e class com.msa.lola.security.CredentialAtRestInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee /tmp/instr-credential.txt; tail -40 /tmp/instr-credential.txt
+            for i in 1 2 3 4 5 6; do ! grep -q "OK (" /tmp/instr-credential.txt && adb logcat -c && sleep 3 && adb wait-for-device && adb shell am instrument -w -e class com.msa.lola.security.CredentialAtRestInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee -a /tmp/instr-credential.txt; grep -q "OK (" /tmp/instr-credential.txt && break; echo "instrument attempt $i (credential) not OK — device may be flaking, retrying in 15s"; sleep 15; done; tail -40 /tmp/instr-credential.txt
+            adb logcat -d | grep -E "AndroidRuntime: E|InstrumentationRegistry|FAILED|at com.msa.lola" | tail -60
+            grep -E "OK \(|FAILED|Tests run:" /tmp/instr-adversarial.txt /tmp/instr-credential.txt
+            # diagnostic only: PRINT any assertion-failure messages if present;
+            # a clean run has none, so `|| true` (no match must not fail the job)
+            grep -E "exactly one heavyweight|no stale active session|never more than one local in flight|session outcome is CANCELLED|sensitive prompt never reaches the cloud|real keystore|plaintext token must not appear|fresh IV per envelope|GCM envelope" /tmp/instr-adversarial.txt /tmp/instr-credential.txt || true
+            # Authoritative success assertion: the LAST instrument attempt in
+            # each file reported OK. (A negated "Process crashed" grep would
+            # false-trip on a historical cold-start crash line from an EARLIER
+            # retry attempt that was subsequently recovered — the retry loop's
+            # purpose.)
+            grep -q "OK (" /tmp/instr-adversarial.txt
+            grep -q "OK (" /tmp/instr-credential.txt
 
   runtime-smoke:
     needs: build

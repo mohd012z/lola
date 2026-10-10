@@ -23,6 +23,10 @@ class AndroidKeyStoreKeyProvider(
     private val keyStoreName: String = "AndroidKeyStore",
     private val alias: String = KeystoreCipher.KEY_ALIAS,
 ) : KeystoreKeyProvider {
+    // P48: the cipher init contract differs for keys in the real KeyStore
+    // (caller-provided IV not permitted on encrypt) — see KeystoreCipher.
+    override val keystoreBacked: Boolean = true
+
     @Volatile
     private var cached: SecretKey? = null
 
