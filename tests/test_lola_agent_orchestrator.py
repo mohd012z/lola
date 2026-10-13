@@ -15,7 +15,7 @@ class AgentOrchestratorTests(unittest.TestCase):
             self.assertEqual(result.results, (4, 8))
             self.assertEqual(result.completed, 2)
             self.assertFalse(result.stopped)
-            self.assertEqual(len(store.history("session")), 4)
+            self.assertEqual(len(store.history("session")), 5)
 
     def test_denied_tool_stops_remaining_steps(self):
         with SessionStore() as store:
@@ -29,7 +29,7 @@ class AgentOrchestratorTests(unittest.TestCase):
             self.assertTrue(result.stopped)
             self.assertEqual(result.error, "ToolPermissionDenied")
             self.assertEqual(called, [])
-            self.assertEqual([event.metadata["status"] for event in store.history("s")], ["started", "failed"])
+            self.assertEqual([event.content for event in store.history("s")], ["tool.started", "tool.failed", "agent.failed"])
 
     def test_step_budget_enforced_before_execution(self):
         with SessionStore() as store:
