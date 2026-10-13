@@ -5,6 +5,7 @@ All execution is synchronous and governed by the registered tool permissions.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from threading import Event
 from typing import Any, Mapping, Sequence
 
 from lola_tool_registry import ToolRegistry
@@ -42,6 +43,7 @@ class AgentOrchestrator:
         steps: Sequence[AgentStep],
         *,
         permissions: frozenset[str] = frozenset(),
+        cancel: Event | None = None,
     ) -> AgentOutcome:
         if not isinstance(session_id, str) or not session_id.strip():
             raise ValueError("session_id must be nonempty")
@@ -57,6 +59,9 @@ class AgentOrchestrator:
             events.append(event)
             self.store.append(session_id, "event", kind, provenance="runtime:event", metadata=event.as_dict())
         for index, step in enumerate(steps):
+            if cancel is not None and cancel.is_set():
+                emit("agent.cancelled", {"completed": len(results)})
+                return AgentOutcome(session_id, len(results), tuple(results), True, "Cancelled", tuple(events))
             if not isinstance(step, AgentStep):
                 raise TypeError(f"Invalid step at index {index}")
             emit("tool.started", {"step": index + 1, "tool": step.tool})
@@ -68,5 +73,8 @@ class AgentOrchestrator:
                 return AgentOutcome(session_id, len(results), tuple(results), True, type(exc).__name__, tuple(events))
             results.append(result)
             emit("tool.completed", {"step": index + 1, "tool": step.tool})
+        if cancel is not None and cancel.is_set():
+            emit("agent.cancelled", {"completed": len(results)})
+            return AgentOutcome(session_id, len(results), tuple(results), True, "Cancelled", tuple(events))
         emit("agent.completed", {"completed": len(results)})
         return AgentOutcome(session_id, len(results), tuple(results), False, None, tuple(events))
