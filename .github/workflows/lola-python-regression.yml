@@ -1,0 +1,34 @@
+name: LOLA P0-P3 Python Regression
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lola_*.py'
+      - 'tests/test_lola_*.py'
+      - '.github/workflows/lola-python-regression.yml'
+  pull_request:
+    paths:
+      - 'lola_*.py'
+      - 'tests/test_lola_*.py'
+      - '.github/workflows/lola-python-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile Python modules and tests
+        run: python -m compileall -q lola_*.py tests
+      - name: Run P0-P3 regression suites
+        run: |
+          python -m unittest discover -s tests -p 'test_conversation_runtime_contract.py' -v
+          python -m unittest discover -s tests -p 'test_lola_*.py' -v
