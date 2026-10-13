@@ -9,6 +9,7 @@ from typing import Any, Mapping, Sequence
 
 from lola_tool_registry import ToolRegistry
 from lola_session_store import SessionStore
+from lola_runtime_events import RuntimeEvent
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class AgentOutcome:
     results: tuple[Any, ...]
     stopped: bool
     error: str | None
+    events: tuple[RuntimeEvent, ...] = ()
 
 
 class AgentOrchestrator:
@@ -48,27 +50,23 @@ class AgentOrchestrator:
         if len(steps) > self.max_steps:
             raise ValueError("task exceeds max_steps")
         results: list[Any] = []
+        events: list[RuntimeEvent] = []
+
+        def emit(kind: str, payload: Mapping[str, Any]) -> None:
+            event = RuntimeEvent(session_id, len(events) + 1, kind, payload)
+            events.append(event)
+            self.store.append(session_id, "event", kind, provenance="runtime:event", metadata=event.as_dict())
         for index, step in enumerate(steps):
             if not isinstance(step, AgentStep):
                 raise TypeError(f"Invalid step at index {index}")
-            self.store.append(
-                session_id, "agent", step.tool,
-                provenance="agent:dispatch",
-                metadata={"step": index + 1, "status": "started"},
-            )
+            emit("tool.started", {"step": index + 1, "tool": step.tool})
             try:
                 result = self.registry.execute(step.tool, step.arguments, permissions=permissions)
             except Exception as exc:
-                self.store.append(
-                    session_id, "agent", type(exc).__name__,
-                    provenance="agent:dispatch",
-                    metadata={"step": index + 1, "status": "failed"},
-                )
-                return AgentOutcome(session_id, len(results), tuple(results), True, type(exc).__name__)
+                emit("tool.failed", {"step": index + 1, "tool": step.tool, "error": type(exc).__name__})
+                emit("agent.failed", {"completed": len(results), "error": type(exc).__name__})
+                return AgentOutcome(session_id, len(results), tuple(results), True, type(exc).__name__, tuple(events))
             results.append(result)
-            self.store.append(
-                session_id, "agent", step.tool,
-                provenance="agent:dispatch",
-                metadata={"step": index + 1, "status": "completed"},
-            )
-        return AgentOutcome(session_id, len(results), tuple(results), False, None)
+            emit("tool.completed", {"step": index + 1, "tool": step.tool})
+        emit("agent.completed", {"completed": len(results)})
+        return AgentOutcome(session_id, len(results), tuple(results), False, None, tuple(events))
