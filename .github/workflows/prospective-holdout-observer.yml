@@ -2,7 +2,7 @@ name: Prospective holdout observer
 
 on:
   workflow_run:
-    workflows: ["Toolchain smoke check", "Lola Code Doctor", "Lola Bot Health", "LLM Guardrail CI", "AURA MNN Native Build Proof", "Groq Token Check", "Hugging Face Token Check", "Android APK", "Android APK build", "Android Real GGUF Smoke", "LOLA P0 Verification", "LOLA V3 R1 Verification"]
+    workflows: ["Toolchain smoke check", "Lola Code Doctor", "Lola Bot Health", "LLM Guardrail CI", "AURA MNN Native Build Proof", "Groq Token Check", "Hugging Face Token Check", "Android APK", "Android APK build", "Android Real GGUF Smoke", "LOLA P0 Verification", "LOLA P0-P3 Python Regression", "LOLA V3 R1 Verification"]
     types: [completed]
 
 permissions:
