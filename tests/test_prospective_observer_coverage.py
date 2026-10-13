@@ -48,6 +48,7 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
                 "Hugging Face Token Check",
                 "LLM Guardrail CI",
                 "LOLA P0 Verification",
+                "LOLA P0-P3 Python Regression",
                 "LOLA V3 R1 Verification",
                 "Lola Bot Health",
                 "Lola Code Doctor",
