@@ -801,6 +801,22 @@ function refreshWorks(){
       const r=document.createElement('div');r.className='wfile';
       r.innerHTML='<span>📁 '+esc(f.name)+' <span class="sub">reference · read on demand</span></span>';
       const acts=document.createElement('span');acts.className='acts';
+      const scan=document.createElement('button');scan.textContent='🔎';scan.title='Offline folder inventory (filenames only; no OCR)';
+      scan.onclick=()=>{
+        Lola.setActiveWork(w.id);
+        let result;try{result=JSON.parse(Lola.scanWorkFolder(f.folder_id))}catch(e){alert('Folder scan failed: '+e);return}
+        if(result.error){alert('Folder scan: '+result.error);return}
+        const box=document.createElement('div');box.className='card';
+        const heading=document.createElement('div');heading.className='sub';
+        heading.textContent='Offline inventory: '+result.total+' files. OCR not yet available. '+(result.truncated?'Results limited to 500 files.':'');
+        const input=document.createElement('input');input.placeholder='Filter filenames / paths';input.style.width='100%';
+        const list=document.createElement('div');list.style.cssText='max-height:220px;overflow:auto;white-space:pre-wrap;font-size:.8rem';
+        const render=()=>{const q=input.value.toLowerCase();list.textContent=(result.files||[]).filter(x=>x.path.toLowerCase().includes(q)).slice(0,100).map(x=>x.path).join('\\n')||'No matching filenames'};
+        input.oninput=render;render();box.append(heading,input,list);
+        const old=r.querySelector('.folder-inventory');if(old)old.remove();
+        box.classList.add('folder-inventory');r.appendChild(box);
+      };
+      acts.appendChild(scan);
       const dl=document.createElement('button');dl.textContent='✕';
       dl.onclick=()=>{if(!confirm('Remove folder reference "'+f.name+'" from '+w.name+'? Files on your device will NOT be deleted.'))return;Lola.setActiveWork(w.id);const ok=Lola.removeWorkFolder(f.folder_id);if(!ok)alert('Unable to remove folder reference. Please retry.');refreshWorks()};
       acts.appendChild(dl);r.appendChild(acts);d.appendChild(r);
