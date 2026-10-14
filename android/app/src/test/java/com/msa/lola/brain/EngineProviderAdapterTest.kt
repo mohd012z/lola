@@ -20,9 +20,12 @@ class EngineProviderAdapterTest {
         override val id = "fake-ai"
         override val isLocal = false
         val up = ready
+        var lastRequest: GenerateRequest? = null
         override suspend fun health(): ProviderHealth = ProviderHealth(up, "fake")
-        override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult =
-            GenerateResult("ai:${r.prompt}", id, local = false)
+        override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult {
+            lastRequest = r
+            return GenerateResult("ai:${r.prompt}", id, local = false)
+        }
     }
 
     @Test fun `isReady reflects provider health`() {
@@ -46,5 +49,38 @@ class EngineProviderAdapterTest {
         val u = UnavailableExternalProvider("external")
         assertFalse(u.isReady())
         assertThrows(IllegalStateException::class.java) { u.complete(ExternalBrainRequest("p", "c")) }
+    }
+
+    @Test fun `history maps to provider messages and suppresses legacy system`() {
+        val fake = FakeAIProvider()
+        val resp = EngineProviderAdapter(fake).complete(
+            ExternalBrainRequest(
+                prompt = "follow-up",
+                context = "ctx",
+                history = listOf(
+                    ConversationTurn("user", "first q"),
+                    ConversationTurn("assistant", "first a"),
+                ),
+            )
+        )
+        assertEquals("ai:follow-up", resp.text)
+        val sent = fake.lastRequest!!
+        // structured turns become the provider's messages[] history, in order
+        assertEquals(2, sent.history.size)
+        assertEquals("user", sent.history[0].role)
+        assertEquals("first q", sent.history[0].content)
+        assertEquals("assistant", sent.history[1].role)
+        assertEquals("first a", sent.history[1].content)
+        // with history present the string `context` is NOT also sent as `system`
+        // (that would double-send the conversation to the model)
+        assertNull(sent.system)
+    }
+
+    @Test fun `empty history falls back to legacy system from context`() {
+        val fake = FakeAIProvider()
+        EngineProviderAdapter(fake).complete(ExternalBrainRequest(prompt = "q", context = "ctx"))
+        val sent = fake.lastRequest!!
+        assertTrue(sent.history.isEmpty())
+        assertEquals("ctx", sent.system)
     }
 }

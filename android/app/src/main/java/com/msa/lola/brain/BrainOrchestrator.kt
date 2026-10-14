@@ -39,7 +39,15 @@ class BrainOrchestrator(
         val externalCandidate = if (
             externalReady && (plan.route == BrainRoute.HYBRID || plan.route == BrainRoute.EXTERNAL_FALLBACK)
         ) {
-            external.complete(ExternalBrainRequest(prompt = prompt, context = context)).let {
+            // Real multi-turn: pass the structured retained turns to the cloud
+            // provider (each becomes its own messages[] entry) instead of only
+            // the string-collapsed `context` (which still feeds the local path).
+            // The current prompt is NOT in the history — it travels as `prompt`
+            // and becomes the final user message.
+            val history = memory.historyFor(prompt)
+            external.complete(
+                ExternalBrainRequest(prompt = prompt, context = context, history = history)
+            ).let {
                 BrainCandidate(it.text, it.confidence, it.provider)
             }
         } else null
