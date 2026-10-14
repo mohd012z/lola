@@ -172,11 +172,15 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 #miniFoot{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);align-items:flex-end}
 #miniInput{flex:1;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:18px;padding:8px 12px;font:inherit;font-size:.85rem;resize:none;max-height:80px}
 #miniFoot .cbtn{width:34px;height:34px;font-size:1rem}
-/* Work + Chat: shared conversation below a scrollable workspace panel. */
-body.in-work #workCol{top:64px;bottom:auto;height:42vh;overflow-y:auto;border-bottom:1px solid var(--line);background:var(--bg);z-index:1}
-body.in-work #chatCol{top:calc(64px + 42vh);bottom:0;min-height:0}
+/* Compact Work: manager is a dedicated overlay; Chat retains full height. */
+#workCol{z-index:85;background:var(--bg);top:64px;bottom:0}
+#workCol .managerHead{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;gap:10px}
+#workCol .managerHead button{min-height:38px}
+body.in-work #chatCol{top:64px;bottom:0;min-height:0}
 body.in-work #msgsWrap{min-height:0}
-@media(max-height:650px){body.in-work #workCol{height:34vh}body.in-work #chatCol{top:calc(64px + 34vh)}}
+#workManagerOpen{display:none}
+body.in-work #workManagerOpen{display:inline-flex}
+
 </style>
 </head>
 <body>
@@ -213,10 +217,11 @@ body.in-work #msgsWrap{min-height:0}
     <div id="typing">LOLA is thinking…</div>
   </div>
   <div id="composerZone">
+    <button id="workManagerOpen" class="btn tiny" onclick="openWorkManager()" style="margin:0 0 6px 12px">🗂 Manage Works · Files · OCR</button>
     <div id="contextBar">
       <span class="ctx" id="ctxAgent" onclick="toggleAgent()">⚡ Agent</span>
       <span class="ctx" id="ctxModel" onclick="openSheet('sheet-plugins')">🧠 model</span>
-      <span class="ctx" id="ctxWork" onclick="seg('work')">🗂 no work</span>
+      <span class="ctx" id="ctxWork" onclick="openWorkManager()">🗂 no work</span>
       <span class="ctx" onclick="shareChat()">⇪ Share</span>
       <span class="ctx" onclick="openDrawer()">🕗 History</span>
     </div>
@@ -231,8 +236,9 @@ body.in-work #msgsWrap{min-height:0}
 </div>
 
 <!-- ================= WORK SEGMENT ================= -->
-<div id="workCol">
+<div id="workCol" role="dialog" aria-label="Manage Works and documents" aria-modal="true">
   <div class="inner">
+    <div class="managerHead"><b>🗂 Manage Works</b><button class="btn ghost" onclick="closeWorkManager()" aria-label="Close Work manager">✕ Close</button></div>
     <div class="card" style="display:flex;justify-content:space-between;align-items:center">
       <div><h3 style="margin:0">🗂 Works</h3><div class="sub">Named file workspaces — folders stay references, files are read on demand</div></div>
       <button class="btn primary" onclick="createWork()">＋ New</button>
@@ -242,7 +248,7 @@ body.in-work #msgsWrap{min-height:0}
       <div class="row">
         <button class="btn ghost" onclick="pickWorkFiles()">📄 Add files (copy)</button>
         <button class="btn ghost" onclick="pickWorkFolder()">📁 Add folder (reference)</button>
-        <button class="btn ghost" onclick="Lola.pickOfflinePdfOcr();$('ocrResult').textContent='Scanning selected PDF page 1 locally…'">🔎 OCR PDF (offline)</button>
+        <button class="btn ghost" onclick="Lola.pickOfflinePdfOcr();$('ocrResult').textContent='Choose a PDF in Android Files, then tap View OCR.'">🔎 OCR PDF (offline)</button>
         <button class="btn ghost" onclick="showOfflineOcr()">View OCR</button>
       </div>
       <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
@@ -262,7 +268,7 @@ body.in-work #msgsWrap{min-height:0}
   </div>
   <button id="newChatBtn" onclick="doNewChat()">＋ New chat</button>
   <div id="drawerNav">
-    <div class="navItem" onclick="seg('work');closeDrawer()"><span class="ic">🗂</span>Works<span class="chev">›</span></div>
+    <div class="navItem" onclick="openWorkManager();closeDrawer()"><span class="ic">🗂</span>Manage Works &amp; Documents<span class="chev">›</span></div>
     <div class="navItem" onclick="toggleOverlay()"><span class="ic">📺</span>Mini chat over apps<span class="chev" id="overlayState">off</span></div>
     <div class="navItem" onclick="navTo('models')"><span class="ic">🧠</span>Model store (GGUF)<span class="chev">›</span></div>
     <div class="navItem" onclick="navTo('plugins')"><span class="ic">🔌</span>Plugins (providers)<span class="chev">›</span></div>
@@ -426,18 +432,21 @@ function seg(v){
   // No duplicate chat state: work files remain available above the conversation.
   $('chatCol').style.display = 'flex';
   $('chatCol').classList.toggle('work-chat', inWork);
-  $('workCol').classList.toggle('on', inWork);
+  // Work mode keeps full-height chat. Open manager only when requested.
+  $('workCol').classList.remove('on');
   document.body.classList.toggle('in-work', inWork);
   $('topTitleTxt').style.display = 'none';
   if(inWork)refreshWorks();
 }
+function openWorkManager(){seg('work');refreshWorks();$('workCol').classList.add('on');$('workCol').scrollTop=0}
+function closeWorkManager(){$('workCol').classList.remove('on');$('segWork').focus()}
 /* ---------- drawer navigation hub ---------- */
 function navTo(target){
   if(target==='models')openSheet('sheet-models');
   else if(target==='plugins')openSheet('sheet-plugins');
   else if(target==='settings')openSheet('sheet-settings');
 }
-function goHome(){closeSheets();closeDrawer()}
+function goHome(){closeSheets();closeDrawer();closeWorkManager()}
 /* ---------- drawer ---------- */
 function openDrawer(){$('drawer').classList.add('on');$('scrim').classList.add('on');refreshSessions();refreshEnvelope()}
 function closeDrawer(){$('drawer').classList.remove('on');$('scrim').classList.remove('on')}
@@ -782,6 +791,7 @@ function showOfflineOcr(){
   try{
     const r=JSON.parse(Lola.offlineOcrResultJson());
     $('ocrResult').textContent=(r.busy?'Scanning… ':'Page '+r.page+' OCR result:\\n')+r.text;
+    if(r.busy){setTimeout(()=>{if($('workCol').classList.contains('on'))showOfflineOcr()},850)}
   }catch(e){$('ocrResult').textContent='OCR status unavailable: '+e.message}
 }
 function refreshWorks(){
