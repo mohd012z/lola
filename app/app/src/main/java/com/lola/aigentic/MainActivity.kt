@@ -1129,6 +1129,26 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun pickWorkFolder() = ui { pickWorkFolder.launch(null) }
 
+        /** Offline inventory of a SAF folder reference; metadata only, never pretend it is OCR. */
+        @android.webkit.JavascriptInterface
+        fun scanWorkFolder(fid: String): String {
+            val wf = workFolders().firstOrNull { it.folderId == fid }
+                ?: return JSONObject().put("error", "folder not found").toString()
+            return try {
+                val files = listFolderRef(wf)
+                val arr = JSONArray()
+                files.take(500).forEach { node ->
+                    arr.put(JSONObject().put("path", node.path).put("size_bytes", node.size))
+                }
+                JSONObject().put("folder", wf.name).put("total", files.size)
+                    .put("listed", arr.length()).put("truncated", files.size > 500)
+                    .put("files", arr).put("ocr_status", "not_available_in_android")
+                    .toString()
+            } catch (e: Exception) {
+                JSONObject().put("error", e.message ?: "folder scan failed").toString()
+            }
+        }
+
         @android.webkit.JavascriptInterface
         fun removeWorkFolder(fid: String): Boolean {
             val wid = activeWork ?: return false
