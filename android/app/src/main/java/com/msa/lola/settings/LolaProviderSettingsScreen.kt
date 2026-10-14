@@ -12,6 +12,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.msa.lola.cloud.MindaProviderDefaults
 import com.msa.lola.cloud.ProviderFactory
 import com.msa.lola.cloud.ProviderProbe
 import com.msa.lola.data.ProviderConfig
@@ -37,9 +38,9 @@ fun LolaProviderSettingsScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var id by remember { mutableStateOf("") }
-    var baseUrl by remember { mutableStateOf("https://api.openai.com/v1") }
-    var model by remember { mutableStateOf("gpt-4o-mini") }
+    var id by remember { mutableStateOf(MindaProviderDefaults.ID) }
+    var baseUrl by remember { mutableStateOf(MindaProviderDefaults.BASE_URL) }
+    var model by remember { mutableStateOf(MindaProviderDefaults.MODEL) }
     var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Enter a provider to configure cloud injection.") }

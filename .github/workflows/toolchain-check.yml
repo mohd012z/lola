@@ -64,6 +64,7 @@ on:
       - "lola_android_runtime_controller.py"
       - "lola_android_credentials.py"
       - "lola_android_provider_factory.py"
+      - "lola_android_minda_defaults.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
@@ -146,6 +147,7 @@ on:
       - "lola_android_runtime_controller.py"
       - "lola_android_credentials.py"
       - "lola_android_provider_factory.py"
+      - "lola_android_minda_defaults.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
@@ -253,6 +255,7 @@ jobs:
             lola_android_runtime_controller.py \
             lola_android_credentials.py \
             lola_android_provider_factory.py \
+            lola_android_minda_defaults.py \
             lola_android_provider_state.py \
             lola_android_privacy_classifier.py \
             lola_android_lifecycle_cancellation.py \
@@ -325,6 +328,8 @@ jobs:
         run: python lola.py --android-credentials-smoke
       - name: "P42 Android provider factory + real injection gate (thread P19C: single construction point, composition root, Keystore binding, brain adapter)"
         run: python lola.py --android-provider-factory-smoke
+      - name: "Android Minda default cloud-provider gate (prefill defaults to the self-hosted Minda endpoint, explicit-Save invariant intact)"
+        run: python lola.py --android-minda-defaults-smoke
       - name: "P43 Android provider state machine + typed results gate (thread P19D: state machine, 401-no-retry, local-only privacy, falsification)"
         run: python lola.py --android-provider-state-smoke
       - name: "P44 Android AUTO privacy classifier gate (thread P19E: deterministic local-first policy, sensitive never uploads, local-ready serves local-first)"

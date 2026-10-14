@@ -342,6 +342,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P42 Android provider factory + real injection gate (thread P19C; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §5/§8/§10). Source-level gate over the cloud-injection proper: cloud/ProviderFactory (the single construction point — builds OpenAiCompatibleProvider from (ProviderConfig, token) via an injectable ProviderTransport seam; skips disabled / blank-token / non-https providers) + runtime/LolaCloudInjector (the one place that pairs repo+secrets+factory into controller.registerProviders) + MainActivity (dumb composition root — calls the injector, never builds a provider, never touches the router) + security/AndroidKeyStoreKeyProvider (on-device Keystore binding: non-exportable AES-256-GCM under lola.credential.master) + brain/EngineProviderAdapter (engine.AIProvider -> brain.ExternalProvider convergence) + settings/LolaProviderSettingsScreen (masked token + test-connection) + chat entry point. JVM tests (transport-seam answers-a-chat, injected provider serves a request when local is down, adapter, Keystore round-trip) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-minda-defaults-smoke",
+        action="store_true",
+        help="Run the Minda default cloud-provider gate (follow-up to P42; spec docs/superpowers/specs/minda-provider-default-v1.md). Source-level gate proving the settings prefill defaults to the team's self-hosted OpenAI-compatible endpoint (cloud/MindaProviderDefaults: https://minda.cyberaman.my/v1, model llm_model_fp8) instead of the paid api.openai.com default, while the explicit-Save injection invariant is intact (a provider is only injected after the user saves an enabled config + non-blank token). Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--android-provider-state-smoke",
         action="store_true",
         help="Run the P43 Android provider state machine + typed results gate (thread P19D; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §4/§9). Source-level gate over the provider state machine: engine/ProviderState (UNCONFIGURED→CONFIGURED→REACHABLE→AUTHENTICATED→READY + AUTH_FAILED/RATE_LIMITED/TIMEOUT/NETWORK_UNAVAILABLE/MISCONFIGURED/SERVER_ERROR; isReady only for READY; isReachable for the reached set; isWorthAttempting attempt policy that excludes AUTH_FAILED — '401 → no retry') + sealed FailureKind/ProviderFailure typed results (replaces check()/error() crashes) + nextStateFor (transient keeps reachability, auth clears it) + classifyProviderFailure. engine/OpenAiCompatibleProvider now TRACKS state (starts CONFIGURED, honest health = state not a constant true, becomes READY only after a real successful round-trip, transitions on typed failure). engine/IntelligenceRouter is attempt-based (pickExternal), LOCAL_ONLY never touches external (privacy), catches typed ProviderFailure. runtime/LolaRuntimeController maps ProviderFailure to a typed session outcome (rethrown; NoProvider stays FAILED for P40 compat). Falsification suite (local-only=0 outbound, configured-not-ready, timeout/auth/rate states, no-retry-on-401, no-provider controlled error) runs in the Android APK job. Deterministic, stdlib-only, zero model calls.",
@@ -778,6 +783,15 @@ def main() -> int:
         from lola_android_provider_factory import run_android_provider_factory_smoke
 
         result = run_android_provider_factory_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_minda_defaults_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-minda-defaults-smoke must run without target inputs.")
+        from lola_android_minda_defaults import run_android_minda_defaults_smoke
+
+        result = run_android_minda_defaults_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
