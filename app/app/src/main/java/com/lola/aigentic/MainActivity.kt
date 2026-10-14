@@ -1138,7 +1138,7 @@ class MainActivity : AppCompatActivity() {
                 val files = listFolderRef(wf)
                 val arr = JSONArray()
                 files.take(500).forEach { node ->
-                    arr.put(JSONObject().put("path", node.path).put("size_bytes", node.size))
+                    arr.put(JSONObject().put("path", node.path).put("size_bytes", node.sizeBytes))
                 }
                 JSONObject().put("folder", wf.name).put("total", files.size)
                     .put("listed", arr.length()).put("truncated", files.size > 500)
