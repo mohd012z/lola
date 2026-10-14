@@ -134,17 +134,46 @@ class OpenAiCompatibleProvider(
     override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
         require(request.prompt.isNotBlank()) { "Prompt must not be blank" }
         val messages = JSONArray()
-        request.system?.takeIf { it.isNotBlank() }?.let {
-            messages.put(JSONObject().put("role", "system").put("content", it))
+        if (request.messages.isNotEmpty()) {
+            // Agent path: the caller supplies the FULL message array verbatim
+            // (assistant tool-call messages + tool result messages included), so
+            // the execute-and-retry loop can replay the conversation exactly.
+            request.messages.forEach { m ->
+                val obj = JSONObject().put("role", m.role)
+                if (m.role == "tool") {
+                    // A tool result message carries the bound call id, not content.
+                    obj.put("tool_call_id", m.toolCallId.orEmpty())
+                    obj.put("content", m.content)
+                } else {
+                    obj.put("content", m.content)
+                    if (m.toolCalls.isNotEmpty()) {
+                        val tcs = JSONArray()
+                        m.toolCalls.forEach { tc ->
+                            tcs.put(
+                                JSONObject()
+                                    .put("id", tc.id)
+                                    .put("type", "function")
+                                    .put("function", JSONObject().put("name", tc.name).put("arguments", tc.arguments)),
+                            )
+                        }
+                        obj.put("tool_calls", tcs)
+                    }
+                }
+                messages.put(obj)
+            }
+        } else {
+            request.system?.takeIf { it.isNotBlank() }?.let {
+                messages.put(JSONObject().put("role", "system").put("content", it))
+            }
+            // Real multi-turn: prior turns become their own messages[] entries, in
+            // order, and the current prompt is the final `user` message. When
+            // `history` is empty this emits exactly [system?] + user(prompt) — the
+            // pre-multi-turn shape, so every existing caller and test is unchanged.
+            request.history.forEach { turn ->
+                messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
+            }
+            messages.put(JSONObject().put("role", "user").put("content", request.prompt))
         }
-        // Real multi-turn: prior turns become their own messages[] entries, in
-        // order, and the current prompt is the final `user` message. When
-        // `history` is empty this emits exactly [system?] + user(prompt) — the
-        // pre-multi-turn shape, so every existing caller and test is unchanged.
-        request.history.forEach { turn ->
-            messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
-        }
-        messages.put(JSONObject().put("role", "user").put("content", request.prompt))
         val payload = JSONObject()
             .put("model", config.model)
             .put("messages", messages)

@@ -357,6 +357,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the Minda tool/function-calling gate (follow-up to P42; spec docs/superpowers/specs/tool-calling-v1.md). Source-level gate proving the ENGINE tool-calling contract: ToolSpec/ToolCall types, GenerateRequest.tools/GenerateResult.toolCalls (default empty), the provider serializes tools into the payload (only when non-empty) and parses tool_calls, and an answer with empty content but a tool call is VALID (fixes the prior InvalidResponse-on-empty-content bug that made tool calling impossible). The brain seam threads request.tools -> provider and provider.toolCalls -> ExternalBrainResponse (with a readable text marker for a pure tool-call answer). The tool registry + execute-and-retry agent loop are a later slice. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-tool-agent-smoke",
+        action="store_true",
+        help="Run the tool registry + agent loop gate (follow-up to #203; spec docs/superpowers/specs/tool-agent-loop-v1.md). Source-level gate proving the AGENTIC half of tool calling: engine/ToolRegistry (ToolHandler SAM, ToolExecutionResult with ok/error, register/specs/has/execute dispatch, unknown-tool + handler-exception errors, 4 deterministic builtIns) + engine/ToolCallAgent (the execute-and-retry loop: bounded by maxRounds, DONE/MAX_ROUNDS/CANCELLED statuses, cancellation check between rounds, assistant tool-call + bound tool-result messages appended, toolCalls accumulated, transcript returned) + the provider's verbatim messages[] path (tool_call_id on tool messages, tool_calls on assistant messages). Wiring the agent into the brain/UI is a later slice. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--android-provider-state-smoke",
         action="store_true",
         help="Run the P43 Android provider state machine + typed results gate (thread P19D; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §4/§9). Source-level gate over the provider state machine: engine/ProviderState (UNCONFIGURED→CONFIGURED→REACHABLE→AUTHENTICATED→READY + AUTH_FAILED/RATE_LIMITED/TIMEOUT/NETWORK_UNAVAILABLE/MISCONFIGURED/SERVER_ERROR; isReady only for READY; isReachable for the reached set; isWorthAttempting attempt policy that excludes AUTH_FAILED — '401 → no retry') + sealed FailureKind/ProviderFailure typed results (replaces check()/error() crashes) + nextStateFor (transient keeps reachability, auth clears it) + classifyProviderFailure. engine/OpenAiCompatibleProvider now TRACKS state (starts CONFIGURED, honest health = state not a constant true, becomes READY only after a real successful round-trip, transitions on typed failure). engine/IntelligenceRouter is attempt-based (pickExternal), LOCAL_ONLY never touches external (privacy), catches typed ProviderFailure. runtime/LolaRuntimeController maps ProviderFailure to a typed session outcome (rethrown; NoProvider stays FAILED for P40 compat). Falsification suite (local-only=0 outbound, configured-not-ready, timeout/auth/rate states, no-retry-on-401, no-provider controlled error) runs in the Android APK job. Deterministic, stdlib-only, zero model calls.",
@@ -820,6 +825,15 @@ def main() -> int:
         from lola_android_tool_calls import run_android_tool_calls_smoke
 
         result = run_android_tool_calls_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_tool_agent_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-tool-agent-smoke must run without target inputs.")
+        from lola_android_tool_agent import run_android_tool_agent_smoke
+
+        result = run_android_tool_agent_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
