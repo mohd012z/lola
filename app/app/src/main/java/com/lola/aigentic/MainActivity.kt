@@ -133,6 +133,23 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? -> if (uri != null) ui { startImport(uri) } }
 
+    @Volatile private var offlineOcrResult = "No PDF scanned yet"
+    @Volatile private var offlineOcrBusy = false
+    private val pickOfflinePdf = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null && !offlineOcrBusy) {
+            offlineOcrBusy = true
+            offlineOcrResult = "Scanning first PDF page offline..."
+            Thread {
+                offlineOcrResult = try {
+                    OfflinePdfOcr.scan(this, uri, 1).ifBlank { "(No Latin text detected on page 1)" }
+                } catch (e: Exception) { "OCR failed: " + (e.message ?: "unknown error") }
+                offlineOcrBusy = false
+            }.start()
+        }
+    }
+
     private val pickWorkFiles = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> -> if (uris.isNotEmpty()) ui { addFilesToWork(uris) } }
@@ -1132,15 +1149,25 @@ class MainActivity : AppCompatActivity() {
         /** Offline inventory of a SAF folder reference; metadata only, never pretend it is OCR. */
         /** Capability report: imported GGUF is not equivalent to an executable local model. */
         @android.webkit.JavascriptInterface
+        fun pickOfflinePdfOcr() = ui { pickOfflinePdf.launch(arrayOf("application/pdf")) }
+
+        @android.webkit.JavascriptInterface
+        fun offlineOcrResultJson(): String = JSONObject()
+            .put("busy", offlineOcrBusy)
+            .put("text", offlineOcrResult)
+            .put("page", 1)
+            .toString()
+
+        @android.webkit.JavascriptInterface
         fun offlineCapabilityJson(): String = JSONObject()
             .put("gguf_import", modelStore.listModels().isNotEmpty())
             .put("active_model", activeModelId ?: JSONObject.NULL)
             .put("native_inference", false)
             .put("offline_chat", false)
             .put("pdf_text_extraction", false)
-            .put("pdf_ocr", false)
+            .put("pdf_ocr", "single_page_latin_ocr_available")
             .put("offline_document_search", false)
-            .put("next_step", "Integrate and test arm64 llama.cpp JNI runtime and on-device PDF OCR")
+            .put("next_step", "Integrate and test arm64 llama.cpp JNI runtime; expand PDF OCR to all pages with persistent indexing")
             .toString()
 
         @android.webkit.JavascriptInterface
