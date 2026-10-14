@@ -1130,6 +1130,19 @@ class MainActivity : AppCompatActivity() {
         fun pickWorkFolder() = ui { pickWorkFolder.launch(null) }
 
         /** Offline inventory of a SAF folder reference; metadata only, never pretend it is OCR. */
+        /** Capability report: imported GGUF is not equivalent to an executable local model. */
+        @android.webkit.JavascriptInterface
+        fun offlineCapabilityJson(): String = JSONObject()
+            .put("gguf_import", modelStore.listModels().isNotEmpty())
+            .put("active_model", activeModelId ?: JSONObject.NULL)
+            .put("native_inference", false)
+            .put("offline_chat", false)
+            .put("pdf_text_extraction", false)
+            .put("pdf_ocr", false)
+            .put("offline_document_search", false)
+            .put("next_step", "Integrate and test arm64 llama.cpp JNI runtime and on-device PDF OCR")
+            .toString()
+
         @android.webkit.JavascriptInterface
         fun scanWorkFolder(fid: String): String {
             val wf = workFolders().firstOrNull { it.folderId == fid }
