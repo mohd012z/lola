@@ -157,7 +157,13 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 /* ---------- mini chat overlay ---------- */
 #miniBubble{position:fixed;right:14px;bottom:118px;width:50px;height:50px;border-radius:50%;background:var(--accent);color:#fff;font-size:1.35rem;display:flex;align-items:center;justify-content:center;z-index:90;cursor:grab;user-select:none;touch-action:none;box-shadow:0 4px 16px #0009}
 #miniPanel{position:fixed;right:10px;bottom:150px;width:min(88vw,380px);max-height:58vh;display:none;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:18px;z-index:91;box-shadow:0 8px 32px #000c;overflow:hidden}
+#miniPanel{height:min(52vh,460px);min-width:260px;min-height:210px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 80px);resize:none;touch-action:auto}
 #miniPanel.on{display:flex}
+#miniHead{touch-action:none;cursor:move;user-select:none}
+#miniResize{position:absolute;left:0;top:0;width:27px;height:27px;cursor:nwse-resize;touch-action:none;z-index:2;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:17px}
+#miniTools{display:flex;gap:5px;align-items:center}
+#miniTools button{font-size:.76rem;border:1px solid var(--line);border-radius:7px;padding:4px 7px}
+
 #miniHead{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);font-size:.82rem;font-weight:700}
 #miniHead button{border:none;background:none;color:var(--muted);cursor:pointer;font-size:1.05rem;padding:2px 6px}
 #miniMsgs{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:140px}
@@ -392,7 +398,8 @@ body.in-work #msgsWrap{min-height:0}
 <!-- ================= MINI CHAT OVERLAY ================= -->
 <div id="miniBubble" title="Mini chat">💬</div>
 <div id="miniPanel">
-  <div id="miniHead"><span>💬 Mini chat</span><span><button onclick="toggleMini(false)">✕</button></span></div>
+  <div id="miniResize" title="Drag to resize">◢</div>
+  <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button onclick="toggleAssistant(true)" title="AI Assistant">🤖 AI</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
   <div id="miniMsgs"></div>
   <div id="miniFoot">
     <input id="miniInput" placeholder="Quick message…">
@@ -935,6 +942,50 @@ $('miniBubble').addEventListener('click',()=>toggleMini());
 /* close the mini panel when the app is backgrounded (switching apps) */
 document.addEventListener('visibilitychange',()=>{if(document.hidden)toggleMini(false)});
 window.addEventListener('pagehide',()=>toggleMini(false));
+/* Mini chat shares the primary Chat session and provider; it does not invent a second inference path. */
+function miniAgentToggle(){agentMode=!agentMode;const b=$('miniTools').querySelector('button');b.style.color=agentMode?'var(--accent)':'';b.setAttribute('aria-pressed',String(agentMode))}
+function miniOpenFull(){toggleMini(false);seg('chat')}
+(()=>{
+  const p=$('miniPanel'),head=$('miniHead'),grip=$('miniResize');
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  function start(e,resize){
+    if(!resize&&e.target.closest('button'))return;
+    e.preventDefault();
+    const r=p.getBoundingClientRect(),sx=e.clientX,sy=e.clientY;
+    const initial={left:r.left,top:r.top,width:r.width,height:r.height};
+    const el=resize?grip:head;
+    el.setPointerCapture(e.pointerId);
+    const move=ev=>{
+      const dx=ev.clientX-sx,dy=ev.clientY-sy;
+      if(resize){
+        const right=initial.left+initial.width,bottom=initial.top+initial.height;
+        const left=clamp(initial.left+dx,6,right-260),top=clamp(initial.top+dy,65,bottom-210);
+        p.style.left=left+'px';p.style.top=top+'px';
+        p.style.width=(right-left)+'px';p.style.height=(bottom-top)+'px';
+      }else{
+        p.style.left=clamp(initial.left+dx,6,innerWidth-initial.width-6)+'px';
+        p.style.top=clamp(initial.top+dy,65,innerHeight-initial.height-6)+'px';
+      }
+      p.style.right='auto';p.style.bottom='auto';
+    };
+    const end=()=>{
+      el.removeEventListener('pointermove',move);
+      el.removeEventListener('pointerup',end);
+      el.removeEventListener('pointercancel',end);
+      try{localStorage.setItem('lolaMiniRect',JSON.stringify({left:p.style.left,top:p.style.top,width:p.style.width,height:p.style.height}))}catch(_){}
+    };
+    el.addEventListener('pointermove',move);
+    el.addEventListener('pointerup',end);
+    el.addEventListener('pointercancel',end);
+  }
+  head.addEventListener('pointerdown',e=>start(e,false));
+  grip.addEventListener('pointerdown',e=>start(e,true));
+  try{const r=JSON.parse(localStorage.getItem('lolaMiniRect')||'null');if(r){
+    if(r.width)p.style.width=r.width;if(r.height)p.style.height=r.height;
+    if(r.left){p.style.left=r.left;p.style.right='auto'}
+    if(r.top){p.style.top=r.top;p.style.bottom='auto'}
+  }}catch(_){}
+})();
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
   try{Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
