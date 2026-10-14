@@ -1132,9 +1132,12 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun removeWorkFolder(fid: String): Boolean {
             val wid = activeWork ?: return false
-            val ok = worksStore.removeFolder(wid, fid)
-            if (ok) releaseFolderUri(wid, fid)
-            return ok
+            // Release persisted SAF access while the folder reference still exists.
+            // Removing the reference must never delete the actual device folder.
+            val exists = worksStore.folders(wid).any { it.folderId == fid }
+            if (!exists) return false
+            releaseFolderUri(wid, fid)
+            return worksStore.removeFolder(wid, fid)
         }
 
         @android.webkit.JavascriptInterface
