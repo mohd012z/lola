@@ -677,11 +677,18 @@ function renderMsgs(j){
 }
 function attachWork(){
   let j;try{j=JSON.parse(Lola.workFilesJson())}catch(e){alert('attach: '+e.message);return}
-  if(!j.active_work){alert('No active work. Open Work (top) → ＋ New, then add files.');return}
+  // Direct phone import is available even when no Work has been created.
+  // The native picker copies the chosen files into the active Work.
+  const root=$('attachList');root.innerHTML='';
+  const direct=document.createElement('button');direct.className='btn primary';
+  direct.textContent='📂 Choose files from phone';
+  direct.style.cssText='width:100%;margin-bottom:12px;text-align:left';
+  direct.onclick=()=>{closeSheets();pickWorkFiles();$('statusLine').textContent='Choose files in Android Files. Return to ＋ after import to attach.'};
+  root.appendChild(direct);
+  if(!j.active_work){$('attachSub').textContent='Import a file from your phone to create Work 1, then tap ＋ again to attach it.';openSheet('sheet-attach');return}
   const files=j.files||[];const folders=j.folders||[];
   if(!files.length&&!folders.length){alert('Active work \"'+j.name+'\" has no files yet. Add files or a folder reference in Work.');return}
   $('attachSub').innerHTML='Active work: <b>'+esc(j.name)+'</b> — tap a file to attach its content to the next message.';
-  const root=$('attachList');root.innerHTML='';
   files.forEach(f=>{
     const d=document.createElement('div');d.className='attFile';
     d.innerHTML='📄 '+esc(f.filename)+' <span class="sz">'+fmtBytes(f.size_bytes)+'</span>';
