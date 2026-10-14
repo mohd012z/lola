@@ -167,7 +167,7 @@ class OpenAiCompatibleProviderTest {
         val transport = object : ProviderTransport {
             override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
                 // The Minda shape: finish_reason tool_calls, content null, one tool_call.
-                return HttpResponse(200, """{"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"multiply","arguments":"{\\"a\\":27,\\"b\\":43}"}}]}}]}""")
+                return HttpResponse(200, """{"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"multiply","arguments":"{\"a\":27,\"b\":43}"}}]}}]}""")
             }
         }
         val provider = OpenAiCompatibleProvider(
