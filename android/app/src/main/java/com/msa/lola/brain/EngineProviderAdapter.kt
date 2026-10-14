@@ -36,12 +36,28 @@ class EngineProviderAdapter(
             // callers that don't pass history are unchanged.
             val history = request.history.map { ChatMessage(it.role, it.content) }
             val system = if (history.isEmpty()) request.context.takeIf { it.isNotBlank() } else null
-            val result = provider.generate(GenerateRequest(prompt = request.prompt, system = system, history = history))
+            val result = provider.generate(
+                GenerateRequest(
+                    prompt = request.prompt,
+                    system = system,
+                    history = history,
+                    tools = request.tools,
+                )
+            )
             val confidence = defaultConfidence.coerceIn(0.0, 1.0)
+            // A pure tool-call answer can have empty text (the model returned
+            // finish_reason:tool_calls, not prose). Keep the response contract
+            // (non-blank text) by surfacing the first call as a readable marker
+            // — the raw calls are still in `toolCalls` for the caller.
+            val text = result.text.ifBlank {
+                val first = result.toolCalls.firstOrNull()
+                if (first != null) "[tool-call: ${first.name}(${first.arguments})]" else " "
+            }.trim()
             ExternalBrainResponse(
-                text = result.text,
+                text = text,
                 provider = result.provider,
                 confidence = confidence,
+                toolCalls = result.toolCalls,
             )
         }
 }

@@ -5,6 +5,8 @@ import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.ProviderHealth
+import com.msa.lola.engine.ToolCall
+import com.msa.lola.engine.ToolSpec
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -16,7 +18,10 @@ import org.junit.Test
  */
 class EngineProviderAdapterTest {
 
-    private class FakeAIProvider(ready: Boolean = true) : AIProvider {
+    private class FakeAIProvider(
+        ready: Boolean = true,
+        private val canned: GenerateResult? = null,
+    ) : AIProvider {
         override val id = "fake-ai"
         override val isLocal = false
         val up = ready
@@ -24,7 +29,7 @@ class EngineProviderAdapterTest {
         override suspend fun health(): ProviderHealth = ProviderHealth(up, "fake")
         override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult {
             lastRequest = r
-            return GenerateResult("ai:${r.prompt}", id, local = false)
+            return canned ?: GenerateResult("ai:${r.prompt}", id, local = false)
         }
     }
 
@@ -82,5 +87,30 @@ class EngineProviderAdapterTest {
         val sent = fake.lastRequest!!
         assertTrue(sent.history.isEmpty())
         assertEquals("ctx", sent.system)
+    }
+
+    @Test fun `tools pass through to the provider request`() {
+        val fake = FakeAIProvider()
+        val tools = listOf(ToolSpec("multiply", "Multiply two integers", "{}"))
+        EngineProviderAdapter(fake).complete(ExternalBrainRequest(prompt = "q", context = "ctx", tools = tools))
+        assertEquals(tools, fake.lastRequest!!.tools)
+    }
+
+    @Test fun `tool-call response surfaces calls and a readable text marker`() {
+        // A pure tool-call answer: the provider returns empty text + one call.
+        val call = ToolCall(id = "call_1", name = "multiply", arguments = """{"a":27,"b":43}""")
+        val fake = FakeAIProvider(canned = GenerateResult(text = "", provider = "fake-ai", local = false, toolCalls = listOf(call)))
+        val resp = EngineProviderAdapter(fake).complete(ExternalBrainRequest(prompt = "q", context = "ctx"))
+        assertEquals(listOf(call), resp.toolCalls)
+        // the brain response contract (non-blank text) is preserved via the marker
+        assertTrue(resp.text.isNotBlank())
+        assertTrue(resp.text.contains("multiply"))
+    }
+
+    @Test fun `no tools means empty tool list on the request`() {
+        val fake = FakeAIProvider()
+        EngineProviderAdapter(fake).complete(ExternalBrainRequest(prompt = "q", context = "ctx"))
+        assertTrue(fake.lastRequest!!.tools.isEmpty())
+        assertTrue(fake.lastRequest!!.history.isEmpty())
     }
 }

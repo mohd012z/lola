@@ -117,4 +117,98 @@ class OpenAiCompatibleProviderTest {
         assertEquals("user", messages.getJSONObject(1).getString("role"))
         assertEquals("hello", messages.getJSONObject(1).getString("content"))
     }
+
+    @Test fun toolSpecsAreSerializedIntoRequestPayload() = runTest {
+        var capturedBody = ""
+        val transport = object : ProviderTransport {
+            override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
+                capturedBody = body
+                return HttpResponse(200, """{"choices":[{"message":{"content":"ok"}}]}""")
+            }
+        }
+        val provider = OpenAiCompatibleProvider(
+            ExternalProviderConfig("c", "https://example.test/v1", "m", "k"),
+            transport,
+        )
+        provider.generate(
+            GenerateRequest(
+                prompt = "hi",
+                tools = listOf(ToolSpec("multiply", "Multiply two integers", """{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"]}""")),
+            )
+        )
+        val json = JSONObject(capturedBody)
+        val tools = json.getJSONArray("tools")
+        assertEquals(1, tools.length())
+        val t0 = tools.getJSONObject(0)
+        assertEquals("function", t0.getString("type"))
+        assertEquals("multiply", t0.getJSONObject("function").getString("name"))
+        // parameters is parsed back as a JSON object (not a nested string)
+        assertEquals("integer", t0.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").getJSONObject("a").getString("type"))
+    }
+
+    @Test fun noToolsMeansNoToolsKeyInPayload() = runTest {
+        var capturedBody = ""
+        val transport = object : ProviderTransport {
+            override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
+                capturedBody = body
+                return HttpResponse(200, """{"choices":[{"message":{"content":"ok"}}]}""")
+            }
+        }
+        val provider = OpenAiCompatibleProvider(
+            ExternalProviderConfig("c", "https://example.test/v1", "m", "k"),
+            transport,
+        )
+        provider.generate(GenerateRequest(prompt = "hi"))
+        val json = JSONObject(capturedBody)
+        assertFalse("a bare chat request must not send an empty tools array", json.has("tools"))
+    }
+
+    @Test fun toolCallResponseParsesAndAllowsEmptyContent() = runTest {
+        val transport = object : ProviderTransport {
+            override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
+                // The Minda shape: finish_reason tool_calls, content null, one tool_call.
+                return HttpResponse(200, """{"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"multiply","arguments":"{\\"a\\":27,\\"b\\":43}"}}]}}]}""")
+            }
+        }
+        val provider = OpenAiCompatibleProvider(
+            ExternalProviderConfig("c", "https://example.test/v1", "m", "k"),
+            transport,
+        )
+        val result = provider.generate(GenerateRequest(prompt = "what is 27*43"))
+        // content:null must NOT be an InvalidResponse when a tool call is present
+        assertEquals("", result.text)
+        assertEquals(1, result.toolCalls.size)
+        assertEquals("call_1", result.toolCalls[0].id)
+        assertEquals("multiply", result.toolCalls[0].name)
+        assertEquals("""{"a":27,"b":43}""", result.toolCalls[0].arguments)
+        assertEquals(ProviderState.READY, provider.state)
+    }
+
+    @Test fun plainTextResponseHasNoToolCalls() = runTest {
+        val transport = object : ProviderTransport {
+            override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse =
+                HttpResponse(200, """{"choices":[{"message":{"content":"just text"}}]}""")
+        }
+        val provider = OpenAiCompatibleProvider(
+            ExternalProviderConfig("c", "https://example.test/v1", "m", "k"),
+            transport,
+        )
+        val result = provider.generate(GenerateRequest(prompt = "hi"))
+        assertEquals("just text", result.text)
+        assertTrue(result.toolCalls.isEmpty())
+    }
+
+    @Test fun emptyContentAndNoToolCallsStillInvalid() = runTest {
+        val transport = object : ProviderTransport {
+            override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse =
+                HttpResponse(200, """{"choices":[{"message":{"content":""}}]}""")
+        }
+        val provider = OpenAiCompatibleProvider(
+            ExternalProviderConfig("c", "https://example.test/v1", "m", "k"),
+            transport,
+        )
+        assertThrows(InvalidResponse::class.java) {
+            kotlinx.coroutines.runBlocking { provider.generate(GenerateRequest(prompt = "hi")) }
+        }
+    }
 }

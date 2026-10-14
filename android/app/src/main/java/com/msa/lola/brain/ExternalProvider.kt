@@ -1,9 +1,13 @@
 package com.msa.lola.brain
 
+import com.msa.lola.engine.ToolCall
+import com.msa.lola.engine.ToolSpec
+
 data class ExternalBrainRequest(
     val prompt: String,
     val context: String,
     val history: List<ConversationTurn> = emptyList(),
+    val tools: List<ToolSpec> = emptyList(),
 ) {
     init {
         require(prompt.isNotBlank()) { "prompt must not be blank" }
@@ -14,7 +18,8 @@ data class ExternalBrainRequest(
 data class ExternalBrainResponse(
     val text: String,
     val provider: String,
-    val confidence: Double
+    val confidence: Double,
+    val toolCalls: List<ToolCall> = emptyList(),
 ) {
     init {
         require(text.isNotBlank()) { "response text must not be blank" }
