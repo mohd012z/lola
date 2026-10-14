@@ -38,4 +38,19 @@ class ConversationMemory(private val maxTurns: Int = 12) {
             append("user: ").append(next)
         }
     }
+
+    /**
+     * Structured history for the provider's real `messages[]` array: every
+     * retained turn as its own (role, content) pair, in order. This is what the
+     * brain hands to [com.msa.lola.brain.EngineProviderAdapter] so the cloud
+     * provider receives a genuine multi-turn conversation instead of the
+     * string-collapsed [contextFor] blob. The current prompt is NOT included
+     * here — it travels as the request's own `prompt` and becomes the final
+     * user message.
+     */
+    @Synchronized
+    fun historyFor(nextUserMessage: String): List<ConversationTurn> {
+        require(nextUserMessage.trim().isNotEmpty()) { "nextUserMessage must not be blank" }
+        return turns.toList()
+    }
 }

@@ -1,6 +1,20 @@
 package com.msa.lola.engine
 
-data class GenerateRequest(val prompt: String, val system: String? = null)
+/**
+ * One role/content message for the OpenAI `messages[]` array.
+ *
+ * Introduced so a request can carry a REAL multi-turn conversation (prior
+ * user/assistant turns) instead of collapsing the history into a single string.
+ * The role is the provider-side role (`system` / `user` / `assistant`); the
+ * brain layer maps its [com.msa.lola.brain.ConversationTurn] onto this type.
+ */
+data class ChatMessage(val role: String, val content: String)
+
+data class GenerateRequest(
+    val prompt: String,
+    val system: String? = null,
+    val history: List<ChatMessage> = emptyList(),
+)
 
 data class GenerateResult(
     val text: String,

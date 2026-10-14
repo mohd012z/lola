@@ -1,6 +1,7 @@
 package com.msa.lola.brain
 
 import com.msa.lola.engine.AIProvider
+import com.msa.lola.engine.ChatMessage
 import com.msa.lola.engine.GenerateRequest
 import kotlinx.coroutines.runBlocking
 
@@ -27,8 +28,15 @@ class EngineProviderAdapter(
 
     override fun complete(request: ExternalBrainRequest): ExternalBrainResponse =
         runBlocking {
-            val system = request.context.takeIf { it.isNotBlank() }
-            val result = provider.generate(GenerateRequest(prompt = request.prompt, system = system))
+            // Real multi-turn: prior structured turns become the provider's
+            // messages[] history (each as its own role/content entry) and the
+            // current prompt is the final user message. The string `context`
+            // still feeds the local path; when history is empty the provider
+            // falls back to the legacy [system=context] + user shape, so
+            // callers that don't pass history are unchanged.
+            val history = request.history.map { ChatMessage(it.role, it.content) }
+            val system = if (history.isEmpty()) request.context.takeIf { it.isNotBlank() } else null
+            val result = provider.generate(GenerateRequest(prompt = request.prompt, system = system, history = history))
             val confidence = defaultConfidence.coerceIn(0.0, 1.0)
             ExternalBrainResponse(
                 text = result.text,

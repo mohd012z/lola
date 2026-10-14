@@ -65,6 +65,7 @@ on:
       - "lola_android_credentials.py"
       - "lola_android_provider_factory.py"
       - "lola_android_minda_defaults.py"
+      - "lola_android_multi_turn.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
@@ -148,6 +149,7 @@ on:
       - "lola_android_credentials.py"
       - "lola_android_provider_factory.py"
       - "lola_android_minda_defaults.py"
+      - "lola_android_multi_turn.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
@@ -256,6 +258,7 @@ jobs:
             lola_android_credentials.py \
             lola_android_provider_factory.py \
             lola_android_minda_defaults.py \
+            lola_android_multi_turn.py \
             lola_android_provider_state.py \
             lola_android_privacy_classifier.py \
             lola_android_lifecycle_cancellation.py \
@@ -330,6 +333,8 @@ jobs:
         run: python lola.py --android-provider-factory-smoke
       - name: "Android Minda default cloud-provider gate (prefill defaults to the self-hosted Minda endpoint, explicit-Save invariant intact)"
         run: python lola.py --android-minda-defaults-smoke
+      - name: "Android multi-turn messages[] gate (real conversation history sent as messages[], legacy shape preserved when empty, no system double-send)"
+        run: python lola.py --android-multi-turn-smoke
       - name: "P43 Android provider state machine + typed results gate (thread P19D: state machine, 401-no-retry, local-only privacy, falsification)"
         run: python lola.py --android-provider-state-smoke
       - name: "P44 Android AUTO privacy classifier gate (thread P19E: deterministic local-first policy, sensitive never uploads, local-ready serves local-first)"

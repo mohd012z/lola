@@ -137,6 +137,13 @@ class OpenAiCompatibleProvider(
         request.system?.takeIf { it.isNotBlank() }?.let {
             messages.put(JSONObject().put("role", "system").put("content", it))
         }
+        // Real multi-turn: prior turns become their own messages[] entries, in
+        // order, and the current prompt is the final `user` message. When
+        // `history` is empty this emits exactly [system?] + user(prompt) — the
+        // pre-multi-turn shape, so every existing caller and test is unchanged.
+        request.history.forEach { turn ->
+            messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
+        }
         messages.put(JSONObject().put("role", "user").put("content", request.prompt))
         val payload = JSONObject()
             .put("model", config.model)

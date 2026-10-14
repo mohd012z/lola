@@ -2,7 +2,8 @@ package com.msa.lola.brain
 
 data class ExternalBrainRequest(
     val prompt: String,
-    val context: String
+    val context: String,
+    val history: List<ConversationTurn> = emptyList(),
 ) {
     init {
         require(prompt.isNotBlank()) { "prompt must not be blank" }
