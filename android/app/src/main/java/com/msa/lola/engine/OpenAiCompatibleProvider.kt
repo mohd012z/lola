@@ -149,6 +149,27 @@ class OpenAiCompatibleProvider(
             .put("model", config.model)
             .put("messages", messages)
             .put("stream", false)
+        // Tool/function calling: only emit `tools` when the caller provided
+        // some (a bare chat request must not send an empty array — some
+        // endpoints reject it). Verified live against Minda: with tools present
+        // the model returns finish_reason:tool_calls and content:null.
+        if (request.tools.isNotEmpty()) {
+            val tools = JSONArray()
+            request.tools.forEach { spec ->
+                tools.put(
+                    JSONObject()
+                        .put("type", "function")
+                        .put(
+                            "function",
+                            JSONObject()
+                                .put("name", spec.name)
+                                .put("description", spec.description)
+                                .put("parameters", JSONObject(spec.parameters)),
+                        ),
+                )
+            }
+            payload.put("tools", tools)
+        }
 
         val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
         val response = try {
@@ -209,11 +230,31 @@ class OpenAiCompatibleProvider(
         val message = choices.getJSONObject(0).optJSONObject("message")
             ?: run { transition(FailureKind.InvalidResponse); throw InvalidResponse("response missing message") }
         val text = message.optString("content").trim()
-        if (text.isEmpty()) {
+        // Parse tool calls (may be absent for a plain text answer).
+        val toolCalls = message.optJSONArray("tool_calls")?.let { arr ->
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val tc = arr.getJSONObject(i)
+                    val fn = tc.optJSONObject("function") ?: continue
+                    val fnName = fn.optString("name").trim()
+                    if (fnName.isEmpty()) continue
+                    add(
+                        ToolCall(
+                            id = tc.optString("id").trim(),
+                            name = fnName,
+                            arguments = fn.optString("arguments").trim(),
+                        ),
+                    )
+                }
+            }
+        }.orEmpty()
+        // A tool-call answer legitimately has content:null/empty (Minda does).
+        // Only fail when there is NEITHER text NOR a tool call.
+        if (text.isEmpty() && toolCalls.isEmpty()) {
             transition(FailureKind.InvalidResponse)
-            throw InvalidResponse("response has empty content")
+            throw InvalidResponse("response has empty content and no tool calls")
         }
         state = ProviderState.READY
-        return GenerateResult(text, id, false)
+        return GenerateResult(text, id, false, toolCalls = toolCalls)
     }
 }
