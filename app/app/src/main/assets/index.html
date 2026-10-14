@@ -166,6 +166,11 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 #miniFoot{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);align-items:flex-end}
 #miniInput{flex:1;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:18px;padding:8px 12px;font:inherit;font-size:.85rem;resize:none;max-height:80px}
 #miniFoot .cbtn{width:34px;height:34px;font-size:1rem}
+/* Work + Chat: shared conversation below a scrollable workspace panel. */
+body.in-work #workCol{top:64px;bottom:auto;height:42vh;overflow-y:auto;border-bottom:1px solid var(--line);background:var(--bg);z-index:1}
+body.in-work #chatCol{top:calc(64px + 42vh);bottom:0;min-height:0}
+body.in-work #msgsWrap{min-height:0}
+@media(max-height:650px){body.in-work #workCol{height:34vh}body.in-work #chatCol{top:calc(64px + 34vh)}}
 </style>
 </head>
 <body>
@@ -404,11 +409,17 @@ let agentMode=false;
 let previewText='';
 /* ---------- segment (Chat | Work) ---------- */
 function seg(v){
-  $('segChat').classList.toggle('on',v==='chat');
-  $('segWork').classList.toggle('on',v==='work');
-  $('chatCol').style.display=v==='chat'?'flex':'none';
-  $('workCol').classList.toggle('on',v==='work');
-  if(v==='work')refreshWorks();
+  const inWork = v === 'work';
+  $('segChat').classList.toggle('on', !inWork);
+  $('segWork').classList.toggle('on', inWork);
+  // Keep the SAME chat transcript, composer and agent controls visible in Work.
+  // No duplicate chat state: work files remain available above the conversation.
+  $('chatCol').style.display = 'flex';
+  $('chatCol').classList.toggle('work-chat', inWork);
+  $('workCol').classList.toggle('on', inWork);
+  document.body.classList.toggle('in-work', inWork);
+  $('topTitleTxt').style.display = 'none';
+  if(inWork)refreshWorks();
 }
 /* ---------- drawer navigation hub ---------- */
 function navTo(target){
