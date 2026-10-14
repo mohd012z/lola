@@ -236,9 +236,9 @@ body.in-work #workManagerOpen{display:inline-flex}
 </div>
 
 <!-- ================= WORK SEGMENT ================= -->
-<div id="workCol">
+<div id="workCol" role="dialog" aria-label="Manage Works and documents" aria-modal="true">
   <div class="inner">
-    <div class="managerHead"><b>🗂 Manage Works</b><button class="btn ghost" onclick="closeWorkManager()">✕ Close</button></div>
+    <div class="managerHead"><b>🗂 Manage Works</b><button class="btn ghost" onclick="closeWorkManager()" aria-label="Close Work manager">✕ Close</button></div>
     <div class="card" style="display:flex;justify-content:space-between;align-items:center">
       <div><h3 style="margin:0">🗂 Works</h3><div class="sub">Named file workspaces — folders stay references, files are read on demand</div></div>
       <button class="btn primary" onclick="createWork()">＋ New</button>
@@ -248,7 +248,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div class="row">
         <button class="btn ghost" onclick="pickWorkFiles()">📄 Add files (copy)</button>
         <button class="btn ghost" onclick="pickWorkFolder()">📁 Add folder (reference)</button>
-        <button class="btn ghost" onclick="Lola.pickOfflinePdfOcr();$('ocrResult').textContent='Scanning selected PDF page 1 locally…'">🔎 OCR PDF (offline)</button>
+        <button class="btn ghost" onclick="Lola.pickOfflinePdfOcr();$('ocrResult').textContent='Choose a PDF in Android Files, then tap View OCR.'">🔎 OCR PDF (offline)</button>
         <button class="btn ghost" onclick="showOfflineOcr()">View OCR</button>
       </div>
       <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
@@ -438,15 +438,15 @@ function seg(v){
   $('topTitleTxt').style.display = 'none';
   if(inWork)refreshWorks();
 }
-function openWorkManager(){seg('work');refreshWorks();$('workCol').classList.add('on')}
-function closeWorkManager(){$('workCol').classList.remove('on')}
+function openWorkManager(){seg('work');refreshWorks();$('workCol').classList.add('on');$('workCol').scrollTop=0}
+function closeWorkManager(){$('workCol').classList.remove('on');$('segWork').focus()}
 /* ---------- drawer navigation hub ---------- */
 function navTo(target){
   if(target==='models')openSheet('sheet-models');
   else if(target==='plugins')openSheet('sheet-plugins');
   else if(target==='settings')openSheet('sheet-settings');
 }
-function goHome(){closeSheets();closeDrawer()}
+function goHome(){closeSheets();closeDrawer();closeWorkManager()}
 /* ---------- drawer ---------- */
 function openDrawer(){$('drawer').classList.add('on');$('scrim').classList.add('on');refreshSessions();refreshEnvelope()}
 function closeDrawer(){$('drawer').classList.remove('on');$('scrim').classList.remove('on')}
@@ -791,6 +791,7 @@ function showOfflineOcr(){
   try{
     const r=JSON.parse(Lola.offlineOcrResultJson());
     $('ocrResult').textContent=(r.busy?'Scanning… ':'Page '+r.page+' OCR result:\\n')+r.text;
+    if(r.busy){setTimeout(()=>{if($('workCol').classList.contains('on'))showOfflineOcr()},850)}
   }catch(e){$('ocrResult').textContent='OCR status unavailable: '+e.message}
 }
 function refreshWorks(){
