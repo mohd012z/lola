@@ -133,13 +133,35 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? -> if (uri != null) ui { startImport(uri) } }
 
+    @Volatile private var offlineOcrResult = "No PDF scanned yet"
+    @Volatile private var offlineOcrBusy = false
+    private val pickOfflinePdf = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null && !offlineOcrBusy) {
+            offlineOcrBusy = true
+            offlineOcrResult = "Scanning first PDF page offline..."
+            Thread {
+                offlineOcrResult = try {
+                    OfflinePdfOcr.scan(this, uri, 1).ifBlank { "(No Latin text detected on page 1)" }
+                } catch (e: Exception) { "OCR failed: " + (e.message ?: "unknown error") }
+                offlineOcrBusy = false
+            }.start()
+        }
+    }
+
     private val pickWorkFiles = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> -> if (uris.isNotEmpty()) ui { addFilesToWork(uris) } }
 
     private val pickWorkFolder = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
-    ) { uri: Uri? -> if (uri != null) ui { importFolderToWork(uri) } }
+    ) { uri: Uri? ->
+        if (uri != null) ui {
+            importFolderToWork(uri)
+            webView.evaluateJavascript("refreshWorks();", null)
+        } else toast("Folder selection cancelled — no changes made")
+    }
 
     private val micPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -465,10 +487,18 @@ class MainActivity : AppCompatActivity() {
             runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
                 .onFailure { runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             val name = DocumentFile.fromTreeUri(this, uri)?.name ?: "folder"
-            val wf = worksStore.addFolder(workId, name, uri.toString())
-            val canRead = DocumentFile.fromTreeUri(this, uri)?.listFiles()?.isNotEmpty()
-            toast(if (canRead == false) "Folder \"$name\" added but list is empty (check it has files)"
-                   else "Folder \"$name\" added (referenced — files readable on demand)")
+            val root = DocumentFile.fromTreeUri(this, uri)
+            if (root == null || !root.canRead()) {
+                toast("Cannot read selected folder. Choose a folder in Android Files and grant access.")
+                return
+            }
+            worksStore.addFolder(workId, name, uri.toString())
+            val canRead = runCatching { root.listFiles().isNotEmpty() }.getOrNull()
+            toast(when (canRead) {
+                true -> "Folder \"$name\" added — files accessible"
+                false -> "Folder \"$name\" added — folder is empty or files are not visible"
+                null -> "Folder \"$name\" added — unable to verify contents"
+            })
         } catch (e: Exception) {
             toast("Folder import failed: " + e.message)
         }
@@ -1116,12 +1146,58 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun pickWorkFolder() = ui { pickWorkFolder.launch(null) }
 
+        /** Offline inventory of a SAF folder reference; metadata only, never pretend it is OCR. */
+        /** Capability report: imported GGUF is not equivalent to an executable local model. */
+        @android.webkit.JavascriptInterface
+        fun pickOfflinePdfOcr() = ui { pickOfflinePdf.launch(arrayOf("application/pdf")) }
+
+        @android.webkit.JavascriptInterface
+        fun offlineOcrResultJson(): String = JSONObject()
+            .put("busy", offlineOcrBusy)
+            .put("text", offlineOcrResult)
+            .put("page", 1)
+            .toString()
+
+        @android.webkit.JavascriptInterface
+        fun offlineCapabilityJson(): String = JSONObject()
+            .put("gguf_import", modelStore.listModels().isNotEmpty())
+            .put("active_model", activeModelId ?: JSONObject.NULL)
+            .put("native_inference", false)
+            .put("offline_chat", false)
+            .put("pdf_text_extraction", false)
+            .put("pdf_ocr", "single_page_latin_ocr_available")
+            .put("offline_document_search", false)
+            .put("next_step", "Integrate and test arm64 llama.cpp JNI runtime; expand PDF OCR to all pages with persistent indexing")
+            .toString()
+
+        @android.webkit.JavascriptInterface
+        fun scanWorkFolder(fid: String): String {
+            val wf = workFolders().firstOrNull { it.folderId == fid }
+                ?: return JSONObject().put("error", "folder not found").toString()
+            return try {
+                val files = listFolderRef(wf)
+                val arr = JSONArray()
+                files.take(500).forEach { node ->
+                    arr.put(JSONObject().put("path", node.path).put("size_bytes", node.sizeBytes))
+                }
+                JSONObject().put("folder", wf.name).put("total", files.size)
+                    .put("listed", arr.length()).put("truncated", files.size > 500)
+                    .put("files", arr).put("ocr_status", "not_available_in_android")
+                    .toString()
+            } catch (e: Exception) {
+                JSONObject().put("error", e.message ?: "folder scan failed").toString()
+            }
+        }
+
         @android.webkit.JavascriptInterface
         fun removeWorkFolder(fid: String): Boolean {
             val wid = activeWork ?: return false
-            val ok = worksStore.removeFolder(wid, fid)
-            if (ok) releaseFolderUri(wid, fid)
-            return ok
+            // Release persisted SAF access while the folder reference still exists.
+            // Removing the reference must never delete the actual device folder.
+            val exists = worksStore.folders(wid).any { it.folderId == fid }
+            if (!exists) return false
+            releaseFolderUri(wid, fid)
+            return worksStore.removeFolder(wid, fid)
         }
 
         @android.webkit.JavascriptInterface

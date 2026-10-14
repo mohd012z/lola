@@ -157,7 +157,13 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 /* ---------- mini chat overlay ---------- */
 #miniBubble{position:fixed;right:14px;bottom:118px;width:50px;height:50px;border-radius:50%;background:var(--accent);color:#fff;font-size:1.35rem;display:flex;align-items:center;justify-content:center;z-index:90;cursor:grab;user-select:none;touch-action:none;box-shadow:0 4px 16px #0009}
 #miniPanel{position:fixed;right:10px;bottom:150px;width:min(88vw,380px);max-height:58vh;display:none;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:18px;z-index:91;box-shadow:0 8px 32px #000c;overflow:hidden}
+#miniPanel{height:min(52vh,460px);min-width:260px;min-height:210px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 80px);resize:none;touch-action:auto}
 #miniPanel.on{display:flex}
+#miniHead{touch-action:none;cursor:move;user-select:none}
+#miniResize{position:absolute;left:0;top:0;width:27px;height:27px;cursor:nwse-resize;touch-action:none;z-index:2;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:17px}
+#miniTools{display:flex;gap:5px;align-items:center}
+#miniTools button{font-size:.76rem;border:1px solid var(--line);border-radius:7px;padding:4px 7px}
+
 #miniHead{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);font-size:.82rem;font-weight:700}
 #miniHead button{border:none;background:none;color:var(--muted);cursor:pointer;font-size:1.05rem;padding:2px 6px}
 #miniMsgs{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:140px}
@@ -166,6 +172,11 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 #miniFoot{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);align-items:flex-end}
 #miniInput{flex:1;border:1px solid var(--line);background:#242424;color:var(--text);border-radius:18px;padding:8px 12px;font:inherit;font-size:.85rem;resize:none;max-height:80px}
 #miniFoot .cbtn{width:34px;height:34px;font-size:1rem}
+/* Work + Chat: shared conversation below a scrollable workspace panel. */
+body.in-work #workCol{top:64px;bottom:auto;height:42vh;overflow-y:auto;border-bottom:1px solid var(--line);background:var(--bg);z-index:1}
+body.in-work #chatCol{top:calc(64px + 42vh);bottom:0;min-height:0}
+body.in-work #msgsWrap{min-height:0}
+@media(max-height:650px){body.in-work #workCol{height:34vh}body.in-work #chatCol{top:calc(64px + 34vh)}}
 </style>
 </head>
 <body>
@@ -231,9 +242,12 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
       <div class="row">
         <button class="btn ghost" onclick="pickWorkFiles()">📄 Add files (copy)</button>
         <button class="btn ghost" onclick="pickWorkFolder()">📁 Add folder (reference)</button>
+        <button class="btn ghost" onclick="Lola.pickOfflinePdfOcr();$('ocrResult').textContent='Scanning selected PDF page 1 locally…'">🔎 OCR PDF (offline)</button>
+        <button class="btn ghost" onclick="showOfflineOcr()">View OCR</button>
       </div>
       <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
     </div>
+    <div id="ocrResult" class="card sub" style="white-space:pre-wrap;max-height:180px;overflow:auto" aria-live="polite">Offline PDF OCR: select a PDF, then tap View OCR after processing. Page 1 only.</div>
     <div id="workList"></div>
   </div>
 </div>
@@ -387,7 +401,8 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 <!-- ================= MINI CHAT OVERLAY ================= -->
 <div id="miniBubble" title="Mini chat">💬</div>
 <div id="miniPanel">
-  <div id="miniHead"><span>💬 Mini chat</span><span><button onclick="toggleMini(false)">✕</button></span></div>
+  <div id="miniResize" title="Drag to resize">◢</div>
+  <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button onclick="toggleAssistant(true)" title="AI Assistant">🤖 AI</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
   <div id="miniMsgs"></div>
   <div id="miniFoot">
     <input id="miniInput" placeholder="Quick message…">
@@ -404,11 +419,17 @@ let agentMode=false;
 let previewText='';
 /* ---------- segment (Chat | Work) ---------- */
 function seg(v){
-  $('segChat').classList.toggle('on',v==='chat');
-  $('segWork').classList.toggle('on',v==='work');
-  $('chatCol').style.display=v==='chat'?'flex':'none';
-  $('workCol').classList.toggle('on',v==='work');
-  if(v==='work')refreshWorks();
+  const inWork = v === 'work';
+  $('segChat').classList.toggle('on', !inWork);
+  $('segWork').classList.toggle('on', inWork);
+  // Keep the SAME chat transcript, composer and agent controls visible in Work.
+  // No duplicate chat state: work files remain available above the conversation.
+  $('chatCol').style.display = 'flex';
+  $('chatCol').classList.toggle('work-chat', inWork);
+  $('workCol').classList.toggle('on', inWork);
+  document.body.classList.toggle('in-work', inWork);
+  $('topTitleTxt').style.display = 'none';
+  if(inWork)refreshWorks();
 }
 /* ---------- drawer navigation hub ---------- */
 function navTo(target){
@@ -659,11 +680,18 @@ function renderMsgs(j){
 }
 function attachWork(){
   let j;try{j=JSON.parse(Lola.workFilesJson())}catch(e){alert('attach: '+e.message);return}
-  if(!j.active_work){alert('No active work. Open Work (top) → ＋ New, then add files.');return}
+  // Direct phone import is available even when no Work has been created.
+  // The native picker copies the chosen files into the active Work.
+  const root=$('attachList');root.innerHTML='';
+  const direct=document.createElement('button');direct.className='btn primary';
+  direct.textContent='📂 Choose files from phone';
+  direct.style.cssText='width:100%;margin-bottom:12px;text-align:left';
+  direct.onclick=()=>{closeSheets();pickWorkFiles();$('statusLine').textContent='Choose files in Android Files. Return to ＋ after import to attach.'};
+  root.appendChild(direct);
+  if(!j.active_work){$('attachSub').textContent='Import a file from your phone to create Work 1, then tap ＋ again to attach it.';openSheet('sheet-attach');return}
   const files=j.files||[];const folders=j.folders||[];
   if(!files.length&&!folders.length){alert('Active work \"'+j.name+'\" has no files yet. Add files or a folder reference in Work.');return}
   $('attachSub').innerHTML='Active work: <b>'+esc(j.name)+'</b> — tap a file to attach its content to the next message.';
-  const root=$('attachList');root.innerHTML='';
   files.forEach(f=>{
     const d=document.createElement('div');d.className='attFile';
     d.innerHTML='📄 '+esc(f.filename)+' <span class="sz">'+fmtBytes(f.size_bytes)+'</span>';
@@ -750,6 +778,12 @@ function previewCopy(){
   setTimeout(()=>b.textContent='⧉ copy',1500);
 }
 function closePreview(){$('previewModal').classList.remove('on');$('previewBody').innerHTML=''}
+function showOfflineOcr(){
+  try{
+    const r=JSON.parse(Lola.offlineOcrResultJson());
+    $('ocrResult').textContent=(r.busy?'Scanning… ':'Page '+r.page+' OCR result:\\n')+r.text;
+  }catch(e){$('ocrResult').textContent='OCR status unavailable: '+e.message}
+}
 function refreshWorks(){
   let j;try{j=JSON.parse(Lola.worksJson())}catch(e){return}
   const root=$('workList');root.innerHTML='';
@@ -783,8 +817,24 @@ function refreshWorks(){
       const r=document.createElement('div');r.className='wfile';
       r.innerHTML='<span>📁 '+esc(f.name)+' <span class="sub">reference · read on demand</span></span>';
       const acts=document.createElement('span');acts.className='acts';
+      const scan=document.createElement('button');scan.textContent='🔎';scan.title='Offline folder inventory (filenames only; no OCR)';
+      scan.onclick=()=>{
+        Lola.setActiveWork(w.id);
+        let result;try{result=JSON.parse(Lola.scanWorkFolder(f.folder_id))}catch(e){alert('Folder scan failed: '+e);return}
+        if(result.error){alert('Folder scan: '+result.error);return}
+        const box=document.createElement('div');box.className='card';
+        const heading=document.createElement('div');heading.className='sub';
+        heading.textContent='Offline inventory: '+result.total+' files. OCR not yet available. '+(result.truncated?'Results limited to 500 files.':'');
+        const input=document.createElement('input');input.placeholder='Filter filenames / paths';input.style.width='100%';
+        const list=document.createElement('div');list.style.cssText='max-height:220px;overflow:auto;white-space:pre-wrap;font-size:.8rem';
+        const render=()=>{const q=input.value.toLowerCase();list.textContent=(result.files||[]).filter(x=>x.path.toLowerCase().includes(q)).slice(0,100).map(x=>x.path).join('\\n')||'No matching filenames'};
+        input.oninput=render;render();box.append(heading,input,list);
+        const old=r.querySelector('.folder-inventory');if(old)old.remove();
+        box.classList.add('folder-inventory');r.appendChild(box);
+      };
+      acts.appendChild(scan);
       const dl=document.createElement('button');dl.textContent='✕';
-      dl.onclick=()=>{Lola.setActiveWork(w.id);Lola.removeWorkFolder(w.id,f.folder_id);refreshWorks()};
+      dl.onclick=()=>{if(!confirm('Remove folder reference "'+f.name+'" from '+w.name+'? Files on your device will NOT be deleted.'))return;Lola.setActiveWork(w.id);const ok=Lola.removeWorkFolder(f.folder_id);if(!ok)alert('Unable to remove folder reference. Please retry.');refreshWorks()};
       acts.appendChild(dl);r.appendChild(acts);d.appendChild(r);
     });
     root.appendChild(d);
@@ -924,6 +974,50 @@ $('miniBubble').addEventListener('click',()=>toggleMini());
 /* close the mini panel when the app is backgrounded (switching apps) */
 document.addEventListener('visibilitychange',()=>{if(document.hidden)toggleMini(false)});
 window.addEventListener('pagehide',()=>toggleMini(false));
+/* Mini chat shares the primary Chat session and provider; it does not invent a second inference path. */
+function miniAgentToggle(){agentMode=!agentMode;const b=$('miniTools').querySelector('button');b.style.color=agentMode?'var(--accent)':'';b.setAttribute('aria-pressed',String(agentMode))}
+function miniOpenFull(){toggleMini(false);seg('chat')}
+(()=>{
+  const p=$('miniPanel'),head=$('miniHead'),grip=$('miniResize');
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  function start(e,resize){
+    if(!resize&&e.target.closest('button'))return;
+    e.preventDefault();
+    const r=p.getBoundingClientRect(),sx=e.clientX,sy=e.clientY;
+    const initial={left:r.left,top:r.top,width:r.width,height:r.height};
+    const el=resize?grip:head;
+    el.setPointerCapture(e.pointerId);
+    const move=ev=>{
+      const dx=ev.clientX-sx,dy=ev.clientY-sy;
+      if(resize){
+        const right=initial.left+initial.width,bottom=initial.top+initial.height;
+        const left=clamp(initial.left+dx,6,right-260),top=clamp(initial.top+dy,65,bottom-210);
+        p.style.left=left+'px';p.style.top=top+'px';
+        p.style.width=(right-left)+'px';p.style.height=(bottom-top)+'px';
+      }else{
+        p.style.left=clamp(initial.left+dx,6,innerWidth-initial.width-6)+'px';
+        p.style.top=clamp(initial.top+dy,65,innerHeight-initial.height-6)+'px';
+      }
+      p.style.right='auto';p.style.bottom='auto';
+    };
+    const end=()=>{
+      el.removeEventListener('pointermove',move);
+      el.removeEventListener('pointerup',end);
+      el.removeEventListener('pointercancel',end);
+      try{localStorage.setItem('lolaMiniRect',JSON.stringify({left:p.style.left,top:p.style.top,width:p.style.width,height:p.style.height}))}catch(_){}
+    };
+    el.addEventListener('pointermove',move);
+    el.addEventListener('pointerup',end);
+    el.addEventListener('pointercancel',end);
+  }
+  head.addEventListener('pointerdown',e=>start(e,false));
+  grip.addEventListener('pointerdown',e=>start(e,true));
+  try{const r=JSON.parse(localStorage.getItem('lolaMiniRect')||'null');if(r){
+    if(r.width)p.style.width=r.width;if(r.height)p.style.height=r.height;
+    if(r.left){p.style.left=r.left;p.style.right='auto'}
+    if(r.top){p.style.top=r.top;p.style.bottom='auto'}
+  }}catch(_){}
+})();
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
   try{Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
