@@ -429,7 +429,7 @@ function seg(v){
   $('segChat').classList.toggle('on', !inWork);
   $('segWork').classList.toggle('on', inWork);
   // Keep the SAME chat transcript, composer and agent controls visible in Work.
-  // No duplicate chat state: work files remain available above the conversation.
+  // No duplicate chat state: Work management opens separately from the conversation.
   $('chatCol').style.display = 'flex';
   $('chatCol').classList.toggle('work-chat', inWork);
   // Work mode keeps full-height chat. Open manager only when requested.
@@ -699,7 +699,7 @@ function attachWork(){
   root.appendChild(direct);
   if(!j.active_work){$('attachSub').textContent='Import a file from your phone to create Work 1, then tap ＋ again to attach it.';openSheet('sheet-attach');return}
   const files=j.files||[];const folders=j.folders||[];
-  if(!files.length&&!folders.length){alert('Active work \"'+j.name+'\" has no files yet. Add files or a folder reference in Work.');return}
+  if(!files.length&&!folders.length){$('attachSub').textContent='No files in this Work yet. Choose files from phone above to import them.';openSheet('sheet-attach');return}
   $('attachSub').innerHTML='Active work: <b>'+esc(j.name)+'</b> — tap a file to attach its content to the next message.';
   files.forEach(f=>{
     const d=document.createElement('div');d.className='attFile';
