@@ -139,7 +139,12 @@ class MainActivity : AppCompatActivity() {
 
     private val pickWorkFolder = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
-    ) { uri: Uri? -> if (uri != null) ui { importFolderToWork(uri) } }
+    ) { uri: Uri? ->
+        if (uri != null) ui {
+            importFolderToWork(uri)
+            webView.evaluateJavascript("refreshWorks();", null)
+        } else toast("Folder selection cancelled — no changes made")
+    }
 
     private val micPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -465,10 +470,18 @@ class MainActivity : AppCompatActivity() {
             runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
                 .onFailure { runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             val name = DocumentFile.fromTreeUri(this, uri)?.name ?: "folder"
-            val wf = worksStore.addFolder(workId, name, uri.toString())
-            val canRead = DocumentFile.fromTreeUri(this, uri)?.listFiles()?.isNotEmpty()
-            toast(if (canRead == false) "Folder \"$name\" added but list is empty (check it has files)"
-                   else "Folder \"$name\" added (referenced — files readable on demand)")
+            val root = DocumentFile.fromTreeUri(this, uri)
+            if (root == null || !root.canRead()) {
+                toast("Cannot read selected folder. Choose a folder in Android Files and grant access.")
+                return
+            }
+            worksStore.addFolder(workId, name, uri.toString())
+            val canRead = runCatching { root.listFiles().isNotEmpty() }.getOrNull()
+            toast(when (canRead) {
+                true -> "Folder \"$name\" added — files accessible"
+                false -> "Folder \"$name\" added — folder is empty or files are not visible"
+                null -> "Folder \"$name\" added — unable to verify contents"
+            })
         } catch (e: Exception) {
             toast("Folder import failed: " + e.message)
         }
