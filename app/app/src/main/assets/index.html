@@ -795,7 +795,7 @@ function refreshWorks(){
       r.innerHTML='<span>📁 '+esc(f.name)+' <span class="sub">reference · read on demand</span></span>';
       const acts=document.createElement('span');acts.className='acts';
       const dl=document.createElement('button');dl.textContent='✕';
-      dl.onclick=()=>{Lola.setActiveWork(w.id);Lola.removeWorkFolder(w.id,f.folder_id);refreshWorks()};
+      dl.onclick=()=>{if(!confirm('Remove folder reference "'+f.name+'" from '+w.name+'? Files on your device will NOT be deleted.'))return;Lola.setActiveWork(w.id);const ok=Lola.removeWorkFolder(f.folder_id);if(!ok)alert('Unable to remove folder reference. Please retry.');refreshWorks()};
       acts.appendChild(dl);r.appendChild(acts);d.appendChild(r);
     });
     root.appendChild(d);
