@@ -1299,7 +1299,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun deleteSession(id: String): Boolean {
-            if (chatPending) return false
+            if (chatPending || ChatOverlayService.isChatBusy()) return false
             val ok = chatSessions.delete(id)
             if (ok) {
                 activeSession = if (activeSession == id) chatSessions.list().firstOrNull()?.id else activeSession
@@ -1310,7 +1310,8 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun clearChat() {
-            val sid = activeSession
+            if (chatPending || ChatOverlayService.isChatBusy()) return
+            val sid = selectedChat()
             if (sid != null) {
                 chatSessions.clear(sid)
                 val fresh = chatSessions.create("Chat", activeWork)
