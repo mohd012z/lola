@@ -1,11 +1,13 @@
 package com.msa.lola.roast
 
 import android.app.*
+import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.*
 import android.graphics.PixelFormat
 import android.os.*
+import android.os.Process
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.view.*
@@ -25,10 +27,15 @@ class RoastBubbleService : Service(), TextToSpeech.OnInitListener {
     private val tick = object : Runnable {
         override fun run() {
             if (!started) return
+            val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+            if (!Settings.canDrawOverlays(this) || appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) != AppOpsManager.MODE_ALLOWED) {
+                stopSelf()
+                return
+            }
             val (minutes, launches) = usageInLastTenMinutes()
             val message = RoastPolicy.message(minutes, launches)
             bubble?.text = "LOLA 🔥\n$message\nTap to pause"
-            speech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "roast")
+            if (speech?.isSpeaking != true) speech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "roast")
             handler.postDelayed(this, RoastPolicy.INTERVAL_MS)
         }
     }
@@ -43,7 +50,9 @@ class RoastBubbleService : Service(), TextToSpeech.OnInitListener {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!Settings.canDrawOverlays(this)) {
+        val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+        val usageAllowed = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+        if (!Settings.canDrawOverlays(this) || !usageAllowed) {
             stopSelf()
             return START_NOT_STICKY
         }
