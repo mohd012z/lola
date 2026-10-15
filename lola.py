@@ -402,6 +402,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P48 Android instrumentation adversarial suite gate (thread P19H: starts in D). Source-level gate over the real-device proof half: androidTest AdversarialControllerInstrumentedTest (rapid-fire serialization under the heavyweight admission — exactly one local generation in flight, the rest REJECTED, no stale session; stop→CANCELLED on device; the LOCAL_ONLY sensitive prompt never reaches the cloud, CEE-answered or controlled) + CredentialAtRestInstrumentedTest (token round-trip through the REAL Android Keystore, plaintext absent from the secrets file / DataStore / files dir, fresh IV per envelope, GCM tamper detection) + RealGgufInferenceInstrumentedTest @Ignore'd by default (no model in CI; run explicitly with lolaModelPath) + .github/workflows/android-apk.yml building/uploading the androidTest APK and the connected-check job am-instrumenting both suites. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-chat-attachments-smoke",
+        action="store_true",
+        help="Run the chat-attachments + offline-document-reading gate. Source-level gate over the answer to 'how does the offline AI read/OCR documents from the import folder': cloud/CloudProviderPresets (Minda team endpoint first, then OpenAI/ChatGPT and Groq as one-tap PREFILLS — Save stays explicit, the OpenAI literals live in the presets file not the settings screen) + chat/DocumentReader (sealed Text/OcrNeeded/Unreadable result, format dispatch, on-device pdfbox-android PDF text-layer seam, imports-folder copy, prompt composition truncated to a 12k-char context budget with an explicit ellipsis marker — scanned PDFs and images honestly report OcrNeeded as the next slice, they never crash) + LolaLiveChatScreen (the attach button -> SAF OpenDocument picker -> off-device read on pick -> chip + status -> submitted into the prompt, cleared after send) + the pdfbox-android gradle dependency. JVM falsification tests (DocumentReaderTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -916,6 +921,15 @@ def main() -> int:
         from lola_android_adversarial_suite import run_android_adversarial_suite_smoke
 
         result = run_android_adversarial_suite_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_chat_attachments_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-chat-attachments-smoke must run without target inputs.")
+        from lola_android_chat_attachments import run_android_chat_attachments_smoke
+
+        result = run_android_chat_attachments_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
