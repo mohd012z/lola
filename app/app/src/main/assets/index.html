@@ -682,7 +682,7 @@ function bindSession(s){
   Lola.bindProviderForSession(pid||'');
   refreshSessions();
 }
-function doNewChat(){Lola.newChat('Chat');agentMode=false;syncAgent();goHome();tickImport();refreshSessions()}
+function doNewChat(){Lola.newChat('');agentMode=false;syncAgent();goHome();tickImport();refreshSessions()}
 function workChat(workId){
   const sid=Lola.workChat(workId);
   if(!sid){alert('Work chat: no works found');return}
