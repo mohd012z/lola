@@ -30,8 +30,8 @@ class ChatRunner(
     @Volatile var lastChat = 0L
 
     /** The provider this runner would use right now (session-bound or global). */
-    fun resolveProvider(): Provider? {
-        activeSession?.let { sid ->
+    fun resolveProvider(sessionId: String? = activeSession): Provider? {
+        sessionId?.let { sid ->
             sessions.get(sid)?.providerId
                 ?.takeIf { it.isNotBlank() }
                 ?.takeIf { pid -> store.get(pid) != null }
@@ -41,16 +41,16 @@ class ChatRunner(
     }
 
     /** Blocking chat. Call from a worker thread (never the UI thread). */
-    fun run(text: String, useAgent: Boolean) {
+    fun run(text: String, useAgent: Boolean, sessionId: String? = null) {
         if (busy) return
         val msg = text.trim()
         if (msg.isEmpty()) return
-        val sid = ensureSession()
+        val sid = sessionId?.takeIf { sessions.get(it) != null } ?: ensureSession()
         busy = true
         lastError = null
         lastChat = System.currentTimeMillis()
         try {
-            val provider = resolveProvider()
+            val provider = resolveProvider(sid)
             val history = sessions.load(sid).takeLast(31)
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
