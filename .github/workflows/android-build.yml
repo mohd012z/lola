@@ -31,6 +31,20 @@ jobs:
           mv /tmp/ct/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+      - name: Verify embedded multi-chat JavaScript syntax and controls
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          html = pathlib.Path("app/app/src/main/assets/index.html").read_text()
+          match = re.search(r"<script>(.*?)</script>", html, re.S)
+          assert match, "embedded WebView script missing"
+          pathlib.Path("/tmp/lola-embedded.js").write_text(match.group(1))
+          for control in ("chatThreads", "miniThread", "assThread", "assThreadRow"):
+              assert 'id="' + control + '"' in html, control + " UI missing"
+          for handler in ("openChatThread", "assSwitch", "assNewChat", "miniNewChat"):
+              assert "function " + handler + "(" in html, handler + " handler missing"
+          PY
+          node --check /tmp/lola-embedded.js
       - name: JVM unit tests (incl. real-artifact GGUF cross-language test)
         working-directory: app
         run: ./gradlew testDebugUnitTest --no-daemon
