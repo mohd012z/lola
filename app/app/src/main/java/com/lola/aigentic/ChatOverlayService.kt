@@ -251,7 +251,7 @@ class ChatOverlayService : Service() {
         }
         newChat.setOnClickListener {
             val r = runner ?: return@setOnClickListener
-            val sid = r.sessions.create("Chat", null)
+            val sid = r.sessions.create("Chat " + (r.sessions.list().size + 1), null)
             r.sessions.select(sid)
             r.activeSession = sid
             lastRendered = -1
