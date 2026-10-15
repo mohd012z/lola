@@ -67,9 +67,19 @@ assistant and ai chat bubble".
 ## Next slice (designed, not built)
 - **OCR**: ML Kit text-recognition (or otmltesseract) behind `PdfDocumentText`
   for scanned PDFs + a direct image path -> flip `OcrNeeded` to `Text`.
-- **Persistent imports folder**: `imports/` under filesDir + a "Documents"
-  page that lists imported files and re-attaches them without re-picking.
+- **Persistent imports folder**: a real document import FOLDER does not exist
+  yet (main's `AndroidModelLoader.importAndLoad` imports GGUF MODELS, not
+  documents — do not conflate). Slice: `imports/` under filesDir + a
+  "Documents" page that lists imported files and re-attaches them without
+  re-picking; each file gets the same offline read path as this slice's
+  attach button.
 - **Multi-attach**: N chips instead of one pendingDoc.
+
+## AAR gotcha (measured, cost one CI round)
+pdfbox-android 2.0.27.0 repackages its classes under `com.tom_roush.pdfbox`
+(NOT `org.apache.pdfbox`) — verified from the AAR's classes.jar with javap:
+`PDDocument.load(File)`, `PDFTextStripper.getText(PDDocument)`,
+`PDDocument implements Closeable`.
 
 ## Evidence
 - PDF read path proven locally: real pdfbox 2.0.27 round-trip on a generated
