@@ -29,7 +29,7 @@ fun CodePatchReview(workspace: File, onAskAi: (String) -> Unit) {
     var confirmApply by remember { mutableStateOf(false) }
     var confirmRollback by remember { mutableStateOf(false) }
 
-    fun invalidate() { proposal = null; confirmApply = false; receipt = null }
+    fun invalidate() { proposal = null; confirmApply = false }
     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Patch Review · Local", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(relativePath, onValueChange = { relativePath = it; invalidate() },
@@ -66,8 +66,9 @@ fun CodePatchReview(workspace: File, onAskAi: (String) -> Unit) {
             }
             Text("Preview is limited to 5,000 characters per pane; the entire file is replaced on approval.",
                 style = MaterialTheme.typography.labelSmall)
+            if (p.original.length > 5000 || p.replacement.length > 5000) Text("Apply disabled: preview truncation would hide source. Use a complete diff viewer.", style = MaterialTheme.typography.labelSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { confirmApply = true }) { Text("Review & Apply") }
+                Button(onClick = { confirmApply = true }, enabled = p.original.length <= 5000 && p.replacement.length <= 5000) { Text("Review & Apply") }
                 OutlinedButton(onClick = { proposal = null }) { Text("Reject") }
             }
         }
