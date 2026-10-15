@@ -610,7 +610,7 @@ function tickImport(){
 /* ---------- sessions ---------- */
 function fillThreadSelect(id,sessions,active){
   const el=$(id);if(!el)return;
-  const signature=(sessions||[]).map(s=>s.id+'|'+s.title).join('\n');
+  const signature=(sessions||[]).map(s=>s.id+'|'+s.title+'|'+s.messages).join('\n');
   if(el.dataset.signature!==signature){
     el.replaceChildren();
     if(!sessions.length){const opt=document.createElement('option');opt.value='';opt.textContent='No conversations';el.appendChild(opt)}
@@ -650,7 +650,7 @@ function refreshSessions(){
     const sh=document.createElement('button');sh.textContent='⇪';sh.title='Share';
     sh.onclick=e=>{e.stopPropagation();Lola.openSession(s.id);Lola.shareChat();closeDrawer()};
     const dl=document.createElement('button');dl.textContent='🗑';dl.title='Delete';
-    dl.onclick=e=>{e.stopPropagation();if(confirm('Delete this chat?')){Lola.deleteSession(s.id);refreshSessions();tickImport()}};
+    dl.onclick=e=>{e.stopPropagation();if(confirm('Delete this chat?')){if(!Lola.deleteSession(s.id))alert('Cannot delete while a chat is responding.');refreshSessions();tickImport()}};
     acts.appendChild(bd);acts.appendChild(rn);acts.appendChild(sh);acts.appendChild(dl);
     d.appendChild(t);d.appendChild(acts);
     d.onclick=()=>{Lola.openSession(s.id);goHome();tickImport()};
