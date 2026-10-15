@@ -379,6 +379,21 @@ class ChatSessions(private val dir: File) {
     private fun dirOf(id: String) = File(dir, id)
     private fun metaOf(id: String) = File(dirOf(id), "meta.json")
     private fun logOf(id: String) = File(dirOf(id), "log.txt")
+    private val selectedFile get() = File(dir, ".active-session")
+
+    /** The active conversation is shared by MainActivity and the system overlay. */
+    @Synchronized
+    fun select(id: String): Boolean {
+        if (get(id) == null) return false
+        dir.mkdirs()
+        selectedFile.writeText(id)
+        return true
+    }
+
+    fun selectedId(): String? {
+        val id = runCatching { selectedFile.readText().trim() }.getOrNull() ?: return null
+        return runCatching { get(id)?.id }.getOrNull()
+    }
 
     /** Strictly-monotonic created_at: never <= any existing session's value, so
      *  `list()`'s `sortedByDescending { createdAt }` stays deterministic even
@@ -473,7 +488,9 @@ class ChatSessions(private val dir: File) {
         val d = dirOf(id)
         if (!d.exists()) return false
         d.listFiles()?.forEach { it.delete() }
-        return d.delete()
+        val removed = d.delete()
+        if (removed && selectedId() == null) selectedFile.delete()
+        return removed
     }
 
     fun load(id: String): List<ChatMessage> {
