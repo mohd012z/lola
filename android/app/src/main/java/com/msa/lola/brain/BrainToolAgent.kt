@@ -52,15 +52,24 @@ class BrainToolAgent(
         require(maxRounds >= 1) { "maxRounds must be >= 1" }
     }
 
+    /**
+     * The agent run's privacy + execution decision. [forceLocal] (the
+     * controller's PrivacyClassifier says Sensitive) short-circuits the
+     * cloud-READY path so the prompt is answered on-device even when a cloud
+     * provider is configured and healthy — mirroring what AUTO does for a
+     * sensitive prompt (LocalPreferred), so the agent mode never uploads
+     * more than the plain mode does.
+     */
     suspend fun answer(
         prompt: String,
         cancellation: Cancellation = Cancellation.NONE,
         onEvent: (suspend (AgentEvent) -> Unit)? = null,
+        forceLocal: Boolean = false,
     ): BrainToolAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
 
-        if (!cloud.health().ready) {
+        if (forceLocal || !cloud.health().ready) {
             // LOCAL_ONLY fallback: cloud unavailable -> answer on-device, never
             // a silent upload.
             val localReady = local.health().ready

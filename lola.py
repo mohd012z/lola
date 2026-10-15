@@ -372,6 +372,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the Phase A agent-UI gate (follow-up to #206; spec docs/superpowers/specs/agent-ui-phase-a-v1.md). Source-level gate proving the merged brain tool-agent is now USER-FACING in the existing chat screen: engine/AgentEvent (coarse progress: ROUND/TOOL_CALL/TOOL_RESULT/SERVE_LOCAL/AGENT_DONE) + engine/ToolCallAgent.run optional onEvent (null = no-op, byte-for-byte prior behavior) + brain/BrainToolAgent threading onEvent (SERVE_LOCAL/AGENT_DONE) + runtime/LolaRuntimeController.submitAgent (agent mode with the SAME lifecycle contract as submit — session row, per-request token, Stop/cancelAll — routed through BrainToolAgent; AgentRuntimeAnswer) + chat/LolaChatBridge.submitAgent (withContext(Dispatchers.Default) — the ANR guard, since local_answer bridges the suspend GGUF engine with runBlocking — + main-thread event hop + ChatBridgeState.Ready(agent=AgentInfo) with the tool trace) + chat/LolaLiveChatScreen (Agent toggle superseding the routing chips, live 'round N • calling tool' progress under the spinner, AGENT provenance card via/status/rounds + tools the model called, Run/Send). JVM tests (event emission, submitAgent delegation + trace, cloud-down no-upload, LOCAL_DOWN, the Dispatchers.Main hop via Robolectric) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-agent-correctness-smoke",
+        action="store_true",
+        help="Run the agent-correctness Phase A gate (the 2026-10-15 chat/agent deepdive). Source-level gate proving the three correctness defects are closed: (P0-1 ANR) the PLAIN chat path now hops off Main — bridge.submit wraps controller.submit in withContext(Dispatchers.Default), mirroring submitAgent — a blocking on-device inference can no longer stall the UI thread; (P0-2 privacy) submitAgent classifies the prompt with the SAME PrivacyClassifier rules the router uses and passes forceLocal to BrainToolAgent, so a sensitive prompt is answered on-device even when a cloud provider is READY and the prompt is never uploaded (the agent mode no longer uploads more than AUTO); (P1-2 cancel) the bridge catches Cancelled before Throwable in BOTH submit methods and maps it to ChatBridgeState.Stopped — a Stop (any source) is CANCELLED, not a failure that can overwrite a fresh Loading state after a resend. Plus: the controller now owns ONE ConversationMemory (agentMemory) remembered in both submit paths — the agent finally has working memory and `recall` returns real prior turns instead of an empty echo — and the onAgentEvent callback is @Volatile. JVM falsification tests (sensitive-prompt gate with a READY cloud, the previously-untested plain path, Cancelled→Stopped) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--android-provider-state-smoke",
         action="store_true",
         help="Run the P43 Android provider state machine + typed results gate (thread P19D; architecture docs/superpowers/specs/android-cloud-provider-injection-v1.md §4/§9). Source-level gate over the provider state machine: engine/ProviderState (UNCONFIGURED→CONFIGURED→REACHABLE→AUTHENTICATED→READY + AUTH_FAILED/RATE_LIMITED/TIMEOUT/NETWORK_UNAVAILABLE/MISCONFIGURED/SERVER_ERROR; isReady only for READY; isReachable for the reached set; isWorthAttempting attempt policy that excludes AUTH_FAILED — '401 → no retry') + sealed FailureKind/ProviderFailure typed results (replaces check()/error() crashes) + nextStateFor (transient keeps reachability, auth clears it) + classifyProviderFailure. engine/OpenAiCompatibleProvider now TRACKS state (starts CONFIGURED, honest health = state not a constant true, becomes READY only after a real successful round-trip, transitions on typed failure). engine/IntelligenceRouter is attempt-based (pickExternal), LOCAL_ONLY never touches external (privacy), catches typed ProviderFailure. runtime/LolaRuntimeController maps ProviderFailure to a typed session outcome (rethrown; NoProvider stays FAILED for P40 compat). Falsification suite (local-only=0 outbound, configured-not-ready, timeout/auth/rate states, no-retry-on-401, no-provider controlled error) runs in the Android APK job. Deterministic, stdlib-only, zero model calls.",
@@ -862,6 +867,15 @@ def main() -> int:
         from lola_android_agent_ui import run_android_agent_ui_smoke
 
         result = run_android_agent_ui_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_agent_correctness_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-agent-correctness-smoke must run without target inputs.")
+        from lola_android_agent_correctness import run_android_agent_correctness_smoke
+
+        result = run_android_agent_correctness_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

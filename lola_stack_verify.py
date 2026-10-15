@@ -66,6 +66,7 @@ _MODULES = (
     "lola_android_tool_agent",
     "lola_android_brain_tool_agent",
     "lola_android_agent_ui",
+    "lola_android_agent_correctness",
     "lola_android_provider_state",
     "lola_android_privacy_classifier",
     "lola_android_lifecycle_cancellation",
