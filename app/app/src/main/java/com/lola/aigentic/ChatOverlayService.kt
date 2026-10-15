@@ -74,6 +74,7 @@ class ChatOverlayService : Service() {
     private var displayedSessionIds: List<String> = emptyList()
     private var displayedSessionLabels: List<String> = emptyList()
     private var updatingPicker = false
+    private var pickerUserInput = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -224,10 +225,15 @@ class ChatOverlayService : Service() {
             layoutParams = LinearLayout.LayoutParams(0, dp(43f), 1f)
         }
         sessionPicker = picker
+        // Spinner also fires onItemSelected during adapter/selection refresh;
+        // only user-initiated gestures may change the persisted chat.
+        picker.setOnTouchListener { _, _ -> pickerUserInput = true; false }
+        picker.setOnKeyListener { _, _, _ -> pickerUserInput = true; false }
         picker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (updatingPicker) return
+                if (updatingPicker || !pickerUserInput) return
+                pickerUserInput = false
                 val sid = displayedSessionIds.getOrNull(position) ?: return
                 val r = runner ?: return
                 if (r.sessions.selectedId() != sid && r.sessions.select(sid)) {
