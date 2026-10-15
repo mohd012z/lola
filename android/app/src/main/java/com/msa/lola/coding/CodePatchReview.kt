@@ -18,7 +18,7 @@ import java.io.File
  * verified patch until the user has reviewed the exact replacement text.
  */
 @Composable
-fun CodePatchReview(workspace: File, onAskAi: (String) -> Unit) {
+fun CodePatchReview(workspace: File, onAskAi: (String) -> Unit, draftStore: CodeDraftStore) {
     val scope = rememberCoroutineScope()
     val patcher = remember(workspace) { SafeCodePatch(workspace) }
     var relativePath by remember { mutableStateOf("") }
@@ -30,6 +30,27 @@ fun CodePatchReview(workspace: File, onAskAi: (String) -> Unit) {
     var confirmRollback by remember { mutableStateOf(false) }
 
     fun invalidate() { proposal = null; confirmApply = false }
+    fun runPreview() {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { patcher.propose(relativePath, replacement) } }
+            result.onSuccess { proposal = it; status = "Preview ready — no changes written" }
+                .onFailure { status = "Preview rejected: ${it.message}" }
+        }
+    }
+    // Editor -> Review handoff: a draft sent from the Editor page pre-fills
+    // both fields and auto-previews, so the user never copies by hand. The
+    // draft is consumed (cleared) once a sent draft has been applied here, so
+    // revisiting the page starts fresh rather than re-applying a stale draft.
+    val pendingDraft = draftStore.current()
+    LaunchedEffect(pendingDraft) {
+        if (pendingDraft != null) {
+            relativePath = pendingDraft.path
+            replacement = pendingDraft.replacement
+            invalidate()
+            runPreview()
+            status = "Draft received from Editor — previewed, nothing written."
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Patch Review · Local", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(relativePath, onValueChange = { relativePath = it; invalidate() },
@@ -39,13 +60,7 @@ fun CodePatchReview(workspace: File, onAskAi: (String) -> Unit) {
             modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 200.dp),
             label = { Text("Proposed complete replacement source") }, minLines = 3)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) { runCatching { patcher.propose(relativePath, replacement) } }
-                    result.onSuccess { proposal = it; status = "Preview ready — no changes written" }
-                        .onFailure { status = "Preview rejected: ${it.message}" }
-                }
-            }, enabled = relativePath.isNotBlank()) { Text("Preview") }
+            OutlinedButton(onClick = { runPreview() }, enabled = relativePath.isNotBlank()) { Text("Preview") }
             OutlinedButton(onClick = {
                 onAskAi("Review a local code change for $relativePath. Provide a complete proposed replacement and explain risks. Do not claim the code was compiled or tested.")
             }) { Text("Ask AI") }
@@ -86,7 +101,7 @@ fun CodePatchReview(workspace: File, onAskAi: (String) -> Unit) {
                 val p = proposal ?: return@Button
                 scope.launch {
                     val result = withContext(Dispatchers.IO) { runCatching { patcher.applyApproved(p, true) } }
-                    result.onSuccess { receipt = it; proposal = null; status = "Applied locally. Tests NOT RUN." }
+                    result.onSuccess { receipt = it; proposal = null; draftStore.clear(); status = "Applied locally. Tests NOT RUN." }
                         .onFailure { status = "Apply failed: ${it.message}" }
                 }
             }) { Text("Apply") }

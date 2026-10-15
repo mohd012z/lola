@@ -17,7 +17,7 @@ import java.io.File
  * and approved in the Review page. No source execution or network operations.
  */
 @Composable
-fun CodeSourceEditor(workspace: File, onAskAi: (String) -> Unit) {
+fun CodeSourceEditor(workspace: File, onAskAi: (String) -> Unit, draftStore: CodeDraftStore, onSendToReview: () -> Unit) {
     val scope = rememberCoroutineScope()
     var selectedPath by remember { mutableStateOf("") }
     var source by remember { mutableStateOf("") }
@@ -49,12 +49,18 @@ fun CodeSourceEditor(workspace: File, onAskAi: (String) -> Unit) {
             enabled = source.isNotEmpty() || status.startsWith("Loaded."),
             minLines = 8,
         )
-        if (dirty) Text("Unsaved draft. Copy it into the Review page to preview and approve.", style = MaterialTheme.typography.labelSmall)
+        if (dirty) Text("Unsaved draft. Send it to the Review page to preview and approve.", style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { edited = source; dirty = false }, enabled = dirty) { Text("Discard draft") }
             OutlinedButton(onClick = {
                 onAskAi("Review this proposed change for ${selectedPath}. Original source:\n${source.take(5000)}\nProposed source:\n${edited.take(5000)}\nExplain risks and propose tests. Do not claim execution.")
             }, enabled = dirty) { Text("Review with AI") }
+            Button(onClick = {
+                if (selectedPath.isNotBlank()) {
+                    draftStore.submit(selectedPath, edited)
+                    onSendToReview()
+                }
+            }, enabled = dirty && selectedPath.isNotBlank()) { Text("Send to Review") }
         }
         Text(status, style = MaterialTheme.typography.bodySmall)
     }
