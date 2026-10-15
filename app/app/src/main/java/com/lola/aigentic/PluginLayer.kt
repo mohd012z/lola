@@ -384,7 +384,7 @@ class ChatSessions(private val dir: File) {
     /** The active conversation is shared by MainActivity and the system overlay. */
     @Synchronized
     fun select(id: String): Boolean {
-        if (get(id) == null) return false
+        if (runCatching { get(id) }.getOrNull() == null) return false
         dir.mkdirs()
         selectedFile.writeText(id)
         return true
