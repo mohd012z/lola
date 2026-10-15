@@ -61,7 +61,7 @@ def run_android_agent_ui_smoke(root: Path | None = None) -> dict:
 
     # 2. ToolCallAgent — emits ROUND/TOOL_CALL/TOOL_RESULT, null = no-op
     checks.append(("loop_accepts_on_event",
-                   "onEvent: ((AgentEvent) -> Unit)? = null" in agent_loop))
+                   "onEvent: (suspend (AgentEvent) -> Unit)? = null" in agent_loop))
     checks.append(("loop_emits_round_event",
                    'AgentEvent(phase = "ROUND"' in agent_loop))
     checks.append(("loop_emits_tool_call_event",
@@ -71,7 +71,7 @@ def run_android_agent_ui_smoke(root: Path | None = None) -> dict:
 
     # 3. BrainToolAgent — threads events + SERVE_LOCAL/AGENT_DONE
     checks.append(("brain_threads_on_event",
-                   "onEvent: ((AgentEvent) -> Unit)? = null" in brain
+                   "onEvent: (suspend (AgentEvent) -> Unit)? = null" in brain
                    and "onEvent = onEvent" in brain))
     checks.append(("brain_serve_local_event",
                    'AgentEvent(phase = "SERVE_LOCAL"' in brain))

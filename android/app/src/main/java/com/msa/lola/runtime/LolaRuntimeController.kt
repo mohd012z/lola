@@ -235,7 +235,7 @@ class LolaRuntimeController(
      */
     suspend fun submitAgent(
         prompt: String,
-        onEvent: ((AgentEvent) -> Unit)? = null,
+        onEvent: (suspend (AgentEvent) -> Unit)? = null,
     ): AgentRuntimeAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }

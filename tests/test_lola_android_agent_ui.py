@@ -30,7 +30,7 @@ LOOP_KT = textwrap.dedent("""\
     class ToolCallAgent(private val maxRounds: Int = 8) {
         suspend fun run(prompt: String, provider: AIProvider, registry: ToolRegistry,
             system: String? = null, cancellation: Cancellation = Cancellation.NONE,
-            onEvent: ((AgentEvent) -> Unit)? = null): ToolAgentResult {
+            onEvent: (suspend (AgentEvent) -> Unit)? = null): ToolAgentResult {
             onEvent?.invoke(AgentEvent(phase = "ROUND"))
             onEvent?.invoke(AgentEvent(phase = "TOOL_CALL"))
             onEvent?.invoke(AgentEvent(phase = "TOOL_RESULT"))
@@ -43,7 +43,7 @@ BRAIN_KT = textwrap.dedent("""\
     package com.msa.lola.brain
     class BrainToolAgent(private val cloud: AIProvider, private val local: LocalEngine) {
         suspend fun answer(prompt: String, cancellation: Cancellation = Cancellation.NONE,
-            onEvent: ((AgentEvent) -> Unit)? = null): BrainToolAnswer {
+            onEvent: (suspend (AgentEvent) -> Unit)? = null): BrainToolAnswer {
             onEvent?.invoke(AgentEvent(phase = "SERVE_LOCAL"))
             val res = ToolCallAgent().run(prompt, cloud, ToolRegistry(), onEvent = onEvent)
             onEvent?.invoke(AgentEvent(phase = "AGENT_DONE"))
@@ -55,7 +55,7 @@ BRAIN_KT = textwrap.dedent("""\
 CONTROLLER_KT = textwrap.dedent("""\
     package com.msa.lola.runtime
     class LolaRuntimeController(private val local: LocalEngine, private val external: List<AIProvider> = emptyList()) {
-        suspend fun submitAgent(prompt: String, onEvent: ((AgentEvent) -> Unit)? = null): AgentRuntimeAnswer {
+        suspend fun submitAgent(prompt: String, onEvent: (suspend (AgentEvent) -> Unit)? = null): AgentRuntimeAnswer {
             val session = InferenceSession(newRequestId(), RoutingMode.HYBRID, now())
             val token = Cancellation()
             val cloud: AIProvider = external.firstOrNull() ?: stub

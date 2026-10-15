@@ -50,7 +50,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
         registry: ToolRegistry,
         system: String? = null,
         cancellation: Cancellation = Cancellation.NONE,
-        onEvent: ((AgentEvent) -> Unit)? = null,
+        onEvent: (suspend (AgentEvent) -> Unit)? = null,
     ): ToolAgentResult {
         require(prompt.isNotBlank()) { "prompt must not be blank" }
         val messages = mutableListOf<ChatMessage>()

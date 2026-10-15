@@ -55,12 +55,13 @@ class BrainToolAgent(
     suspend fun answer(
         prompt: String,
         cancellation: Cancellation = Cancellation.NONE,
-        onEvent: ((AgentEvent) -> Unit)? = null,
+        onEvent: (suspend (AgentEvent) -> Unit)? = null,
     ): BrainToolAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
 
-        val cloudReady = cloud.health().ready
+        val cloudHealth = cloud.health()
+        val cloudReady = cloudHealth.ready
         if (!cloudReady) {
             // LOCAL_ONLY fallback: cloud unavailable -> answer on-device, never
             // a silent upload.
@@ -69,7 +70,7 @@ class BrainToolAgent(
                 onEvent?.invoke(AgentEvent(phase = "AGENT_DONE", detail = "LOCAL_DOWN"))
                 return BrainToolAnswer("local engine not ready", "local", "LOCAL_DOWN", 0, emptyList())
             }
-            onEvent?.invoke(AgentEvent(phase = "SERVE_LOCAL", detail = cloud.detail))
+            onEvent?.invoke(AgentEvent(phase = "SERVE_LOCAL", detail = cloudHealth.detail))
             val r = local.generate(GenerateRequest(prompt = clean), cancellation)
             onEvent?.invoke(AgentEvent(phase = "AGENT_DONE", detail = "DONE"))
             return BrainToolAnswer(r.text, "local", "DONE", 0, emptyList())
