@@ -788,6 +788,10 @@ function attachFolder(f){
 function send(){
   const t=$('chatInput').value.trim();if(!t)return;
   try{
+    if(JSON.parse(Lola.chatState()).chat_pending){
+      $('statusLine').textContent='LOLA is responding — your unsent message is preserved.';
+      return;
+    }
     Lola.sendChat(t,agentMode);
     $('chatInput').value='';$('chatInput').style.height='auto';
     tickImport();
@@ -1076,7 +1080,12 @@ function miniOpenFull(){toggleMini(false);seg('chat')}
 })();
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
-  try{Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
+  try{
+    if(JSON.parse(Lola.chatState()).chat_pending){
+      $('statusLine').textContent='LOLA is responding — mini chat message preserved.';
+      return;
+    }
+    Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
   catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
@@ -1131,7 +1140,9 @@ function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('status
 function assClear(){try{Lola.assistantClear()}catch(e){}assLast='';refreshAssThreads();pollAssistant()}
 function assSend(){
   const t=$('assInput').value.trim();if(!t)return;
-  try{Lola.assistantChat(t);$('assInput').value='';pollAssistant()}
+  try{
+    if(JSON.parse(Lola.assistantState()).pending)return;
+    Lola.assistantChat(t);$('assInput').value='';pollAssistant()}
   catch(e){alert('assistant: '+e.message)}
 }
 function pollAssistant(){
