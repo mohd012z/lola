@@ -50,6 +50,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
         registry: ToolRegistry,
         system: String? = null,
         cancellation: Cancellation = Cancellation.NONE,
+        onEvent: (suspend (AgentEvent) -> Unit)? = null,
     ): ToolAgentResult {
         require(prompt.isNotBlank()) { "prompt must not be blank" }
         val messages = mutableListOf<ChatMessage>()
@@ -66,6 +67,9 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
                 status = "CANCELLED"
                 break
             }
+            // Phase A: live progress so a UI can show "round N" while the loop
+            // runs over the network (null = no-op, byte-for-byte prior behavior).
+            onEvent?.invoke(AgentEvent(phase = "ROUND", round = round))
             val r: GenerateResult = try {
                 provider.generate(
                     GenerateRequest(
@@ -92,8 +96,16 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
             messages.add(ChatMessage("assistant", lastText, toolCalls = r.toolCalls))
             allToolCalls.addAll(r.toolCalls)
             for (call in r.toolCalls) {
+                onEvent?.invoke(
+                    AgentEvent(phase = "TOOL_CALL", round = round, tool = call.name,
+                        detail = call.arguments.take(80)),
+                )
                 val exec = registry.execute(call.name, call.arguments)
                 messages.add(ChatMessage("tool", exec.output, toolCallId = call.id))
+                onEvent?.invoke(
+                    AgentEvent(phase = "TOOL_RESULT", round = round, tool = call.name,
+                        detail = if (exec.ok) "ok(${exec.output.length} chars)" else "error: ${exec.error}"),
+                )
             }
             // If that was the last allowed round and there was no final answer,
             // flag it so the caller knows the model didn't conclude on its own.
