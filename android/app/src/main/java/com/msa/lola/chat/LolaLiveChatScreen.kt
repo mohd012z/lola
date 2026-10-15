@@ -39,6 +39,37 @@ fun LolaLiveChatScreen(
     // (local_answer -> on-device engine, recall -> memory). When on, sending
     // routes to bridge.submitAgent and the routing chips below are ignored.
     var agentMode by remember { mutableStateOf(false) }
+    // Attachments: picked files, read OFF-DEVICE into text (DocumentReader).
+    // pendingDoc = (fileName, readableText); the read state is shown as the
+    // chip + status. This is the offline document path (import -> read
+    // on-device -> feed to the model) with no network.
+    var pendingDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var docStatus by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
+    val openDocument = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val file = try {
+            uri.toLocalFile(context)
+        } catch (e: Exception) {
+            docStatus = "• attach: could not read file (${e.javaClass.simpleName})"
+            return@rememberLauncherForActivityResult
+        }
+        val reader = OfflineDocumentReader(AndroidPdfDocumentText())
+        val result = reader.read(file)
+        when (result) {
+            is DocumentReadResult.Text -> {
+                pendingDoc = file.name to result.text
+                docStatus = "• attached ${file.name} — ${result.totalChars} chars (offline read)"
+            }
+            is DocumentReadResult.OcrNeeded ->
+                docStatus = "• ${result.reason} — OCR lands in the next slice"
+            is DocumentReadResult.Unreadable ->
+                docStatus = "• attach: ${result.reason}"
+        }
+    }
     // Phase A: live agent progress line ("agent • round 2 • calling local_answer").
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -138,6 +169,31 @@ fun LolaLiveChatScreen(
             }
         }
 
+        // Attachment chip + status: the picked file, its OFF-DEVICE read
+        // result (char count / ocr-needed / unreadable), and remove. The chip
+        // lives in the input row next to Send — attach, then send.
+        pendingDoc?.let { (name, _) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "file: $name",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                TextButton(onClick = { pendingDoc = null; docStatus = "" }) { Text("remove") }
+            }
+            if (docStatus.isNotEmpty()) {
+                Text(docStatus, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
         // Phase A: agent toggle. When on, it supersedes the routing chips
         // (the agent path is cloud-orchestrated with on-device tools).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -191,7 +247,16 @@ fun LolaLiveChatScreen(
             } else {
                 Button(
                     onClick = {
-                        val submitted = prompt
+                        // Attachment: read OFF-DEVICE into text and attach it
+                        // to the prompt (truncated to the context budget) so
+                        // the model answers about the document — LOCAL_ONLY.
+                        val base = prompt.trim()
+                        val (docName, docText) = pendingDoc ?: (null to null)
+                        val submitted = when {
+                            docText == null -> base
+                            base.isBlank() -> "Summarise this attached document: $docName"
+                            else -> attachDocumentToPrompt(base, docName!!, docText)
+                        }
                         stopRequested = false
                         state = ChatBridgeState.Loading
                         agentProgress = if (agentMode) "agent • starting" else ""
@@ -204,11 +269,18 @@ fun LolaLiveChatScreen(
                             // P45: a late completion after the user pressed Stop
                             // updates nothing — Stopped wins (no stale state).
                             state = if (stopRequested) ChatBridgeState.Stopped else next
-                            if (state is ChatBridgeState.Ready) prompt = ""
+                            if (state is ChatBridgeState.Ready) {
+                                prompt = ""
+                                pendingDoc = null
+                                docStatus = ""
+                            }
                         }
                     },
-                    enabled = prompt.isNotBlank(),
+                    enabled = prompt.isNotBlank() || pendingDoc != null,
                 ) { Text(if (agentMode) "Run" else "Send") }
+                // Attach: open the SAF document picker, read the file
+                // off-device (DocumentReader), show the chip + read status.
+                TextButton(onClick = { openDocument.launch(arrayOf("/*")) }) { Text("attach") }
             }
         }
     }

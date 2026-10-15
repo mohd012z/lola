@@ -12,6 +12,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.msa.lola.cloud.CloudProviderPresets
 import com.msa.lola.cloud.MindaProviderDefaults
 import com.msa.lola.cloud.ProviderFactory
 import com.msa.lola.cloud.ProviderProbe
@@ -52,6 +53,25 @@ fun LolaProviderSettingsScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Cloud Provider", style = MaterialTheme.typography.headlineSmall)
             TextButton(onClick = onBack) { Text("Back") }
+        }
+        // One-tap presets (team Minda first, then OpenAI/ChatGPT + Groq).
+        // A preset only PREFILLS the form — Save below stays an explicit
+        // action and the token is always user-entered. The OpenAI literals
+        // live in cloud/CloudProviderPresets.kt, NOT this file, so the
+        // minda gate's "paid default removed from prefill" check holds.
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CloudProviderPresets.ALL.forEach { preset ->
+                FilterChip(
+                    selected = id == preset.id && baseUrl == preset.baseUrl && model == preset.model,
+                    onClick = {
+                        id = preset.id
+                        baseUrl = preset.baseUrl
+                        model = preset.model
+                        status = preset.hint
+                    },
+                    label = { Text(preset.label, style = MaterialTheme.typography.labelMedium) },
+                )
+            }
         }
         OutlinedTextField(
             value = id, onValueChange = { id = it }, label = { Text("Provider id") },

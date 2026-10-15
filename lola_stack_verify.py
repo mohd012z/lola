@@ -72,6 +72,7 @@ _MODULES = (
     "lola_android_cee_integration",
     "lola_android_claim_hybrid_validation",
     "lola_android_adversarial_suite",
+    "lola_android_chat_attachments",
     "lola_decisive_experiment",
 )
 
