@@ -125,7 +125,7 @@ class LolaChatBridgeAgentTest {
         val ready = readyOr(state, "expected Ready, got $state")
         val a = ready.agent ?: error("agent mode must populate AgentInfo")
         assertEquals("local", a.via)
-        assertEquals("local", ready.provider)
+        assertEquals("agent-local", ready.provider)
         assertEquals(0, cloud.calls)
         assertEquals(1, local.generates)
     }
