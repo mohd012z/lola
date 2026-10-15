@@ -33,7 +33,7 @@ READER = textwrap.dedent("""\
     interface PdfDocumentText { fun extractText(file: java.io.File): String? }
     class AndroidPdfDocumentText : PdfDocumentText {
         override fun extractText(file: java.io.File): String? {
-            org.apache.pdfbox.text.PDFTextStripper().getText(file)
+            com.tom_roush.pdfbox.text.PDFTextStripper().getText(file)
         }
     }
     object ImportFormats { fun isText(ext: String): Boolean = true; fun isPdf(ext: String): Boolean = true; fun isImage(ext: String): Boolean = true }

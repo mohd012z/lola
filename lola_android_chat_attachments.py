@@ -84,7 +84,7 @@ def run_android_chat_attachments_smoke(root: Path | None = None) -> dict:
     checks.append(("reader_pdf_seam_pdfbox",
                    "interface PdfDocumentText" in reader
                    and "class AndroidPdfDocumentText : PdfDocumentText" in reader
-                   and "PDFTextStripper" in reader))
+                   and "com.tom_roush.pdfbox" in reader))
     checks.append(("reader_imports_folder",
                    "object ImportFolder" in reader and "copyTo(dest" in reader))
     checks.append(("reader_prompt_budget",

@@ -114,11 +114,13 @@ interface PdfDocumentText {
     fun extractText(file: File): String?
 }
 
-/** pdfbox-android implementation — runs fully offline on-device. */
+/** pdfbox-android implementation — runs fully offline on-device.
+ * NOTE: the AAR repackages the classes under com.tom_roush.pdfbox (not
+ * org.apache.pdfbox) — verified against the 2.0.27.0 AAR's classes.jar. */
 class AndroidPdfDocumentText : PdfDocumentText {
     override fun extractText(file: File): String? =
-        org.apache.pdfbox.pdmodel.PDDocument.load(file).use { doc ->
-            org.apache.pdfbox.text.PDFTextStripper().getText(doc)
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(file).use { doc ->
+            com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc)
         }
 }
 
