@@ -220,7 +220,7 @@ class DeviceSkillTest {
             assertTrue(miss.output.contains("\"reason\":\"condition_not_met\""))
             // the local inference engine was never consulted: the compiled
             // skill ran deterministically (no inference at reuse — the P11 seal).
-            assertEquals(emptyList(), local.questions)
+            assertEquals(emptyList<String>(), local.questions)
         } finally {
             dir.deleteRecursively()
         }
