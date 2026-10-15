@@ -26,6 +26,9 @@ fun OfflineCodingWorkspace(onAskAi: (String) -> Unit) {
     var activePage by remember { mutableStateOf("Files") }
     var status by remember { mutableStateOf("Select source files to import locally") }
     var index by remember { mutableStateOf<CodeIndex?>(null) }
+    // Editor -> Review draft handoff, owned at the workspace level so a draft
+    // survives the page switch (the pages share it; see CodeDraftStore).
+    val draftStore = remember { CodeDraftStore() }
     val allowed = remember { setOf("kt","kts","java","py","js","ts","tsx","jsx","c","h","cpp","hpp","rs","go","swift","html","css","json","xml","yaml","yml","toml","md","sql","sh","gradle") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         scope.launch {
@@ -80,8 +83,8 @@ fun OfflineCodingWorkspace(onAskAi: (String) -> Unit) {
             }
         }
         when (activePage) {
-            "Editor" -> CodeSourceEditor(root, onAskAi)
-            "Review" -> CodePatchReview(root, onAskAi)
+            "Editor" -> CodeSourceEditor(root, onAskAi, draftStore) { activePage = "Review" }
+            "Review" -> CodePatchReview(root, onAskAi, draftStore)
             else -> {
         Text(status, style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(value = query, onValueChange = { query = it },
