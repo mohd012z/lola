@@ -114,4 +114,43 @@ class ToolCallAgentTest {
         assertEquals("user", res.transcript.first { it.role == "user" }.role)
         assertFalse(res.transcript.isEmpty())
     }
+
+    // ---- Phase A: live progress events (UI shows "round N • tool X" live) ----
+
+    @Test fun `emits a round event per provider round and tool events per call`() = runTest {
+        val p = ScriptedProvider(
+            toolResult("multiply", """{"a":27,"b":43}""", "call_1"),
+            textResult("1161"),
+        )
+        val events = mutableListOf<AgentEvent>()
+        ToolCallAgent().run("what is 27*43", p, ToolRegistry.builtIns()) { events.add(it) }
+        val phases = events.map { it.phase }
+        assertEquals(listOf("ROUND", "TOOL_CALL", "TOOL_RESULT", "ROUND"), phases)
+        val call = events.first { it.phase == "TOOL_CALL" }
+        assertEquals(1, call.round)
+        assertEquals("multiply", call.tool)
+        assertTrue(call.detail.orEmpty().contains("27"))
+        val result = events.first { it.phase == "TOOL_RESULT" }
+        assertTrue(result.detail.orEmpty().startsWith("ok("))
+    }
+
+    @Test fun `a failing tool reports its error in the result event`() = runTest {
+        val p = ScriptedProvider(
+            toolResult("multiply", """{"a":27}""", "c1"),
+            textResult("nope"),
+        )
+        val events = mutableListOf<AgentEvent>()
+        ToolCallAgent().run("bad args", p, ToolRegistry.builtIns()) { events.add(it) }
+        val result = events.first { it.phase == "TOOL_RESULT" }
+        assertEquals("multiply", result.tool)
+        assertTrue(result.detail.orEmpty().startsWith("error:"))
+    }
+
+    @Test fun `a null event callback keeps the prior behavior byte for byte`() = runTest {
+        val p = ScriptedProvider(textResult("hi"))
+        val res = ToolCallAgent().run("hi", p, ToolRegistry.builtIns()) // onEvent = null
+        assertEquals("DONE", res.status)
+        assertEquals(1, res.rounds)
+        assertEquals("hi", res.text)
+    }
 }

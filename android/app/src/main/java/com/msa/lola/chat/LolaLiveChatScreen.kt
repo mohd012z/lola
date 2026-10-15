@@ -35,6 +35,12 @@ fun LolaLiveChatScreen(
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var stopRequested by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(RoutingMode.AUTO) }
+    // Phase A: agent mode — the cloud orchestrates with lola's real tools
+    // (local_answer -> on-device engine, recall -> memory). When on, sending
+    // routes to bridge.submitAgent and the routing chips below are ignored.
+    var agentMode by remember { mutableStateOf(false) }
+    // Phase A: live agent progress line ("agent • round 2 • calling local_answer").
+    var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -50,13 +56,29 @@ fun LolaLiveChatScreen(
 
     // P45 (thread P19E, §6): screen-close / rotation cancels every in-flight
     // session so a late response updates nothing (no stale state).
-    DisposableEffect(Unit) { onDispose { bridge.cancelAll() } }
+    // Phase A: also wire the live agent-progress callback (the bridge hops each
+    // event to the main thread before invoking it) and clear it on dispose.
+    DisposableEffect(Unit) {
+        bridge.onAgentEvent = { event ->
+            agentProgress = when (event.phase) {
+                "ROUND" -> "agent • round ${event.round}"
+                "TOOL_CALL" -> "agent • round ${event.round} • calling ${event.tool}"
+                "TOOL_RESULT" -> "agent • round ${event.round} • ${event.tool} ${event.detail}"
+                "SERVE_LOCAL" -> "agent • cloud down • answering on-device"
+                else -> "agent • ${event.phase}"
+            }
+        }
+        onDispose {
+            bridge.onAgentEvent = null
+            bridge.cancelAll()
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("LOLA", style = MaterialTheme.typography.headlineMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(mode.name, style = MaterialTheme.typography.labelMedium)
+                Text(if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { showSettings = true }) { Text("Provider") }
             }
@@ -71,7 +93,17 @@ fun LolaLiveChatScreen(
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (val current = state) {
                 ChatBridgeState.Idle -> Text("Ask LOLA anything.")
-                ChatBridgeState.Loading -> CircularProgressIndicator()
+                ChatBridgeState.Loading -> Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Phase A: show live round/tool activity for an agent run
+                    // instead of a bare dead spinner.
+                    if (agentMode && agentProgress.isNotEmpty()) {
+                        Text(agentProgress, style = MaterialTheme.typography.bodySmall)
+                    }
+                    CircularProgressIndicator()
+                }
                 ChatBridgeState.Stopped -> Text("Stopped.")
                 is ChatBridgeState.Failed -> Card(Modifier.fillMaxWidth()) {
                     Text(current.message, Modifier.padding(16.dp))
@@ -82,13 +114,60 @@ fun LolaLiveChatScreen(
                         style = MaterialTheme.typography.labelMedium,
                     )
                     LolaChatScreen(current.response)
+                    // Phase A: agent provenance card — how the answer was
+                    // produced and which lola tools the cloud model ran.
+                    val a = current.agent
+                    if (a != null) {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("AGENT", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "via ${a.via} • ${a.status} • ${a.rounds} round${if (a.rounds == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                if (a.tools.isNotEmpty()) {
+                                    Text("Tools the model called", style = MaterialTheme.typography.labelMedium)
+                                    a.tools.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                                } else {
+                                    Text("No tools needed — answered directly.", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
+        // Phase A: agent toggle. When on, it supersedes the routing chips
+        // (the agent path is cloud-orchestrated with on-device tools).
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = agentMode,
+                onClick = { agentMode = !agentMode },
+                label = { Text("Agent") },
+                trailingIcon = {
+                    Text(
+                        if (agentMode) "ON" else "OFF",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "Cloud plans • lola tools execute",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.CenterVertically),
+            )
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             RoutingMode.entries.forEach { item ->
-                FilterChip(selected = mode == item, onClick = { mode = item }, label = { Text(item.name) })
+                FilterChip(
+                    selected = !agentMode && mode == item,
+                    enabled = !agentMode,
+                    onClick = { mode = item },
+                    label = { Text(item.name) },
+                )
             }
         }
 
@@ -98,7 +177,7 @@ fun LolaLiveChatScreen(
                 value = prompt,
                 onValueChange = { prompt = it },
                 modifier = Modifier.weight(1f),
-                label = { Text("Message") },
+                label = { Text(if (agentMode) "Message (agent)" else "Message") },
                 enabled = !loading,
             )
             // P45 (thread P19E, §9 Concurrency): Stop mid-generation — the
@@ -115,8 +194,13 @@ fun LolaLiveChatScreen(
                         val submitted = prompt
                         stopRequested = false
                         state = ChatBridgeState.Loading
+                        agentProgress = if (agentMode) "agent • starting" else ""
                         scope.launch {
-                            val next = bridge.submit(submitted, mode)
+                            val next = if (agentMode) {
+                                bridge.submitAgent(submitted)
+                            } else {
+                                bridge.submit(submitted, mode)
+                            }
                             // P45: a late completion after the user pressed Stop
                             // updates nothing — Stopped wins (no stale state).
                             state = if (stopRequested) ChatBridgeState.Stopped else next
@@ -124,7 +208,7 @@ fun LolaLiveChatScreen(
                         }
                     },
                     enabled = prompt.isNotBlank(),
-                ) { Text("Send") }
+                ) { Text(if (agentMode) "Run" else "Send") }
             }
         }
     }

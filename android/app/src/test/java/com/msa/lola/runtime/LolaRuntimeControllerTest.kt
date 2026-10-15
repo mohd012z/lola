@@ -7,6 +7,7 @@ import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.LocalEngine
 import com.msa.lola.engine.ProviderHealth
 import com.msa.lola.engine.RoutingMode
+import com.msa.lola.engine.ToolCall
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -139,6 +140,81 @@ class LolaRuntimeControllerTest {
         val c = LolaRuntimeController(FakeLocal())
         try {
             c.submit("   ")
+            assertTrue("blank prompt must fail", false)
+        } catch (e: IllegalArgumentException) {
+            // expected
+        }
+    }
+
+    // ---- Phase A: submitAgent — agent mode with lola's real tools ----
+
+    /** A cloud that delegates the question to `local_answer`, then answers. */
+    private class AgentCloud(private val canned: List<GenerateResult>) : AIProvider {
+        override val id = "agent-cloud"
+        override val isLocal = false
+        var up = true
+        var calls = 0
+        override suspend fun health() = ProviderHealth(up, "agent cloud")
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+            calls++
+            return canned[calls - 1]
+        }
+    }
+
+    @Test fun submitAgent_delegates_to_on_device_engine_and_reports_trace() = runTest {
+        val local = FakeLocal()
+        val cloud = AgentCloud(
+            listOf(
+                GenerateResult(
+                    "", "agent-cloud", local = false,
+                    toolCalls = listOf(ToolCall("c1", "local_answer", """{"question":"27*43"}""")),
+                ),
+                GenerateResult("27 x 43 is 1161.", "agent-cloud", local = false),
+            ),
+        )
+        val c = LolaRuntimeController(local, listOf(cloud))
+        val answer = c.submitAgent("27*43")
+        assertEquals("cloud", answer.result.via)
+        assertEquals("DONE", answer.result.status)
+        assertEquals(2, answer.result.rounds)
+        assertEquals(1, answer.result.toolCalls.size)
+        assertEquals("local_answer", answer.result.toolCalls[0].name)
+        // the delegated question reached the on-device engine
+        assertEquals(1, local.generates)
+        // session accounting mirrors submit() (DONE, agent-<via> provider tag)
+        assertEquals("DONE", answer.session.outcome)
+        assertEquals("agent-cloud", answer.session.provider)
+        assertFalse(answer.session.isRunning)
+    }
+
+    @Test fun submitAgent_with_cloud_down_answers_on_device_without_uploading() = runTest {
+        val local = FakeLocal()
+        val cloud = AgentCloud(listOf(GenerateResult("never", "agent-cloud", local = false)))
+        cloud.up = false
+        val c = LolaRuntimeController(local, listOf(cloud))
+        val answer = c.submitAgent("a sensitive prompt")
+        assertEquals("local", answer.result.via)
+        assertEquals("DONE", answer.result.status)
+        // the prompt was served locally and the cloud was never called
+        assertEquals(0, cloud.calls)
+        assertEquals(1, local.generates)
+    }
+
+    @Test fun submitAgent_with_both_down_is_local_down_not_a_crash() = runTest {
+        val local = FakeLocal(ready = false)
+        val cloud = AgentCloud(emptyList())
+        cloud.up = false
+        val c = LolaRuntimeController(local, listOf(cloud))
+        val answer = c.submitAgent("hi")
+        assertEquals("local", answer.result.via)
+        assertEquals("LOCAL_DOWN", answer.result.status)
+        assertEquals("LOCAL_DOWN", answer.session.outcome)
+    }
+
+    @Test fun submitAgent_rejects_blank_prompt() = runTest {
+        val c = LolaRuntimeController(FakeLocal())
+        try {
+            c.submitAgent("   ")
             assertTrue("blank prompt must fail", false)
         } catch (e: IllegalArgumentException) {
             // expected

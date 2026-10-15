@@ -1,8 +1,10 @@
 package com.msa.lola.runtime
 
+import com.msa.lola.brain.BrainToolAgent
+import com.msa.lola.brain.BrainToolAnswer
 import com.msa.lola.cee.CeeEngine
-import com.msa.lola.cee.CeeNotApplicable
 import com.msa.lola.engine.AIProvider
+import com.msa.lola.engine.AgentEvent
 import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.Cancelled
 import com.msa.lola.engine.GenerateRequest
@@ -10,7 +12,9 @@ import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.IntelligenceRouter
 import com.msa.lola.engine.FailureKind
 import com.msa.lola.engine.LocalEngine
+import com.msa.lola.engine.NoProviderAvailable
 import com.msa.lola.engine.ProviderFailure
+import com.msa.lola.engine.ProviderHealth
 import com.msa.lola.engine.RoutingMode
 import java.util.UUID
 
@@ -211,4 +215,69 @@ class LolaRuntimeController(
         this.outcome = outcome
         if (provider != null) this.provider = provider
     }
+
+    /**
+     * Phase A — agent mode. The user-facing "let lola call tools" path:
+     * a cloud provider orchestrates the answer with lola's REAL tools
+     * ([BrainToolAgent] — `local_answer` delegates to the on-device engine,
+     * `recall` reads conversation memory), so heavy reasoning can stay on
+     * the device even under cloud orchestration.
+     *
+     * Same lifecycle contract as [submit] (session row, one in-flight token,
+     * Stop/cancelAll honored) but routed through the agent loop instead of the
+     * router. The caller MUST run this off the main thread (the brain's
+     * `local_answer` handler bridges the suspend GGUF engine with runBlocking)
+     * — the chat bridge wraps it in `withContext(Dispatchers.Default)`.
+     *
+     * Privacy: cloud not ready => the answer comes from the on-device engine and
+     * the prompt is never uploaded (the BrainToolAgent LOCAL_ONLY invariant);
+     * both down => `LOCAL_DOWN`, not a crash.
+     */
+    suspend fun submitAgent(
+        prompt: String,
+        onEvent: ((AgentEvent) -> Unit)? = null,
+    ): AgentRuntimeAnswer {
+        val clean = prompt.trim()
+        require(clean.isNotEmpty()) { "prompt must not be blank" }
+        sessionSeq += 1
+        val session = InferenceSession(newRequestId(), RoutingMode.HYBRID, now())
+        val token = Cancellation()
+        synchronized(this) {
+            sessions.add(session)
+            activeSession = session
+            activeToken = token
+        }
+
+        var outcome = "FAILED"
+        var provider: String? = null
+        try {
+            // Pass the FIRST configured cloud provider (whatever its state):
+            // BrainToolAgent does the ready-check and the LOCAL_ONLY fallback.
+            // With none configured, a not-ready stub makes it fall back to the
+            // on-device engine too — the prompt is never uploaded, and both-down
+            // is a controlled LOCAL_DOWN, not a crash.
+            val cloud: AIProvider = external.firstOrNull() ?: object : AIProvider {
+                override val id = "no-cloud"
+                override val isLocal = false
+                override suspend fun health() = ProviderHealth(false, "no cloud provider configured")
+                override suspend fun generate(request: GenerateRequest, cancellation: Cancellation) =
+                    throw NoProviderAvailable("agent mode: no cloud provider configured")
+            }
+            val answer = BrainToolAgent(cloud, local).answer(clean, token, onEvent)
+            outcome = answer.status
+            provider = "agent-${answer.via}"
+            return AgentRuntimeAnswer(session, answer)
+        } catch (e: Cancelled) {
+            outcome = "CANCELLED"
+            throw e
+        } finally {
+            synchronized(this) { clearActiveIf(session) }
+            if (session.isRunning) session.finish(now(), outcome, provider)
+        }
+    }
 }
+
+data class AgentRuntimeAnswer(
+    val session: InferenceSession,
+    val result: BrainToolAnswer,
+)

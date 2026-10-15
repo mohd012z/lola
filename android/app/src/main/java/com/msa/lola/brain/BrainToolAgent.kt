@@ -1,6 +1,7 @@
 package com.msa.lola.brain
 
 import com.msa.lola.engine.AIProvider
+import com.msa.lola.engine.AgentEvent
 import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.LocalEngine
@@ -51,7 +52,11 @@ class BrainToolAgent(
         require(maxRounds >= 1) { "maxRounds must be >= 1" }
     }
 
-    suspend fun answer(prompt: String, cancellation: Cancellation = Cancellation.NONE): BrainToolAnswer {
+    suspend fun answer(
+        prompt: String,
+        cancellation: Cancellation = Cancellation.NONE,
+        onEvent: ((AgentEvent) -> Unit)? = null,
+    ): BrainToolAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
 
@@ -61,9 +66,12 @@ class BrainToolAgent(
             // a silent upload.
             val localReady = local.health().ready
             if (!localReady) {
+                onEvent?.invoke(AgentEvent(phase = "AGENT_DONE", detail = "LOCAL_DOWN"))
                 return BrainToolAnswer("local engine not ready", "local", "LOCAL_DOWN", 0, emptyList())
             }
+            onEvent?.invoke(AgentEvent(phase = "SERVE_LOCAL", detail = cloud.detail))
             val r = local.generate(GenerateRequest(prompt = clean), cancellation)
+            onEvent?.invoke(AgentEvent(phase = "AGENT_DONE", detail = "DONE"))
             return BrainToolAnswer(r.text, "local", "DONE", 0, emptyList())
         }
 
@@ -75,7 +83,9 @@ class BrainToolAgent(
             provider = cloud,
             registry = LolaToolRegistry(local, memory).build(),
             cancellation = cancellation,
+            onEvent = onEvent,
         )
+        onEvent?.invoke(AgentEvent(phase = "AGENT_DONE", detail = res.status, round = res.rounds))
         return BrainToolAnswer(res.text, "cloud", res.status, res.rounds, res.toolCalls)
     }
 }
