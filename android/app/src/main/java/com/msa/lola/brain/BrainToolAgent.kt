@@ -4,6 +4,7 @@ import com.msa.lola.engine.AIProvider
 import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.LocalEngine
+import com.msa.lola.engine.RoutingMode
 import com.msa.lola.engine.ToolCall
 import com.msa.lola.engine.ToolCallAgent
 
@@ -51,11 +52,18 @@ class BrainToolAgent(
         require(maxRounds >= 1) { "maxRounds must be >= 1" }
     }
 
-    suspend fun answer(prompt: String, cancellation: Cancellation = Cancellation.NONE): BrainToolAnswer {
+    suspend fun answer(
+        prompt: String,
+        cancellation: Cancellation = Cancellation.NONE,
+        mode: RoutingMode = RoutingMode.AUTO,
+    ): BrainToolAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
 
-        val cloudReady = cloud.health().ready
+        // Never inspect or invoke the cloud provider in LOCAL_ONLY mode.
+        // This guard must precede cloud.health() because even health checks
+        // can involve network I/O depending on the provider implementation.
+        val cloudReady = if (mode == RoutingMode.LOCAL_ONLY) false else cloud.health().ready
         if (!cloudReady) {
             // LOCAL_ONLY fallback: cloud unavailable -> answer on-device, never
             // a silent upload.
