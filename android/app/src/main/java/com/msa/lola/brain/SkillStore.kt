@@ -43,10 +43,11 @@ class SkillStore(private val root: File) {
     /** Save a compiled skill (keyed by domain; re-compile replaces). */
     fun saveSkill(skill: DeviceSkill) {
         require(skill.domain.isNotBlank()) { "skill domain must not be blank" }
-        val skills = loadSkills().toMutableMap()
+        // loadSkills() is a LIST — no toMutableMap() on a List; key by domain.
+        val skills = loadSkills().associateBy { it.domain }.toMutableMap()
         skills[skill.domain] = skill
         root.mkdirs()
-        skillsFile.writeText(skillsJson(skills.values.toList().sortedBy { it.domain }).toString(2))
+        skillsFile.writeText(skillsJson(skills.values.sortedBy { it.domain }).toString(2))
     }
 
     fun skills(): List<DeviceSkill> = loadSkills()
