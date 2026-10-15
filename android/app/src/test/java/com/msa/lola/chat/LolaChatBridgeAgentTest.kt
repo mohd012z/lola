@@ -168,37 +168,31 @@ class LolaChatBridgeAgentTest {
         assertEquals(1, cloud.calls)
     }
 
-    // A Stop (any-source Cancelled) maps to Stopped, never Failed — before
-    // this slice the bridge's catch(Throwable) rendered a cancel as
-    // Failed("generation cancelled"), which could overwrite a fresh Loading
-    // state after a resend.
+    // A Cancelled (Stop / model-swap / screen-close) maps to Stopped, never
+    // Failed — before this slice the bridge's catch(Throwable) rendered a
+    // cancel as Failed("generation cancelled"), which could overwrite a fresh
+    // Loading state after a resend. The fake cancels its OWN token during
+    // generate (the Stop hitting the live transport mid-flight) and throws
+    // Cancelled — self-contained and deterministic, no stopCurrent() needed
+    // (each submit() gets a fresh token, so a later stopCurrent() would not
+    // reach it).
     private class CancellableCloud : AIProvider {
         override val id = "cancellable-cloud"
         override val isLocal = false
-        var calls = 0
         override suspend fun health() = ProviderHealth(true, "up")
         override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
-            calls++
-            if (calls >= 2) throw Cancelled("stopped mid-generation")
-            return GenerateResult("first", id, local = false)
+            cancellation.cancel()
+            throw Cancelled("stopped mid-generation")
         }
     }
 
     @Test fun submit_cancelled_maps_to_stopped_not_failed() = runTest {
         val local = FakeLocal(ready = false)
         val cloud = CancellableCloud()
-        val c = LolaRuntimeController(local, listOf(cloud))
-        val bridge = LolaChatBridge(c)
-        // first submit: in flight; stop it (the transport sees the abort)
-        kotlinx.coroutines.coroutineScope {
-            val job = kotlinx.coroutines.launch { bridge.submit("first") }
-            kotlinx.coroutines.delay(10)
-            assertTrue("stop must find an in-flight session", c.stopCurrent())
-            job.join()
-        }
-        // second submit: the fake throws Cancelled -> the bridge reports
-        // Stopped (the session is CANCELLED, not a failure)
-        val state = bridge.submit("second")
+        val bridge = LolaChatBridge(LolaRuntimeController(local, listOf(cloud)))
+        // the transport throws Cancelled -> router propagates it (P45) ->
+        // controller rethrows -> the bridge maps it to Stopped, not Failed.
+        val state = bridge.submit("stop me")
         assertTrue("cancel must map to Stopped, got $state", state is ChatBridgeState.Stopped)
     }
 }
