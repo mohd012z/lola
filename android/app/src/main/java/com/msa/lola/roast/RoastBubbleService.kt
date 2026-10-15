@@ -28,7 +28,7 @@ class RoastBubbleService : Service(), TextToSpeech.OnInitListener {
         override fun run() {
             if (!started) return
             val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
-            if (!Settings.canDrawOverlays(this) || appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) != AppOpsManager.MODE_ALLOWED) {
+            if (!Settings.canDrawOverlays(this@RoastBubbleService) || appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) != AppOpsManager.MODE_ALLOWED) {
                 stopSelf()
                 return
             }
