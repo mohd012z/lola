@@ -2,6 +2,7 @@ package com.msa.lola.runtime
 
 import com.msa.lola.brain.BrainToolAgent
 import com.msa.lola.brain.BrainToolAnswer
+import com.msa.lola.brain.ConversationMemory
 import com.msa.lola.cee.CeeEngine
 import com.msa.lola.engine.AIProvider
 import com.msa.lola.engine.AgentEvent
@@ -67,6 +68,12 @@ class LolaRuntimeController(
     // byte-for-byte the P40–P45 behavior. "CEE → GGUF → cloud, only if all local
     // unavailable."
     private val cee: CeeEngine? = null,
+    // On-device skill learning ("train deeper", P10 mirror): when non-null the
+    // agent path exposes learn_episode / compile_skill / run_skill so the
+    // cloud planner can train a competence once and reuse it with NO inference.
+    // null = pre-change behavior (two-tool registry, byte-identical tools[]).
+    // Injected at the composition root (MainActivity owns filesDir).
+    private val skills: com.msa.lola.brain.SkillStore? = null,
 ) {
     val controllerId: String = UUID.randomUUID().toString().take(8)
 
@@ -263,7 +270,17 @@ class LolaRuntimeController(
                 override suspend fun generate(request: GenerateRequest, cancellation: Cancellation) =
                     throw NoProviderAvailable("agent mode: no cloud provider configured")
             }
-            val answer = BrainToolAgent(cloud, local).answer(clean, token, onEvent)
+            // The no-store path keeps the exact pre-change construction
+            // (gate-pinned: BrainToolAgent(cloud, local).answer(clean, token,
+            // onEvent)). With a store, the agent's memory is passed by name —
+            // position 2 of the registry is a DEFAULTED memory param, so a
+            // 3-arg positional call would bind the store onto it.
+            val agentMemory = ConversationMemory()
+            val answer = if (skills == null) {
+                BrainToolAgent(cloud, local).answer(clean, token, onEvent)
+            } else {
+                BrainToolAgent(cloud, local, memory = agentMemory, skills = skills).answer(clean, token, onEvent)
+            }
             outcome = answer.status
             provider = "agent-${answer.via}"
             return AgentRuntimeAnswer(session, answer)

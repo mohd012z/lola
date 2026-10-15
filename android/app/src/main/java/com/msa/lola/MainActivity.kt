@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import com.msa.lola.brain.SkillStore
 import com.msa.lola.chat.LolaChatBridge
 import com.msa.lola.chat.LolaLiveChatScreen
 import com.msa.lola.cloud.ProviderFactory
@@ -20,6 +21,7 @@ import com.msa.lola.security.AndroidKeyStoreKeyProvider
 import com.msa.lola.security.KeystoreCipher
 import com.msa.lola.security.SecretStore
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,7 +30,10 @@ class MainActivity : ComponentActivity() {
         // the UI never builds the IntelligenceRouter. P42 (thread P19C) wires real
         // cloud injection here via the LolaCloudInjector (single construction point).
         val localEngine = GgufLocalEngine()
-        val controller = LolaRuntimeController(localEngine)
+        // On-device skill learning ("train deeper"): a competence compiled from
+        // episodes in the app's private files dir, reusable with no inference.
+        val skillStore = SkillStore(File(filesDir, "skills"))
+        val controller = LolaRuntimeController(localEngine, skills = skillStore)
         val modelLoader = AndroidModelLoader(this, localEngine, onModelSwitch = { controller.stopCurrent() })
         val bridge = LolaChatBridge(controller)
         // P42 (thread P19C): REAL cloud injection — the composition root is the

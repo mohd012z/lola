@@ -73,7 +73,8 @@ def run_android_provider_factory_smoke(root: Path | None = None) -> dict:
     checks.append(("main_uses_injector", "LolaCloudInjector" in ma and "injectNow" in ma))
     checks.append(("main_no_direct_registerProviders", "registerProviders(" not in ma))
     checks.append(("main_no_direct_router", not re.search(r"IntelligenceRouter\s*\(", ma)))
-    checks.append(("main_still_uses_controller", "LolaRuntimeController(localEngine)" in ma))
+    checks.append(("main_still_uses_controller",
+                   "LolaRuntimeController(localEngine" in ma))
 
     # 4. on-device Keystore binding
     checks.append(("keystore_binding_present",

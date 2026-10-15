@@ -24,13 +24,27 @@ import org.json.JSONObject
  *  - `recall` — recall the current bounded conversation memory (the
  *    [ConversationMemory] the brain already owns).
  *
+ * When a [SkillStore] is provided (the "train deeper" slice), three more
+ * tools make the on-device learning loop callable by the cloud planner:
+ *  - `learn_episode` — record one observed episode (outcome + action +
+ *    observations) into the store.
+ *  - `compile_skill` — compile the stored episodes of a domain into an
+ *    inspectable competence (conditions, diagnosis, recovery, steps) and
+ *    persist it.
+ *  - `run_skill` — run a stored skill against the current observations:
+ *    applied / condition_not_met / unobserved — no inference, no network.
+ *
+ * Backward-compat: with `skills = null` the registry is EXACTLY the two-tool
+ * pre-change set (the cloud request's tools[] is byte-identical).
+ *
  * Handlers are plain `fun` (no coroutines) and bridge to the suspend engine
  * with [runBlocking] — the same pattern [EngineProviderAdapter] uses, so the
  * JVM tests can drive them without a network.
  */
 class LolaToolRegistry(
     private val localEngine: LocalEngine,
-    private val memory: ConversationMemory,
+    private val memory: ConversationMemory = ConversationMemory(),
+    private val skills: SkillStore? = null,
 ) {
     fun build(): ToolRegistry = ToolRegistry().apply {
         register(
@@ -61,5 +75,92 @@ class LolaToolRegistry(
                 memory.contextFor(hint)
             },
         )
+        skills?.let { store ->
+            register(
+                ToolSpec(
+                    name = "learn_episode",
+                    description = "Record one observed episode into on-device skill learning (domain, outcome SUCCESS|FAILED, action, observations map).",
+                    parameters = """{"type":"object","properties":{"domain":{"type":"string"},"outcome":{"type":"string"},"action":{"type":"string"},"observations":{"type":"object"}},"required":["domain","outcome"]}""",
+                ),
+                ToolHandler { args ->
+                    val o = JSONObject(args)
+                    val domain = o.optString("domain", "").trim()
+                    val outcome = o.optString("outcome", "").trim().uppercase()
+                    when {
+                        domain.isEmpty() -> "empty domain"
+                        outcome !in setOf("SUCCESS", "FAILED", "FALSIFIED") -> "outcome must be SUCCESS, FAILED or FALSIFIED"
+                        else -> {
+                            val obs = o.optJSONObject("observations")
+                            val observations = if (obs == null) emptyMap() else obs.keys().asSequence().associateWith { obs.getString(it) }
+                            store.remember(
+                                listOf(
+                                    SkillEpisode(
+                                        episodeId = "${domain}-${System.currentTimeMillis()}-${store.episodes().size}",
+                                        outcome = outcome,
+                                        action = o.optString("action", ""),
+                                        observations = observations,
+                                    )
+                                )
+                            )
+                            "recorded ${outcome} episode for $domain (${store.episodes().size} stored)"
+                        }
+                    }
+                },
+            )
+            register(
+                ToolSpec(
+                    name = "compile_skill",
+                    description = "Compile the stored episodes of a domain into an on-device skill (conditions, diagnosis, recovery). Deterministic, no inference.",
+                    parameters = """{"type":"object","properties":{"domain":{"type":"string"}},"required":["domain"]}""",
+                ),
+                ToolHandler { args ->
+                    val domain = JSONObject(args).optString("domain", "").trim()
+                    if (domain.isEmpty()) "empty domain"
+                    else {
+                        val skill = DeviceSkillCompiler.compile(store.episodes(), domain)
+                        store.saveSkill(skill)
+                        val out = JSONObject()
+                        out.put("status", skill.status)
+                        out.put("diagnosis", skill.diagnosis)
+                        out.put("recovery_action", skill.recoveryAction)
+                        out.put("conditions", conditionsJson(skill.conditions))
+                        out.toString()
+                    }
+                },
+            )
+            register(
+                ToolSpec(
+                    name = "run_skill",
+                    description = "Run a stored on-device skill against current observations. Returns applied / condition_not_met / unobserved / incomplete. No inference, no network.",
+                    parameters = """{"type":"object","properties":{"domain":{"type":"string"},"observations":{"type":"object"}},"required":["domain","observations"]}""",
+                ),
+                ToolHandler { args ->
+                    val o = JSONObject(args)
+                    val domain = o.optString("domain", "").trim()
+                    if (domain.isEmpty()) "empty domain"
+                    else {
+                        val skill = store.skill(domain)
+                        if (skill == null) "no stored skill for $domain"
+                        else {
+                            val obs = o.optJSONObject("observations")
+                            val observations = if (obs == null) emptyMap() else obs.keys().asSequence().associateWith { obs.getString(it) }
+                            val res = DeviceSkillCompiler.run(skill, domain, observations)
+                            val out = JSONObject()
+                            out.put("reason", res.reason)
+                            out.put("success", res.success)
+                            res.diagnosis?.let { out.put("diagnosis", it) }
+                            res.action?.let { out.put("action", it) }
+                            out.toString()
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    private fun conditionsJson(conditions: List<Pair<String, String>>): JSONObject {
+        val o = JSONObject()
+        conditions.forEach { (k, v) -> o.put(k, v) }
+        return o
     }
 }
