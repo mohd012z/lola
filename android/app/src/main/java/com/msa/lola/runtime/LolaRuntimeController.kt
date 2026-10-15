@@ -263,6 +263,8 @@ class LolaRuntimeController(
                 override suspend fun generate(request: GenerateRequest, cancellation: Cancellation) =
                     throw NoProviderAvailable("agent mode: no cloud provider configured")
             }
+            // Union of #207 (mode) and #212 (onEvent): positional (prompt, token, onEvent)
+            // matches the #212 agent_ui gate + synthetic fixture (mode stays AUTO).
             val answer = BrainToolAgent(cloud, local).answer(clean, token, onEvent)
             outcome = answer.status
             provider = "agent-${answer.via}"

@@ -53,11 +53,15 @@ class BrainToolAgent(
         require(maxRounds >= 1) { "maxRounds must be >= 1" }
     }
 
+    // Union of #207 (mode, LOCAL_ONLY boundary) + #212 (onEvent, live progress).
+    // onEvent is 3rd because #212's submitAgent calls it positionally:
+    //   answer(clean, token, onEvent)
+    // — reordering it after `mode` would bind the suspend callback to RoutingMode.
     suspend fun answer(
         prompt: String,
         cancellation: Cancellation = Cancellation.NONE,
-        mode: RoutingMode = RoutingMode.AUTO,
         onEvent: (suspend (AgentEvent) -> Unit)? = null,
+        mode: RoutingMode = RoutingMode.AUTO,
     ): BrainToolAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
