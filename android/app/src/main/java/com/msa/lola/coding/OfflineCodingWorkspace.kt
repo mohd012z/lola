@@ -23,6 +23,7 @@ fun OfflineCodingWorkspace(onAskAi: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val root = remember { File(context.filesDir, "coding-workspace") }
     var query by remember { mutableStateOf("") }
+    var showPatchReview by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Select source files to import locally") }
     var index by remember { mutableStateOf<CodeIndex?>(null) }
     val allowed = remember { setOf("kt","kts","java","py","js","ts","tsx","jsx","c","h","cpp","hpp","rs","go","swift","html","css","json","xml","yaml","yml","toml","md","sql","sh","gradle") }
@@ -64,10 +65,12 @@ fun OfflineCodingWorkspace(onAskAi: (String) -> Unit) {
         Text("Code Workspace · Offline", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Import") }
+            OutlinedButton(onClick = { showPatchReview = !showPatchReview }) { Text(if (showPatchReview) "Files" else "Patch") }
             OutlinedButton(onClick = {
                 scope.launch { index = withContext(Dispatchers.IO) { root.mkdirs(); OfflineCodeIndexer().scan(root, query) } }
             }) { Text("Search") }
         }
+        if (showPatchReview) CodePatchReview(root, onAskAi)
         Text(status, style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(value = query, onValueChange = { query = it },
             label = { Text("Find symbol or text") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
