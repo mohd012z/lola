@@ -34,6 +34,7 @@ fun LolaLiveChatScreen(
     }
     var prompt by remember { mutableStateOf("") }
     var showCode by remember { mutableStateOf(false) }
+    var codePromptPending by remember { mutableStateOf(false) }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var stopRequested by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(RoutingMode.AUTO) }
@@ -60,7 +61,10 @@ fun LolaLiveChatScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(mode.name, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { showCode = !showCode }) { Text(if (showCode) "Chat" else "Code") }
+                TextButton(onClick = {
+                    showCode = !showCode
+                    if (showCode) mode = RoutingMode.LOCAL_ONLY
+                }) { Text(if (showCode) "Chat" else "Code") }
                 TextButton(onClick = { showSettings = true }) { Text("Provider") }
             }
         }
@@ -71,7 +75,11 @@ fun LolaLiveChatScreen(
             Text(modelStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         }
 
-        if (showCode) OfflineCodingWorkspace(onAskAi = { prompt = it })
+        if (showCode) OfflineCodingWorkspace(onAskAi = {
+            prompt = it
+            codePromptPending = true
+            mode = RoutingMode.LOCAL_ONLY
+        })
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (val current = state) {
                 ChatBridgeState.Idle -> Text("Ask LOLA anything.")
@@ -90,9 +98,15 @@ fun LolaLiveChatScreen(
             }
         }
 
+        if (showCode || codePromptPending) Text("Coding privacy: LOCAL_ONLY required. External AI cannot receive this code prompt.", style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             RoutingMode.entries.forEach { item ->
-                FilterChip(selected = mode == item, onClick = { mode = item }, label = { Text(item.name) })
+                FilterChip(
+                    selected = mode == item,
+                    onClick = { if (!showCode && !codePromptPending || item == RoutingMode.LOCAL_ONLY) mode = item },
+                    enabled = (!showCode && !codePromptPending) || item == RoutingMode.LOCAL_ONLY,
+                    label = { Text(item.name) },
+                )
             }
         }
 
@@ -100,7 +114,10 @@ fun LolaLiveChatScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = prompt,
-                onValueChange = { prompt = it },
+                onValueChange = {
+                    prompt = it
+                    if (codePromptPending && it.isEmpty()) codePromptPending = false
+                },
                 modifier = Modifier.weight(1f),
                 label = { Text("Message") },
                 enabled = !loading,
@@ -120,11 +137,14 @@ fun LolaLiveChatScreen(
                         stopRequested = false
                         state = ChatBridgeState.Loading
                         scope.launch {
-                            val next = bridge.submit(submitted, mode)
+                            val next = bridge.submit(submitted, if (showCode || codePromptPending) RoutingMode.LOCAL_ONLY else mode)
                             // P45: a late completion after the user pressed Stop
                             // updates nothing — Stopped wins (no stale state).
                             state = if (stopRequested) ChatBridgeState.Stopped else next
-                            if (state is ChatBridgeState.Ready) prompt = ""
+                            if (state is ChatBridgeState.Ready) {
+                                prompt = ""
+                                codePromptPending = false
+                            }
                         }
                     },
                     enabled = prompt.isNotBlank(),
