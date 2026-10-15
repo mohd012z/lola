@@ -101,6 +101,30 @@ class ChatRunnerTest {
     }
 
     @Test
+    fun `an overlay request stays in its originating chat when selection changes`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("global", "g", enabled = true))
+        store.save(prov("coding", "c", enabled = false))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val coding = sessions.create("coding", null)
+        val maintenance = sessions.create("maintenance", null)
+        sessions.bindProvider(coding, "coding")
+        sessions.select(coding)
+        val client = CapturingClient("done")
+        val runner = makeRunner(dir, store, sessions, client)
+        runner.activeSession = maintenance // UI changed after user tapped Send
+        sessions.select(maintenance)
+        runner.run("compile this", false, coding)
+        assertEquals("coding", client.lastProvider?.id)
+        assertEquals("compile this", sessions.load(coding).first().content)
+        assertEquals("done", sessions.load(coding).last().content)
+        assertTrue(sessions.load(maintenance).isEmpty())
+        assertEquals(maintenance, sessions.selectedId())
+        assertEquals("global", runner.resolveProvider(maintenance)?.id)
+    }
+
+    @Test
     fun `agent without provider runs L0 plan and labels source`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "prov"))
