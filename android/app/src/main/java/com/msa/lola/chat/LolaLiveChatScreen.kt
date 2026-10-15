@@ -16,6 +16,7 @@ import com.msa.lola.security.SecretStore
 import com.msa.lola.settings.LolaProviderSettingsScreen
 import androidx.compose.ui.unit.dp
 import com.msa.lola.engine.RoutingMode
+import com.msa.lola.coding.OfflineCodingWorkspace
 import kotlinx.coroutines.launch
 
 @Composable
@@ -32,6 +33,7 @@ fun LolaLiveChatScreen(
         return
     }
     var prompt by remember { mutableStateOf("") }
+    var showCode by remember { mutableStateOf(false) }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var stopRequested by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(RoutingMode.AUTO) }
@@ -58,6 +60,7 @@ fun LolaLiveChatScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(mode.name, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { showCode = !showCode }) { Text(if (showCode) "Chat" else "Code") }
                 TextButton(onClick = { showSettings = true }) { Text("Provider") }
             }
         }
@@ -68,6 +71,7 @@ fun LolaLiveChatScreen(
             Text(modelStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         }
 
+        if (showCode) OfflineCodingWorkspace(onAskAi = { prompt = it })
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (val current = state) {
                 ChatBridgeState.Idle -> Text("Ask LOLA anything.")
