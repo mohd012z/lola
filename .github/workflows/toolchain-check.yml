@@ -67,6 +67,7 @@ on:
       - "lola_android_minda_defaults.py"
       - "lola_android_multi_turn.py"
       - "lola_android_tool_calls.py"
+      - "lola_android_tool_agent.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
@@ -152,6 +153,7 @@ on:
       - "lola_android_minda_defaults.py"
       - "lola_android_multi_turn.py"
       - "lola_android_tool_calls.py"
+      - "lola_android_tool_agent.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
@@ -262,6 +264,7 @@ jobs:
             lola_android_minda_defaults.py \
             lola_android_multi_turn.py \
             lola_android_tool_calls.py \
+            lola_android_tool_agent.py \
             lola_android_provider_state.py \
             lola_android_privacy_classifier.py \
             lola_android_lifecycle_cancellation.py \
@@ -340,6 +343,8 @@ jobs:
         run: python lola.py --android-multi-turn-smoke
       - name: "Android tool/function-calling gate (tools serialized when non-empty, tool_calls parsed, empty-content-with-call is valid, brain seam passes tools + returns toolCalls)"
         run: python lola.py --android-tool-calls-smoke
+      - name: "Android tool registry + agent loop gate (ToolRegistry dispatch, ToolCallAgent execute-and-retry loop, DONE/MAX_ROUNDS/CANCELLED, verbatim messages[] with tool_call_id/tool_calls wire)"
+        run: python lola.py --android-tool-agent-smoke
       - name: "P43 Android provider state machine + typed results gate (thread P19D: state machine, 401-no-retry, local-only privacy, falsification)"
         run: python lola.py --android-provider-state-smoke
       - name: "P44 Android AUTO privacy classifier gate (thread P19E: deterministic local-first policy, sensitive never uploads, local-ready serves local-first)"

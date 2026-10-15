@@ -1,14 +1,27 @@
 package com.msa.lola.engine
 
 /**
- * One role/content message for the OpenAI `messages[]` array.
+ * One message for the OpenAI `messages[]` array.
  *
- * Introduced so a request can carry a REAL multi-turn conversation (prior
- * user/assistant turns) instead of collapsing history into a single string.
- * The role is the provider-side role (`system` / `user` / `assistant`); the
- * brain layer maps its [com.msa.lola.brain.ConversationTurn] onto this type.
+ * `role`/`content` cover the plain chat and multi-turn cases. The two optional
+ * fields support tool/function calling:
+ *  - `toolCallId` — set on a `role:"tool"` message to bind the result to the
+ *    call it answers.
+ *  - `toolCalls` — set on a `role:"assistant"` message when the model requested
+ *    function calls (its `content` is then empty).
+ *
+ * Introduced (multi-turn slice) so a request can carry a REAL conversation
+ * instead of collapsing history into a single string; extended (tool-calling
+ * slice) so the agent loop can rebuild the full message array, tool results
+ * included. The brain layer maps its [com.msa.lola.brain.ConversationTurn] onto
+ * the role/content fields.
  */
-data class ChatMessage(val role: String, val content: String)
+data class ChatMessage(
+    val role: String,
+    val content: String,
+    val toolCallId: String? = null,
+    val toolCalls: List<ToolCall> = emptyList(),
+)
 
 /**
  * A callable function the model may invoke (OpenAI `tools[]` entry).
@@ -48,6 +61,7 @@ data class GenerateRequest(
     val system: String? = null,
     val history: List<ChatMessage> = emptyList(),
     val tools: List<ToolSpec> = emptyList(),
+    val messages: List<ChatMessage> = emptyList(),
 )
 
 data class GenerateResult(
