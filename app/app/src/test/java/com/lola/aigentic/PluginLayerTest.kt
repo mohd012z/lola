@@ -66,6 +66,33 @@ class PluginLayerTest {
         assertFalse(loaded[0].content.contains("\n"))
     }
 
+    @Test
+    fun `selected conversation is shared across store instances and survives restart`() {
+        val root = tempDir("selected")
+        val activity = ChatSessions(root)
+        val overlay = ChatSessions(root)
+        val first = activity.create("Coding", null)
+        val second = activity.create("Maintenance", null)
+        activity.append(first, ChatMessage("user", "code"))
+        activity.append(second, ChatMessage("user", "repair"))
+        assertNull(activity.selectedId())
+        assertTrue(activity.select(first))
+        assertEquals(first, overlay.selectedId())
+        assertEquals(listOf("code"), overlay.load(first).map { it.content })
+
+        assertTrue(overlay.select(second))
+        assertEquals(second, activity.selectedId())
+        assertEquals(second, ChatSessions(root).selectedId())
+        assertEquals(listOf("repair"), activity.load(second).map { it.content })
+        assertFalse(activity.select("../bad"))
+        assertFalse(activity.select("not-a-session"))
+        assertEquals(second, overlay.selectedId())
+        assertTrue(overlay.delete(second))
+        assertNull(activity.selectedId()) // stale pointers do not resurrect removed chats
+        assertEquals(1, activity.list().size)
+        assertEquals("code", activity.load(first).single().content)
+    }
+
     // -- per-chat model binding (multi-chat capability) ----------------------
 
     @Test
