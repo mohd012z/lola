@@ -17,8 +17,12 @@ import android.os.IBinder
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import kotlin.concurrent.thread
 
@@ -48,6 +52,7 @@ class ChatOverlayService : Service() {
 
         /** True if the panel is currently shown. */
         fun isRunning(): Boolean = instance?.panelShown == true
+        fun isChatBusy(): Boolean = instance?.runner?.busy == true
 
         /** True if we are allowed to draw over other apps. */
         fun canDrawOver(ctx: Context): Boolean =
@@ -64,6 +69,11 @@ class ChatOverlayService : Service() {
     @Volatile var panelShown = false
         private set
     private var lastRendered = -1
+    private var renderedSession: String? = null
+    private var sessionPicker: Spinner? = null
+    private var displayedSessionIds: List<String> = emptyList()
+    private var displayedSessionLabels: List<String> = emptyList()
+    private var updatingPicker = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -142,8 +152,9 @@ class ChatOverlayService : Service() {
             statusLine = { "" },
             onReply = {}
         )
-        // attach the main app's active session if the activity is alive
-        MainActivity.state()?.let { sid -> runner?.activeSession = sid }
+        // The activity and overlay share persisted selection (not a stale
+        // in-memory snapshot captured when the service was first started).
+        runner?.activeSession = sessions.selectedId() ?: MainActivity.state()
     }
 
     private fun File2(ctx: Context, name: String) = java.io.File(ctx.filesDir, name)
@@ -205,6 +216,45 @@ class ChatOverlayService : Service() {
         })
         header.addView(close)
 
+        val sessionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val picker = Spinner(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(43f), 1f)
+        }
+        sessionPicker = picker
+        picker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (updatingPicker) return
+                val sid = displayedSessionIds.getOrNull(position) ?: return
+                val r = runner ?: return
+                if (r.sessions.selectedId() != sid && r.sessions.select(sid)) {
+                    r.activeSession = sid
+                    lastRendered = -1
+                    renderedSession = null
+                }
+            }
+        }
+        val newChat = TextView(this).apply {
+            text = "＋ New"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(dp(8f), dp(8f), dp(4f), dp(8f))
+        }
+        newChat.setOnClickListener {
+            val r = runner ?: return@setOnClickListener
+            val sid = r.sessions.create("Chat", null)
+            r.sessions.select(sid)
+            r.activeSession = sid
+            lastRendered = -1
+            renderedSession = null
+            refreshSessionPicker()
+        }
+        sessionRow.addView(picker)
+        sessionRow.addView(newChat)
+
         msgsView = TextView(this).apply {
             text = "Mini chat — same session as the app.\nType below to message LOLA."
             setTextColor(Color.parseColor("#d0d0d0"))
@@ -233,8 +283,15 @@ class ChatOverlayService : Service() {
         row.addView(ed)
         row.addView(send)
 
+        val messagesScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(260f))
+            isFillViewport = false
+        }
+        messagesScroll.addView(msgsView)
         root.addView(header)
-        root.addView(msgsView)
+        root.addView(sessionRow)
+        root.addView(messagesScroll)
         root.addView(row)
         panel = root
 
@@ -257,7 +314,7 @@ class ChatOverlayService : Service() {
         try {
             wm?.addView(root, params)
             panelShown = true
-
+            refreshSessionPicker()
             startPolling()
         } catch (e: Exception) {
             stopForeground(true); stopSelf()
@@ -268,20 +325,47 @@ class ChatOverlayService : Service() {
         stopPolling()
         try { panel?.let { wm?.removeView(it) } } catch (_: Exception) {}
         panel = null
+        sessionPicker = null
         panelShown = false
     }
 
     private fun sendInput() {
         val text = input?.text?.toString()?.trim() ?: return
         if (text.isEmpty()) return
-        input?.setText("")
         val r = runner ?: return
-        val sid = r.activeSession ?: r.ensureSession()
+        if (r.busy) return // never silently clear a message while inference is busy
+        val sid = r.sessions.selectedId() ?: r.activeSession ?: r.ensureSession()
+        if (r.sessions.get(sid) == null) return
+        r.sessions.select(sid)
         r.activeSession = sid
+        input?.setText("")
         thread(name = "lola-mini-send") {
-            // append the user line directly so it shows even if run() is busy-guarded
-            r.sessions.append(sid, ChatMessage("user", text))
-            r.run(text, false)
+            // ChatRunner itself appends the user turn exactly once.
+            r.run(text, false, sid)
+        }
+    }
+
+    private fun refreshSessionPicker() {
+        val r = runner ?: return
+        val sessions = r.sessions.list()
+        val selected = r.sessions.selectedId() ?: r.activeSession
+        val ids = sessions.map { it.id }
+        val labels = sessions.map { it.title }
+        if (ids != displayedSessionIds || labels != displayedSessionLabels) {
+            displayedSessionIds = ids
+            displayedSessionLabels = labels
+            updatingPicker = true
+            val adapter = ArrayAdapter(this,
+                android.R.layout.simple_spinner_item, labels.ifEmpty { listOf("No conversations") })
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            sessionPicker?.adapter = adapter
+            updatingPicker = false
+        }
+        val index = ids.indexOf(selected)
+        if (index >= 0 && sessionPicker?.selectedItemPosition != index) {
+            updatingPicker = true
+            sessionPicker?.setSelection(index, false)
+            updatingPicker = false
         }
     }
 
@@ -291,10 +375,12 @@ class ChatOverlayService : Service() {
             while (panelShown) {
                 try {
                     val r = runner
-                    val sid = r?.activeSession
+                    val sid = r?.sessions?.selectedId() ?: r?.activeSession
                     if (r != null && sid != null) {
+                        r.activeSession = sid
                         val log = r.sessions.load(sid)
-                        if (log.size != lastRendered) {
+                        if (sid != renderedSession || log.size != lastRendered) {
+                            renderedSession = sid
                             lastRendered = log.size
                             val sb = StringBuilder()
                             log.takeLast(14).forEach { m ->
@@ -309,11 +395,19 @@ class ChatOverlayService : Service() {
                             val txt = sb.toString().trim()
                             // set directly on the TextView (created on UI thread, text is
                             // safe to mutate from the poll thread for this simple case)
-                            mainHandler.post { msgsView?.text = txt }
+                            mainHandler.post {
+                                msgsView?.text = txt
+                                refreshSessionPicker()
+                            }
+                        }
+                    } else {
+                        mainHandler.post {
+                            refreshSessionPicker()
+                            msgsView?.text = "Start a new conversation to chat with LOLA."
                         }
                     }
                 } catch (_: Exception) {}
-                Thread.sleep(900)
+                try { Thread.sleep(900) } catch (_: InterruptedException) { break }
             }
         }
     }
