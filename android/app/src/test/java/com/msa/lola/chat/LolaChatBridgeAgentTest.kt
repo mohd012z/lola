@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
@@ -72,10 +73,9 @@ class LolaChatBridgeAgentTest {
         )
         val bridge = LolaChatBridge(LolaRuntimeController(local, listOf(cloud)))
         val state = bridge.submitAgent("27*43")
-        val ready = state as? ChatBridgeState.Ready
-            ?: assertTrue("expected Ready, got $state", false)
+        val ready = state as? ChatBridgeState.Ready ?: fail("expected Ready, got $state")
         assertEquals("agent-cloud", ready.provider)
-        val a = ready.agent
+        val a = ready.agent ?: fail("agent mode must populate AgentInfo")
         assertEquals("cloud", a.via)
         assertEquals("DONE", a.status)
         assertEquals(2, a.rounds)
@@ -115,9 +115,9 @@ class LolaChatBridgeAgentTest {
         cloud.up = false
         val bridge = LolaChatBridge(LolaRuntimeController(local, listOf(cloud)))
         val state = bridge.submitAgent("a sensitive prompt")
-        val ready = state as? ChatBridgeState.Ready
-            ?: assertTrue("expected Ready, got $state", false)
-        assertEquals("local", ready.agent.via)
+        val ready = state as? ChatBridgeState.Ready ?: fail("expected Ready, got $state")
+        val a = ready.agent ?: fail("agent mode must populate AgentInfo")
+        assertEquals("local", a.via)
         assertEquals("local", ready.provider)
         assertEquals(0, cloud.calls)
         assertEquals(1, local.generates)
