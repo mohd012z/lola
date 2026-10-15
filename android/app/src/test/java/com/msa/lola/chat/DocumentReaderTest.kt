@@ -37,7 +37,7 @@ class DocumentReaderTest {
 
     @Test fun `pdf with a text layer extracts on device`() {
         val f = dir.newFile("doc.pdf")
-        f.writeBytes(byteArrayOf(0x25, 0x50, 0x44, 0x46)) // %PDF...
+        f.writeBytes(byteArrayOf(0x25.toByte(), 0x50.toByte(), 0x44.toByte(), 0x46.toByte())) // %PDF...
         val r = OfflineDocumentReader(FakePdf("extracted page text")).read(f)
         assertTrue(r is DocumentReadResult.Text)
         assertEquals("extracted page text", (r as DocumentReadResult.Text).text)
@@ -45,7 +45,7 @@ class DocumentReaderTest {
 
     @Test fun `scanned pdf without a text layer reports ocr needed not a crash`() {
         val f = dir.newFile("scan.pdf")
-        f.writeBytes(byteArrayOf(0x25, 0x50))
+        f.writeBytes(byteArrayOf(0x25.toByte(), 0x50.toByte()))
         val r = OfflineDocumentReader(FakePdf("")).read(f)
         assertTrue(r is DocumentReadResult.OcrNeeded)
         assertEquals("pdf_no_text_layer_scan_ocr_next", (r as DocumentReadResult.OcrNeeded).reason)
@@ -53,14 +53,14 @@ class DocumentReaderTest {
 
     @Test fun `images report ocr needed as the next slice`() {
         val f = dir.newFile("photo.jpg")
-        f.writeBytes(byteArrayOf(0xFF, 0xD8))
+        f.writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
         val r = OfflineDocumentReader().read(f)
         assertTrue(r is DocumentReadResult.OcrNeeded)
     }
 
     @Test fun `unsupported formats degrade with a reason`() {
         val f = dir.newFile("blob.zip")
-        f.writeBytes(byteArrayOf(0x50, 0x4B))
+        f.writeBytes(byteArrayOf(0x50.toByte(), 0x4B.toByte()))
         val r = OfflineDocumentReader().read(f)
         assertTrue(r is DocumentReadResult.Unreadable)
         assertTrue((r as DocumentReadResult.Unreadable).reason.startsWith("format_not_supported"))
@@ -96,7 +96,7 @@ class DocumentReaderTest {
 
     @Test fun `importFile copies into the imports folder with a safe name`() {
         val src = dir.newFile("My Report (final).txt"); src.writeText("data")
-        val dest = dir.root / "imports"
+        val dest = File(dir.root, "imports")
         val stored = ImportFolder.importFile(src, dest)
         assertTrue(stored.exists())
         assertTrue(stored.parentFile!!.name == "imports")
