@@ -65,6 +65,7 @@ _MODULES = (
     "lola_android_tool_calls",
     "lola_android_tool_agent",
     "lola_android_brain_tool_agent",
+    "lola_android_agent_ui",
     "lola_android_provider_state",
     "lola_android_privacy_classifier",
     "lola_android_lifecycle_cancellation",
@@ -361,6 +362,14 @@ def _android_brain_tool_agent_ok() -> bool:
         return False
 
 
+def _android_agent_ui_ok() -> bool:
+    try:
+        from lola_android_agent_ui import run_android_agent_ui_smoke
+        return bool(run_android_agent_ui_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _android_provider_state_ok() -> bool:
     try:
         from lola_android_provider_state import run_android_provider_state_smoke
@@ -454,6 +463,7 @@ def verify_merged_stack() -> dict:
         "android_tool_calls": _android_tool_calls_ok(),
         "android_tool_agent": _android_tool_agent_ok(),
         "android_brain_tool_agent": _android_brain_tool_agent_ok(),
+        "android_agent_ui": _android_agent_ui_ok(),
         "android_provider_state": _android_provider_state_ok(),
         "privacy_classifier": _privacy_classifier_ok(),
         "lifecycle_cancellation": _lifecycle_cancellation_ok(),

@@ -36,12 +36,11 @@ class BrainToolAgentTest {
     }
 
     private class ScriptedCloud(
-        ready: Boolean = true,
         vararg val canned: GenerateResult,
     ) : AIProvider {
         override val id = "cloud"
         override val isLocal = false
-        var up = ready
+        var up = true
         var index = 0
         var requests = 0
         val seen = mutableListOf<GenerateRequest>()
@@ -89,7 +88,8 @@ class BrainToolAgentTest {
 
     @Test fun `cloud down answers on-device and never uploads the prompt`() {
         val local = FakeLocal(canned = "served locally")
-        val cloud = ScriptedCloud(ready = false, text("should not be reached"))
+        val cloud = ScriptedCloud(text("should not be reached"))
+        cloud.up = false
         val ans = runBlocking { BrainToolAgent(cloud, local).answer("a sensitive prompt") }
         assertEquals("local", ans.via)
         assertEquals("DONE", ans.status)
@@ -99,7 +99,9 @@ class BrainToolAgentTest {
     }
 
     @Test fun `both down is a controlled LOCAL_DOWN not a crash`() {
-        val ans = runBlocking { BrainToolAgent(ScriptedCloud(ready = false), FakeLocal(ready = false)).answer("hi") }
+        val cloud = ScriptedCloud()
+        cloud.up = false
+        val ans = runBlocking { BrainToolAgent(cloud, FakeLocal(ready = false)).answer("hi") }
         assertEquals("local", ans.via)
         assertEquals("LOCAL_DOWN", ans.status)
         assertTrue(ans.text.isNotBlank())
