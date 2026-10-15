@@ -3,6 +3,7 @@ package com.msa.lola.chat
 import com.msa.lola.engine.AIProvider
 import com.msa.lola.engine.AgentEvent
 import com.msa.lola.engine.Cancellation
+import com.msa.lola.engine.Cancelled
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.LocalEngine
@@ -134,5 +135,64 @@ class LolaChatBridgeAgentTest {
         val bridge = LolaChatBridge(LolaRuntimeController(FakeLocal()))
         val state = bridge.submitAgent("   ")
         assertTrue(state is ChatBridgeState.Failed)
+    }
+
+    // ── Phase A correctness: the sensitive-prompt privacy gate ────────────────
+    // Before this slice the agent path picked the first configured cloud
+    // provider unconditionally — a SENSITIVE prompt (credential-shaped) with a
+    // READY cloud + Agent ON was uploaded, while the same prompt in AUTO got
+    // the controlled LocalPreferred outcome. The controller now classifies
+    // with the SAME rules the router uses and forces the on-device path.
+    @Test fun submitAgent_sensitive_prompt_with_ready_cloud_stays_on_device() = runTest {
+        val local = FakeLocal()
+        val cloud = AgentCloud(listOf(GenerateResult("leaked", "agent-cloud", local = false)))
+        val bridge = LolaChatBridge(LolaRuntimeController(local, listOf(cloud)))
+        val state = bridge.submitAgent("please store my api key for the deployment")
+        val ready = readyOr(state, "expected Ready, got $state")
+        val a = ready.agent ?: error("agent mode must populate AgentInfo")
+        assertEquals("local", a.via)
+        assertEquals("agent-local", ready.provider)
+        // the credential-shaped prompt never reached the cloud
+        assertEquals(0, cloud.calls)
+        assertEquals(1, local.generates)
+    }
+
+    // ── Phase A correctness: the PLAIN path (previously untested, P2-5) ──────
+    @Test fun submit_normal_prompt_routes_to_cloud_and_maps_ready() = runTest {
+        val local = FakeLocal(ready = false)
+        val cloud = AgentCloud(listOf(GenerateResult("cloud answer", "agent-cloud", local = false)))
+        val bridge = LolaChatBridge(LolaRuntimeController(local, listOf(cloud)))
+        val state = bridge.submit("hello lola")
+        val ready = readyOr(state, "expected Ready, got $state")
+        assertEquals("cloud answer", ready.response.answer.lead)
+        assertEquals(1, cloud.calls)
+    }
+
+    // A Cancelled (Stop / model-swap / screen-close) maps to Stopped, never
+    // Failed — before this slice the bridge's catch(Throwable) rendered a
+    // cancel as Failed("generation cancelled"), which could overwrite a fresh
+    // Loading state after a resend. The fake cancels its OWN token during
+    // generate (the Stop hitting the live transport mid-flight) and throws
+    // Cancelled — self-contained and deterministic, no stopCurrent() needed
+    // (each submit() gets a fresh token, so a later stopCurrent() would not
+    // reach it).
+    private class CancellableCloud : AIProvider {
+        override val id = "cancellable-cloud"
+        override val isLocal = false
+        override suspend fun health() = ProviderHealth(true, "up")
+        override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+            cancellation.cancel()
+            throw Cancelled("stopped mid-generation")
+        }
+    }
+
+    @Test fun submit_cancelled_maps_to_stopped_not_failed() = runTest {
+        val local = FakeLocal(ready = false)
+        val cloud = CancellableCloud()
+        val bridge = LolaChatBridge(LolaRuntimeController(local, listOf(cloud)))
+        // the transport throws Cancelled -> router propagates it (P45) ->
+        // controller rethrows -> the bridge maps it to Stopped, not Failed.
+        val state = bridge.submit("stop me")
+        assertTrue("cancel must map to Stopped, got $state", state is ChatBridgeState.Stopped)
     }
 }
