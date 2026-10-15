@@ -26,8 +26,9 @@ class SkillStore(private val root: File) {
     /** Append an episode (replaces any existing episode with the same id). */
     fun remember(episodes: List<SkillEpisode>) {
         require(episodes.isNotEmpty()) { "no episodes to remember" }
-        val all = (loadEpisodes() + episodes).toMutableMap()
-        episodes.forEach { all[it.episodeId] = it }
+        // (loadEpisodes() + episodes) is a List — no toMutableMap() on a List.
+        val all = linkedMapOf<String, SkillEpisode>()
+        (loadEpisodes() + episodes).forEach { all[it.episodeId] = it }
         val ordered = all.values.sortedWith(compareBy({ it.episodeId }))
         root.mkdirs()
         episodesFile.writeText(episodesJson(ordered).toString(2))

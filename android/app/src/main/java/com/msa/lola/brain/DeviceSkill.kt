@@ -102,8 +102,10 @@ object DeviceSkillCompiler {
         }
 
         // Discriminating tests: success-constant keys that deviate in a failure.
+        // (Map.Entry has no operator Invoke, so a destructuring `(k, v) ->`
+        // lambda is NOT valid on entries — K2: "Unresolved reference 'key'".)
         val conditions = common.entries
-            .filter { (key, val) -> failures.any { key in it.observations && it.observations[key] != val } }
+            .filter { e -> failures.any { f -> f.observations.containsKey(e.key) && f.observations[e.key] != e.value } }
             .sortedBy { it.key }
             .map { it.key to it.value }
 
