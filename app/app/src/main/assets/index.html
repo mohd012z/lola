@@ -792,7 +792,10 @@ function send(){
       $('statusLine').textContent='LOLA is responding — your unsent message is preserved.';
       return;
     }
-    Lola.sendChat(t,agentMode);
+    if(!Lola.sendChat(t,agentMode)){
+      $('statusLine').textContent='LOLA cannot accept this message yet. Your draft is preserved.';
+      return;
+    }
     $('chatInput').value='';$('chatInput').style.height='auto';
     tickImport();
   }catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
@@ -1091,7 +1094,11 @@ function miniSend(){
       $('statusLine').textContent='LOLA is responding — mini chat message preserved.';
       return;
     }
-    Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
+    if(!Lola.sendChat(t,agentMode)){
+      $('statusLine').textContent='LOLA is busy. Mini-chat draft preserved.';
+      return;
+    }
+    $('miniInput').value='';tickImport()}
   catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
@@ -1148,7 +1155,8 @@ function assSend(){
   const t=$('assInput').value.trim();if(!t)return;
   try{
     if(JSON.parse(Lola.assistantState()).pending)return;
-    Lola.assistantChat(t);$('assInput').value='';pollAssistant()}
+    if(!Lola.assistantChat(t))return;
+    $('assInput').value='';pollAssistant()}
   catch(e){alert('assistant: '+e.message)}
 }
 function pollAssistant(){
