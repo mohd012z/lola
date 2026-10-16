@@ -35,11 +35,12 @@ class IntelligenceRouter(
     private val external: List<AIProvider> = emptyList(),
     private val hybridSynthesizer: HybridSynthesizer = HybridSynthesizer(),
     private val privacyClassifier: PrivacyClassifier = PrivacyClassifier(),
+    private val recovery: ProviderRecoveryPolicy = ProviderRecoveryPolicy(),
 ) {
     private fun pickExternal(): List<AIProvider> =
         external.filter {
             val st = (it as? OpenAiCompatibleProvider)?.state ?: ProviderState.READY
-            st.isWorthAttempting
+            st.isWorthAttempting && recovery.canAttempt(it.id)
         }
 
     suspend fun generate(request: GenerateRequest, mode: RoutingMode, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
@@ -55,12 +56,20 @@ class IntelligenceRouter(
                 needsRecheck = true,
             )
             val advisory = try {
-                adviser.generate(request, cancellation)
+                adviser.generate(request, cancellation).also { recovery.success(adviser.id) }
             } catch (e: Cancelled) {
                 throw e
             } catch (e: java.util.concurrent.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
+            } catch (e: ProviderFailure) {
+                recovery.failure(adviser.id, e.kind)
+                return first.copy(
+                    evidenceState = "SINGLE_SOURCE",
+                    provenance = listOf(first.provider),
+                    needsRecheck = true,
+                )
+            } catch (e: Throwable) {
+                recovery.failure(adviser.id, classifyProviderFailure(e).kind)
                 return first.copy(
                     evidenceState = "SINGLE_SOURCE",
                     provenance = listOf(first.provider),
@@ -100,13 +109,17 @@ class IntelligenceRouter(
         var last: ProviderFailure? = null
         for (c in candidates) {
             try {
-                return c.generate(request, cancellation)
+                return c.generate(request, cancellation).also { recovery.success(c.id) }
             } catch (e: Cancelled) {
                 throw e // P45: a Stop is not a provider to fail over — propagate it
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
             } catch (e: ProviderFailure) {
+                recovery.failure(c.id, e.kind)
                 last = e
             } catch (e: Throwable) {
                 last = classifyProviderFailure(e)
+                recovery.failure(c.id, last.kind)
             }
         }
         throw last ?: NoProviderAvailable("No AI provider could answer")
