@@ -230,7 +230,9 @@ class ChatOverlayService : Service() {
         picker.setOnTouchListener { _, _ -> pickerUserInput = true; false }
         picker.setOnKeyListener { _, _, _ -> pickerUserInput = true; false }
         picker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onNothingSelected(parent: AdapterView<*>?) {
+                pickerUserInput = false
+            }
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 if (updatingPicker || !pickerUserInput) return
                 pickerUserInput = false
@@ -353,6 +355,7 @@ class ChatOverlayService : Service() {
         val ids = sessions.map { it.id }
         val labels = sessions.map { it.title }
         if (ids != displayedSessionIds || labels != displayedSessionLabels) {
+            pickerUserInput = false
             displayedSessionIds = ids
             displayedSessionLabels = labels
             updatingPicker = true
@@ -364,6 +367,7 @@ class ChatOverlayService : Service() {
         }
         val index = ids.indexOf(selected)
         if (index >= 0 && sessionPicker?.selectedItemPosition != index) {
+            pickerUserInput = false
             updatingPicker = true
             sessionPicker?.setSelection(index, false)
             updatingPicker = false
