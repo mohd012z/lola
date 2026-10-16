@@ -55,4 +55,35 @@ class ToolRegistryTest {
         assertEquals("YO", reg.execute("shout", """{"t":"yo"}""").output)
         assertEquals(1, reg.specs().size)
     }
+
+    @Test fun `cancellable handler receives the active task token`() {
+        val token = Cancellation()
+        var received: Cancellation? = null
+        val registry = ToolRegistry().registerCancellable(
+            ToolSpec("check", "Track cancellation.", """{"type":"object","properties":{}}"""),
+            CancellableToolHandler { _, cancellation ->
+                received = cancellation
+                "done"
+            },
+        )
+        assertEquals("done", registry.execute("check", "{}", token).output)
+        assertTrue(received === token)
+    }
+
+    @Test fun `cancellation cannot become an ordinary tool result`() {
+        val token = Cancellation()
+        val registry = ToolRegistry().registerCancellable(
+            ToolSpec("stop", "Stop.", """{"type":"object","properties":{}}"""),
+            CancellableToolHandler { _, cancellation ->
+                cancellation.cancel()
+                "should not escape"
+            },
+        )
+        try {
+            registry.execute("stop", "{}", token)
+            org.junit.Assert.fail("Stop must propagate")
+        } catch (e: Cancelled) {
+            assertTrue(token.cancelled)
+        }
+    }
 }
