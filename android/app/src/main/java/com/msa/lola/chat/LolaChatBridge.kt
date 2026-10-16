@@ -2,6 +2,11 @@ package com.msa.lola.chat
 
 import com.msa.lola.engine.AgentEvent
 import com.msa.lola.engine.RoutingMode
+import com.msa.lola.engine.Cancelled
+import com.msa.lola.engine.ProviderFailure
+import com.msa.lola.engine.LocalPreferred
+import com.msa.lola.observer.TaskEvent
+import com.msa.lola.inspector.InspectionResult
 import com.msa.lola.runtime.LolaRuntimeController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,6 +20,7 @@ sealed interface ChatBridgeState {
         val provider: String,
         val local: Boolean,
         val agent: AgentInfo? = null,
+        val inspection: InspectionResult? = null,
     ) : ChatBridgeState
     data class Failed(val message: String) : ChatBridgeState
 }
@@ -38,6 +44,16 @@ data class AgentInfo(
  * UNVERIFIED and is not presented as evidence.
  */
 class LolaChatBridge(private val controller: LolaRuntimeController) {
+    /** Never exposes prompt contents, document text or tool arguments. */
+    fun diagnostics(): List<TaskEvent> = controller.taskEvents()
+    fun taskDiagnostics(id: String): List<TaskEvent> = controller.taskEvents(id)
+
+    private fun friendlyFailure(t: Throwable): ChatBridgeState = when (t) {
+        is Cancelled, is java.util.concurrent.CancellationException -> ChatBridgeState.Stopped
+        is LocalPreferred -> ChatBridgeState.Failed("This request needs local processing. Load an offline model or explicitly choose a different routing mode.")
+        is ProviderFailure -> ChatBridgeState.Failed("Provider unavailable: ${t.kind}. Check provider settings or try local mode.")
+        else -> ChatBridgeState.Failed("LOLA could not complete the request. Check Diagnostics for the task status.")
+    }
 
     /**
      * Phase A: live agent progress (round N / tool call / tool result). The
@@ -73,9 +89,10 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
                 ),
                 provider = result.provider,
                 local = result.local,
+                inspection = answer.inspection,
             )
         } catch (t: Throwable) {
-            ChatBridgeState.Failed(t.message ?: "No AI provider available")
+            friendlyFailure(t)
         }
     }
 
@@ -103,7 +120,7 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
                 }
             }
             val res = answer.result
-            val trace = res.toolCalls.map { "${it.name}(${it.arguments.take(60)})" }
+            val trace = res.toolCalls.map { it.name } // Tool arguments may include private data.
             ChatBridgeState.Ready(
                 response = LolaResponseV1(
                     breadcrumb = TaskBreadcrumb("LOLA", "Live Chat", clean.take(72), "AGENT"),
@@ -122,9 +139,10 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
                 provider = "agent-${res.via}",
                 local = res.via == "local",
                 agent = AgentInfo(res.via, res.status, res.rounds, trace),
+                inspection = answer.inspection,
             )
         } catch (t: Throwable) {
-            ChatBridgeState.Failed(t.message ?: "Agent unavailable")
+            friendlyFailure(t)
         }
     }
 
