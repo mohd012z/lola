@@ -56,6 +56,10 @@ class IntelligenceRouter(
             )
             val advisory = try {
                 adviser.generate(request, cancellation)
+            } catch (e: Cancelled) {
+                throw e
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 return first.copy(
                     evidenceState = "SINGLE_SOURCE",
