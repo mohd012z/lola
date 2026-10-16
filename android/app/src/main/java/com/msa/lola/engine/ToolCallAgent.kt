@@ -97,13 +97,13 @@ class ToolCallAgent(private val maxRounds: Int = 8, private val maxToolCalls: In
             // The model asked for tools: record its (possibly empty) text plus
             // the calls, run each, and feed the results back as tool messages.
             messages.add(ChatMessage("assistant", lastText, toolCalls = r.toolCalls))
-            allToolCalls.addAll(r.toolCalls)
             for (call in r.toolCalls) {
                 if (executedToolCalls >= maxToolCalls) {
                     status = "TOOL_BUDGET_EXCEEDED"
                     break
                 }
                 executedToolCalls++
+                allToolCalls.add(call)
                 onEvent?.invoke(
                     AgentEvent(phase = "TOOL_CALL", round = round, tool = call.name,
                         detail = "requested"),
