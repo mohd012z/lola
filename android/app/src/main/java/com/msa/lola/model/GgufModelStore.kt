@@ -18,9 +18,11 @@ class GgufModelStore(private val root: File) {
         try {
             input.use { source -> tmp.outputStream().use { source.copyTo(it, 1024 * 1024) } }
             require(tmp.length() >= 4) { "GGUF file is empty" }
-            // readNBytes(4) = Kotlin stdlib extension (all API levels). Do NOT
-            // call FileInputStream.readNBytes (Java 11 / API 33) — minSdk is 26.
-            val magic = tmp.inputStream().use { stream -> stream.readNBytes(4) }
+            // Read exactly 4 magic bytes with the Kotlin stdlib extension
+            // readBytes(size) (all API levels). NOT FileInputStream.readNBytes
+            // (a Java 11 / API 33 member that Kotlin resolves OVER the stdlib
+            // extension — members win) which fails lint at minSdk 26.
+            val magic = tmp.inputStream().use { it.readBytes(4) }
             require(magic.contentEquals(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte()))) {
                 "Invalid GGUF header"
             }
