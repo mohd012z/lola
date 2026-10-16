@@ -339,16 +339,11 @@ class ChatOverlayService : Service() {
         val text = input?.text?.toString()?.trim() ?: return
         if (text.isEmpty()) return
         val r = runner ?: return
-        if (r.busy) return // never silently clear a message while inference is busy
+        // Reserve and launch atomically before clearing the composer. When
+        // the engine is busy, leave the user's draft untouched.
         val sid = r.sessions.selectedId() ?: r.activeSession ?: r.ensureSession()
-        if (r.sessions.get(sid) == null) return
-        r.sessions.select(sid)
-        r.activeSession = sid
+        if (!r.runAsync(text, false, sid)) return
         input?.setText("")
-        thread(name = "lola-mini-send") {
-            // ChatRunner itself appends the user turn exactly once.
-            r.run(text, false, sid)
-        }
     }
 
     private fun refreshSessionPicker() {
