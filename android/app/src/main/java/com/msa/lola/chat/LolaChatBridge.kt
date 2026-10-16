@@ -1,6 +1,7 @@
 package com.msa.lola.chat
 
 import com.msa.lola.engine.AgentEvent
+import com.msa.lola.engine.Cancelled
 import com.msa.lola.engine.RoutingMode
 import com.msa.lola.runtime.LolaRuntimeController
 import kotlinx.coroutines.Dispatchers
@@ -45,13 +46,24 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
      * event back to the main thread before invoking this — the screen may
      * update Compose state directly from the callback. Null = no progress UI.
      */
+    // Phase A correctness: @Volatile — the agent run reads this on
+    // Dispatchers.Default while the screen writes/clears it on Main; without
+    // the volatile the Default worker can hold a stale reference and deliver
+    // an event to a disposed callback.
+    @Volatile
     var onAgentEvent: ((AgentEvent) -> Unit)? = null
 
     suspend fun submit(prompt: String, mode: RoutingMode = RoutingMode.AUTO): ChatBridgeState {
         val clean = prompt.trim()
         if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a message.")
         return try {
-            val answer = controller.submit(clean, mode)
+            // Phase A correctness (ANR): the plain path runs the SAME blocking
+            // on-device engine as the agent path — `GgufLocalEngine.generate`
+            // is a blocking JNI call — so `controller.submit` hops off the
+            // calling (Main) dispatcher exactly like submitAgent does. The
+            // screen's scope.launch is on Main; without this hop a long local
+            // answer blocks the UI thread for its full duration (ANR dialog).
+            val answer = withContext(Dispatchers.Default) { controller.submit(clean, mode) }
             val result = answer.result
             ChatBridgeState.Ready(
                 response = LolaResponseV1(
@@ -74,6 +86,14 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
                 provider = result.provider,
                 local = result.local,
             )
+        } catch (e: Cancelled) {
+            // Phase A correctness (P45 hardening): a Stop (or a model-swap /
+            // screen-close cancel) is NOT a failure — the session is CANCELLED
+            // and the bridge reports Stopped, never Failed("generation
+            // cancelled"). Without this typed mapping, a cancel from ANY source
+            // (not just the user's Stop button) surfaced as Failed and could
+            // overwrite a fresh Loading state after a resend.
+            ChatBridgeState.Stopped
         } catch (t: Throwable) {
             ChatBridgeState.Failed(t.message ?: "No AI provider available")
         }
@@ -123,6 +143,10 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
                 local = res.via == "local",
                 agent = AgentInfo(res.via, res.status, res.rounds, trace),
             )
+        } catch (e: Cancelled) {
+            // Same typed mapping as the plain path: a Stop during an agent run
+            // is CANCELLED (Stopped), not a failure.
+            ChatBridgeState.Stopped
         } catch (t: Throwable) {
             ChatBridgeState.Failed(t.message ?: "Agent unavailable")
         }

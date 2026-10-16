@@ -116,4 +116,48 @@ class BrainToolAgentTest {
         assertEquals(0, ans.rounds)
         assertEquals(0, cloud.requests)
     }
+
+    // ── Phase B: answer quality — the planner now gets a system prompt ──────
+    // Before this slice the cloud was handed the bare user message + two thin
+    // tool schemas; the first round's messages[] started with the user turn.
+    // Now it must start with a system message carrying the planner prompt, so
+    // tool usage is guided, not model-default luck.
+    @Test fun `first round carries the planner system prompt`() {
+        val cloud = ScriptedCloud(text("ok, done"))
+        runBlocking { BrainToolAgent(cloud, FakeLocal()).answer("hello") }
+        val first = cloud.seen[0].messages
+        assertEquals("system", first.first().role)
+        // the prompt is the single source of truth — it names both tools and
+        // the 'answer directly' rule (so a future edit that drops the guidance
+        // fails here, not in production).
+        assertTrue(first.first().content.contains("local_answer"))
+        assertTrue(first.first().content.contains("recall"))
+        assertTrue(first.first().content.contains("Answer directly"))
+        // the user prompt is still present (not replaced by the system msg)
+        assertTrue(first.any { it.role == "user" && it.content == "hello" })
+    }
+
+    // ── Phase B: the cloud gets multi-turn context ──────────────────────────
+    // Prior turns (the shared ConversationMemory) are sent as real messages[]
+    // BEFORE the current user turn — and the current prompt is NOT duplicated
+    // (the controller remembers it first, so the trailing identical turn is
+    // dropped). This is what makes the agent actually have memory.
+    @Test fun `prior turns reach the cloud without duplicating the current prompt`() {
+        val memory = ConversationMemory()
+        memory.remember("user", "what is my name?")
+        memory.remember("assistant", "your name is Fatah")
+        // the current prompt (mirrors the controller's Phase A remember-first)
+        memory.remember("user", "what did I just ask?")
+        val cloud = ScriptedCloud(text("you asked what your name is"))
+        runBlocking { BrainToolAgent(cloud, FakeLocal(), memory).answer("what did I just ask?") }
+        val msgs = cloud.seen[0].messages
+        // history present, in order, before the final user turn
+        assertTrue(msgs.any { it.role == "user" && it.content == "what is my name?" })
+        assertTrue(msgs.any { it.role == "assistant" && it.content == "your name is Fatah" })
+        val firstHistory = msgs.indexOfFirst { it.role == "user" && it.content == "what is my name?" }
+        val finalUser = msgs.indexOfLast { it.role == "user" && it.content == "what did I just ask?" }
+        assertTrue("history must precede the current prompt", firstHistory in 0 until finalUser)
+        // the current prompt appears EXACTLY once (not duplicated by history)
+        assertEquals(1, msgs.count { it.role == "user" && it.content == "what did I just ask?" })
+    }
 }

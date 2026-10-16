@@ -79,9 +79,14 @@ def run_android_agent_ui_smoke(root: Path | None = None) -> dict:
                    'AgentEvent(phase = "AGENT_DONE"' in brain))
 
     # 4. runtime controller — submitAgent with the submit() lifecycle contract
+    #    (prefix forms: Phase A appends `memory` (last, defaulted) to the ctor
+    #     and `forceLocal` (last, defaulted) to answer() — the two-arg call
+    #     still compiles, so the needle keeps the load-bearing substrings, not
+    #     the full 2-arg form, per the k''' constructor-call relaxation)
     checks.append(("controller_submit_agent",
                    "suspend fun submitAgent(" in controller
-                   and "BrainToolAgent(cloud, local).answer(clean, token, onEvent)" in controller
+                   and "BrainToolAgent(cloud, local" in controller
+                   and ".answer(clean, token, onEvent" in controller
                    and "data class AgentRuntimeAnswer" in controller))
     checks.append(("controller_agent_session_accounting",
                    "InferenceSession(newRequestId(), RoutingMode.HYBRID, now())" in controller

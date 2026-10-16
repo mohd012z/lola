@@ -70,6 +70,8 @@ on:
       - "lola_android_tool_agent.py"
       - "lola_android_brain_tool_agent.py"
       - "lola_android_agent_ui.py"
+      - "lola_android_agent_correctness.py"
+      - "lola_android_agent_quality.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
@@ -158,6 +160,8 @@ on:
       - "lola_android_tool_agent.py"
       - "lola_android_brain_tool_agent.py"
       - "lola_android_agent_ui.py"
+      - "lola_android_agent_correctness.py"
+      - "lola_android_agent_quality.py"
       - "lola_android_provider_state.py"
       - "lola_android_privacy_classifier.py"
       - "lola_android_lifecycle_cancellation.py"
@@ -271,6 +275,8 @@ jobs:
             lola_android_tool_agent.py \
             lola_android_brain_tool_agent.py \
             lola_android_agent_ui.py \
+            lola_android_agent_correctness.py \
+            lola_android_agent_quality.py \
             lola_android_provider_state.py \
             lola_android_privacy_classifier.py \
             lola_android_lifecycle_cancellation.py \
@@ -355,6 +361,10 @@ jobs:
         run: python lola.py --android-brain-tool-agent-smoke
       - name: "Android Phase A agent-UI gate (AgentEvent progress, ToolCallAgent onEvent, submitAgent lifecycle, withContext(Dispatchers.Default) ANR guard, main-thread event hop, Agent toggle + live progress + AGENT card + Run/Send)"
         run: python lola.py --android-agent-ui-smoke
+      - name: "Android agent-correctness Phase A gate (deepdive P0-1 plain-path ANR hop, P0-2 sensitive-prompt privacy gate on the agent path, P1-2 Cancelled→Stopped, shared ConversationMemory, @Volatile callback)"
+        run: python lola.py --android-agent-correctness-smoke
+      - name: "Android agent-quality Phase B gate (deepdive answer-quality: planner system prompt to the cloud, multi-turn history as real messages[] with no-dup, tightened tool schemas, ToolCallAgent history seam)"
+        run: python lola.py --android-agent-quality-smoke
       - name: "P43 Android provider state machine + typed results gate (thread P19D: state machine, 401-no-retry, local-only privacy, falsification)"
         run: python lola.py --android-provider-state-smoke
       - name: "P44 Android AUTO privacy classifier gate (thread P19E: deterministic local-first policy, sensitive never uploads, local-ready serves local-first)"

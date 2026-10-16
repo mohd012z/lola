@@ -50,11 +50,18 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
         registry: ToolRegistry,
         system: String? = null,
         cancellation: Cancellation = Cancellation.NONE,
+        history: List<ChatMessage> = emptyList(),
         onEvent: (suspend (AgentEvent) -> Unit)? = null,
     ): ToolAgentResult {
         require(prompt.isNotBlank()) { "prompt must not be blank" }
         val messages = mutableListOf<ChatMessage>()
         system?.takeIf { it.isNotBlank() }?.let { messages.add(ChatMessage("system", it)) }
+        // Phase B: retained prior turns (from the shared ConversationMemory)
+        // go BEFORE the current user message, so the model gets a genuine
+        // multi-turn conversation. The current prompt is NOT in [history] —
+        // the caller passes only prior turns — and is appended below as the
+        // final user message.
+        messages.addAll(history)
         messages.add(ChatMessage("user", prompt))
 
         val allToolCalls = mutableListOf<ToolCall>()

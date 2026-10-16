@@ -2,6 +2,7 @@ package com.msa.lola.runtime
 
 import com.msa.lola.brain.BrainToolAgent
 import com.msa.lola.brain.BrainToolAnswer
+import com.msa.lola.brain.ConversationMemory
 import com.msa.lola.cee.CeeEngine
 import com.msa.lola.engine.AIProvider
 import com.msa.lola.engine.AgentEvent
@@ -16,6 +17,8 @@ import com.msa.lola.engine.NoProviderAvailable
 import com.msa.lola.engine.ProviderFailure
 import com.msa.lola.engine.ProviderHealth
 import com.msa.lola.engine.RoutingMode
+import com.msa.lola.privacy.PrivacyClassifier
+import com.msa.lola.privacy.PrivacySensitivity
 import java.util.UUID
 
 /**
@@ -92,6 +95,18 @@ class LolaRuntimeController(
 
     private val router: IntelligenceRouter
         get() = IntelligenceRouter(local, external)
+
+    /**
+     * Phase A correctness: the agent's WORKING memory is owned by the
+     * controller (one instance per app session), not rebuilt per request —
+     * otherwise `recall` always reads an empty window and the agent has no
+     * multi-turn context (the deepdive P0). Both `submit` and `submitAgent`
+     * remember their turns here.
+     */
+    val agentMemory = ConversationMemory()
+
+    /** P43-style privacy gate for the AGENT path (the router's classifier). */
+    private val privacyClassifier = PrivacyClassifier()
 
     /**
      * P19C injection seam: atomically replace the registered cloud providers.
@@ -175,6 +190,11 @@ class LolaRuntimeController(
                 }
             }
             val result = router.generate(GenerateRequest(prompt = clean), mode, token)
+            // Phase A correctness: the plain path shares the agent's working
+            // window, so a mode switch (plain -> agent) keeps context and
+            // `recall` sees the whole conversation, not just agent turns.
+            agentMemory.remember("user", clean)
+            agentMemory.remember("assistant", result.text)
             outcome = "DONE"
             provider = result.provider
             return RuntimeAnswer(session, result)
@@ -251,6 +271,14 @@ class LolaRuntimeController(
         var outcome = "FAILED"
         var provider: String? = null
         try {
+            // Phase A correctness — the privacy gate: a SENSITIVE prompt in
+            // agent mode is answered on-device, never uploaded (the AUTO path
+            // does the same via LocalPreferred; the agent path was skipping
+            // the classifier entirely, so a sensitive prompt + ready cloud +
+            // Agent ON used to go to the cloud). The classification is the
+            // SAME rules the router uses, so the two modes agree.
+            val sensitivity = privacyClassifier.classify(clean)
+            val forceLocal = sensitivity is PrivacySensitivity.Sensitive
             // Pass the FIRST configured cloud provider (whatever its state):
             // BrainToolAgent does the ready-check and the LOCAL_ONLY fallback.
             // With none configured, a not-ready stub makes it fall back to the
@@ -263,7 +291,14 @@ class LolaRuntimeController(
                 override suspend fun generate(request: GenerateRequest, cancellation: Cancellation) =
                     throw NoProviderAvailable("agent mode: no cloud provider configured")
             }
-            val answer = BrainToolAgent(cloud, local).answer(clean, token, onEvent)
+            // Phase A correctness — the memory fix: the agent now uses the
+            // controller-owned window (multi-turn context + a `recall` tool
+            // that returns real prior turns instead of an empty echo). The
+            // positional `memory` is appended LAST with a default, so the
+            // two-arg form still compiles (k' — dataclass/ctor order).
+            agentMemory.remember("user", clean)
+            val answer = BrainToolAgent(cloud, local, agentMemory).answer(clean, token, onEvent, forceLocal)
+            agentMemory.remember("assistant", answer.text)
             outcome = answer.status
             provider = "agent-${answer.via}"
             return AgentRuntimeAnswer(session, answer)
