@@ -83,4 +83,42 @@ class IntelligenceRouterTest {
         assertEquals(listOf("local"), result.provenance)
         assertTrue(result.needsRecheck)
     }
+
+    @Test fun hybridAdvisoryCancelDoesNotMasqueradeAsSingleSource() = runTest {
+        val cancelled = object : AIProvider {
+            override val id = "cloud"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw Cancelled("stop")
+            }
+        }
+        val router = IntelligenceRouter(FakeLocal(true), listOf(cancelled))
+        assertThrows(Cancelled::class.java) {
+            kotlinx.coroutines.runBlocking { router.generate(GenerateRequest("hello"), RoutingMode.HYBRID) }
+        }
+    }
+
+    @Test fun autoSkipsCoolingProviderOnNextRequest() = runTest {
+        var now = 0L
+        val recovery = ProviderRecoveryPolicy(nowMs = { now })
+        var calls = 0
+        val throttled = object : AIProvider {
+            override val id = "throttled"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(false, "not ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                calls++
+                throw RateLimited("429")
+            }
+        }
+        val available = FakeExternal("available", true, "ok")
+        val router = IntelligenceRouter(FakeLocal(false), listOf(throttled, available), recovery = recovery)
+        assertEquals("ok", router.generate(GenerateRequest("first"), RoutingMode.AUTO).text)
+        assertEquals("ok", router.generate(GenerateRequest("second"), RoutingMode.AUTO).text)
+        assertEquals(1, calls)
+        now = 61_000L
+        assertEquals("ok", router.generate(GenerateRequest("third"), RoutingMode.AUTO).text)
+        assertEquals(2, calls)
+    }
 }
