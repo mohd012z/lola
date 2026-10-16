@@ -27,11 +27,14 @@ class ProviderRecoveryPolicy(
         entries.remove(providerId)
     }
 
-    @Synchronized fun failure(providerId: String, kind: FailureKind) {
+    @Synchronized fun failure(providerId: String, kind: FailureKind, retryAfterMs: Long? = null) {
         val e = entries.getOrPut(providerId) { Entry() }
         when (kind) {
             FailureKind.AuthenticationFailure, FailureKind.InvalidResponse -> e.configurationBlocked = true
-            FailureKind.RateLimited -> e.allowedAt = laterOf(e.allowedAt, nowMs() + rateLimitMs)
+            FailureKind.RateLimited -> {
+                val delay = retryAfterMs?.coerceIn(1_000L, 86_400_000L) ?: rateLimitMs
+                e.allowedAt = laterOf(e.allowedAt, nowMs() + delay)
+            }
             FailureKind.Timeout, FailureKind.NetworkUnavailable, FailureKind.ServerFailure -> {
                 e.transientFailures = (e.transientFailures + 1).coerceAtMost(30)
                 val shift = (e.transientFailures - 1).coerceAtMost(20)
