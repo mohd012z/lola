@@ -48,7 +48,7 @@ def run_android_runtime_controller_smoke(root: Path | None = None) -> dict:
     checks.append(("class_com.msa.lola.runtime.LolaRuntimeController",
                    "class LolaRuntimeController" in c and "package com.msa.lola.runtime" in c))
     checks.append(("controller_owns_router",
-                   bool(re.search(r"IntelligenceRouter\\s*\\(\\s*local\\s*,\\s*external\\s*,\\s*recovery\\s*=\\s*recovery\\s*\\)", c))
+                   bool(re.search(r"IntelligenceRouter\s*\(\s*local\s*,\s*external\s*,\s*recovery\s*=\s*recovery\s*\)", c))
                    and "private val router: IntelligenceRouter" in c
                    and "private val recovery" in c))
 
