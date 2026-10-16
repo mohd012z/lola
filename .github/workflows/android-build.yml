@@ -41,8 +41,11 @@ jobs:
           pathlib.Path("/tmp/lola-embedded.js").write_text(match.group(1))
           for control in ("chatThreads", "miniThread", "assThread", "assThreadRow"):
               assert 'id="' + control + '"' in html, control + " UI missing"
-          for handler in ("openChatThread", "assSwitch", "assNewChat", "miniNewChat"):
+          for handler in ("openChatThread", "assSwitch", "assNewChat", "miniNewChat",
+                          "syncMainDrafts", "syncAssistantDraft"):
               assert "function " + handler + "(" in html, handler + " handler missing"
+          assert "miniBubble').addEventListener('click'" not in html, "double-toggle tap regression"
+          assert "b.addEventListener('pointerup'" in html, "bubble gesture missing"
           PY
           node --check /tmp/lola-embedded.js
       - name: JVM unit tests (incl. real-artifact GGUF cross-language test)
