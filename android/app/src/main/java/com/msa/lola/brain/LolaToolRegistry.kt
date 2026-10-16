@@ -36,8 +36,10 @@ class LolaToolRegistry(
         register(
             ToolSpec(
                 name = "local_answer",
-                description = "Ask the on-device (offline GGUF) LOLA engine to answer or compute something. Returns its text answer.",
-                parameters = """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}""",
+                description = "Delegate a SELF-CONTAINED sub-question to the on-device (offline) engine. " +
+                    "Use for arithmetic, factual recall, or focused text work. The question must stand " +
+                    "alone — the local model does not see this conversation. Returns its text answer.",
+                parameters = """{"type":"object","properties":{"question":{"type":"string","description":"A specific, self-contained question for the on-device engine."}},"required":["question"],"additionalProperties":false}""",
             ),
             ToolHandler { args ->
                 val q = JSONObject(args).optString("question", "").trim()
@@ -53,8 +55,10 @@ class LolaToolRegistry(
         register(
             ToolSpec(
                 name = "recall",
-                description = "Recall the current bounded conversation memory (prior turns).",
-                parameters = """{"type":"object","properties":{"hint":{"type":"string"}}}""",
+                description = "Read the retained conversation memory (prior turns). " +
+                    "Use when the request refers to earlier turns and you need the exact prior text. " +
+                    "Returns the bounded memory as role:content lines.",
+                parameters = """{"type":"object","properties":{"hint":{"type":"string","description":"A short label; unused for matching (the memory is positional)."}},"additionalProperties":false}""",
             ),
             ToolHandler { args ->
                 val hint = JSONObject(args).optString("hint", "").trim().ifEmpty { "next" }

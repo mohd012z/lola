@@ -3,6 +3,7 @@ package com.msa.lola.brain
 import com.msa.lola.engine.AIProvider
 import com.msa.lola.engine.AgentEvent
 import com.msa.lola.engine.Cancellation
+import com.msa.lola.engine.ChatMessage
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.LocalEngine
 import com.msa.lola.engine.ToolCall
@@ -86,12 +87,26 @@ class BrainToolAgent(
         // Cloud ready: run the agent loop with lola's real tools. The cloud
         // plans; local_answer lets it delegate heavy work to the on-device engine.
         val agent = ToolCallAgent(maxRounds)
+        // Phase B — answer quality: the planner previously flew on two thin
+        // tool schemas and zero guidance. Now it gets (a) a short system
+        // prompt telling it when to use each tool vs answer directly, and
+        // (b) the retained conversation history as real messages[], so the
+        // cloud has multi-turn context (recall still works for mid-loop).
+        // The controller's Phase A fix remembers the current user turn
+        // BEFORE calling answer(), so the last retained turn IS the current
+        // prompt — drop it; ToolCallAgent appends the prompt as the final
+        // user message, and we must not send it twice.
+        val turns = memory.historyFor(clean)
+        val prior = if (turns.lastOrNull()?.content == clean) turns.dropLast(1) else turns
+        val history = prior.map { ChatMessage(role = it.role, content = it.content) }
         val res = agent.run(
             prompt = clean,
             provider = cloud,
             registry = LolaToolRegistry(local, memory).build(),
+            system = AgentSystemPrompt.TEXT,
             cancellation = cancellation,
             onEvent = onEvent,
+            history = history,
         )
         onEvent?.invoke(AgentEvent(phase = "AGENT_DONE", detail = res.status, round = res.rounds))
         return BrainToolAnswer(res.text, "cloud", res.status, res.rounds, res.toolCalls)

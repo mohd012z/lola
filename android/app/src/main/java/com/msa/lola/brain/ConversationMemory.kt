@@ -44,9 +44,14 @@ class ConversationMemory(private val maxTurns: Int = 12) {
      * retained turn as its own (role, content) pair, in order. This is what the
      * brain hands to [com.msa.lola.brain.EngineProviderAdapter] so the cloud
      * provider receives a genuine multi-turn conversation instead of the
-     * string-collapsed [contextFor] blob. The current prompt is NOT included
-     * here — it travels as the request's own `prompt` and becomes the final
-     * user message.
+     * string-collapsed [contextFor] blob.
+     *
+     * NOTE (Phase A): the controller remembers the current user turn BEFORE
+     * calling `answer`, so the LAST retained turn is usually the current
+     * prompt itself. Callers that append the prompt as the final `messages[]`
+     * entry (e.g. [BrainToolAgent]) must drop that trailing identical turn to
+     * avoid sending it twice — the `nextUserMessage` param is the hint for
+     * that comparison.
      */
     @Synchronized
     fun historyFor(nextUserMessage: String): List<ConversationTurn> {

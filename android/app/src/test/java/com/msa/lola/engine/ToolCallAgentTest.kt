@@ -153,4 +153,34 @@ class ToolCallAgentTest {
         assertEquals(1, res.rounds)
         assertEquals("hi", res.text)
     }
+
+    // Phase B: the engine's `history` param is positioned system -> history -> prompt,
+    // and a default call (no history) still builds the exact pre-change shape.
+    @Test fun `history is sent after the system message and before the prompt`() = runTest {
+        val p = ScriptedProvider(textResult("ok"))
+        val history = listOf(ChatMessage("user", "earlier q"), ChatMessage("assistant", "earlier a"))
+        ToolCallAgent().run("now", p, ToolRegistry.builtIns(), system = "sys", history = history)
+        val m = p.seen[0].messages
+        assertEquals("system", m[0].role)
+        assertEquals("sys", m[0].content)
+        assertEquals("user", m[1].role)
+        assertEquals("earlier q", m[1].content)
+        assertEquals("assistant", m[2].role)
+        assertEquals("earlier a", m[2].content)
+        // the current prompt is still the FINAL user message
+        assertEquals("user", m.last().role)
+        assertEquals("now", m.last().content)
+        // the current prompt is NOT duplicated (appears exactly once)
+        assertEquals(1, m.count { it.role == "user" && it.content == "now" })
+    }
+
+    @Test fun `default run builds the exact pre-change messages shape (no history)`() = runTest {
+        val p = ScriptedProvider(textResult("ok"))
+        ToolCallAgent().run("just a prompt", p, ToolRegistry.builtIns())
+        val m = p.seen[0].messages
+        // no system, no history -> exactly one message: the user prompt
+        assertEquals(1, m.size)
+        assertEquals("user", m[0].role)
+        assertEquals("just a prompt", m[0].content)
+    }
 }
