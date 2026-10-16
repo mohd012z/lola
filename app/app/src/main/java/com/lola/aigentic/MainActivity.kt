@@ -1112,6 +1112,7 @@ class MainActivity : AppCompatActivity() {
             runCatching { assistantSessions.rename(id, title) }.isSuccess
 
         @android.webkit.JavascriptInterface
+        @Synchronized
         fun assistantDeleteSession(id: String): Boolean {
             // An in-flight reply must never resurrect a deleted thread.
             if (assistantPending) return false
@@ -1191,6 +1192,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
+        @Synchronized
         fun assistantClear() {
             if (assistantPending) return
             assistantSelected()?.let { assistantSessions.delete(it) }
