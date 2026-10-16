@@ -44,7 +44,13 @@ data class ToolExecutionResult(
  * correct course (architecture: the model plans, the registry only runs the
  * named functions).
  */
-class ToolRegistry {
+class ToolRegistry(
+    private val maxArgumentChars: Int = 32_768,
+    private val maxOutputChars: Int = 65_536,
+) {
+    init {
+        require(maxArgumentChars > 0 && maxOutputChars > 0)
+    }
     private val specs = LinkedHashMap<String, ToolSpec>()
     private val handlers = LinkedHashMap<String, CancellableToolHandler>()
 
@@ -74,10 +80,22 @@ class ToolRegistry {
     fun execute(name: String, argsJson: String, cancellation: Cancellation): ToolExecutionResult {
         if (cancellation.cancelled) throw Cancelled("tool execution stopped")
         val handler = handlers[name] ?: return ToolExecutionResult(name, "unknown tool: $name", "unknown tool")
+        if (argsJson.length > maxArgumentChars) {
+            return ToolExecutionResult(name, "tool arguments exceed limit", "arguments too large")
+        }
+        try {
+            JSONObject(argsJson)
+        } catch (_: org.json.JSONException) {
+            return ToolExecutionResult(name, "tool arguments must be a JSON object", "invalid arguments")
+        }
         return try {
             val output = handler.invoke(argsJson, cancellation)
             if (cancellation.cancelled) throw Cancelled("tool execution stopped")
-            ToolExecutionResult(name, output)
+            if (output.length > maxOutputChars) {
+                ToolExecutionResult(name, "tool output exceeds limit", "output too large")
+            } else {
+                ToolExecutionResult(name, output)
+            }
         } catch (e: Cancelled) {
             throw e
         } catch (e: java.util.concurrent.CancellationException) {
