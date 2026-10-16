@@ -614,6 +614,10 @@ const mainDrafts=new Map();
 let mainDraftSession=null;
 function syncMainDrafts(active){
   if(active===mainDraftSession)return;
+  if(mainDraftSession===null && !mainDrafts.has(active)){
+    // First poll after a send must not erase a freshly typed follow-up.
+    mainDraftSession=active;return;
+  }
   if(mainDraftSession!==null){
     mainDrafts.set(mainDraftSession,{chat:$('chatInput').value,mini:$('miniInput').value});
   }
@@ -1130,6 +1134,9 @@ const assistantDrafts=new Map();
 let assistantDraftSession=null;
 function syncAssistantDraft(active){
   if(active===assistantDraftSession)return;
+  if(assistantDraftSession===null && !assistantDrafts.has(active)){
+    assistantDraftSession=active;return;
+  }
   if(assistantDraftSession!==null)assistantDrafts.set(assistantDraftSession,$('assInput').value);
   $('assInput').value=assistantDrafts.get(active)||'';
   assistantDraftSession=active;
