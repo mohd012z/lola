@@ -49,7 +49,8 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
     fun taskDiagnostics(id: String): List<TaskEvent> = controller.taskEvents(id)
 
     private fun friendlyFailure(t: Throwable): ChatBridgeState = when (t) {
-        is Cancelled, is java.util.concurrent.CancellationException -> ChatBridgeState.Stopped
+        is Cancelled -> ChatBridgeState.Stopped
+        is java.util.concurrent.CancellationException -> throw t // Respect the Android lifecycle.
         is LocalPreferred -> ChatBridgeState.Failed("This request needs local processing. Load an offline model or explicitly choose a different routing mode.")
         is ProviderFailure -> ChatBridgeState.Failed("Provider unavailable: ${t.kind}. Check provider settings or try local mode.")
         else -> ChatBridgeState.Failed("LOLA could not complete the request. Check Diagnostics for the task status.")
@@ -67,7 +68,8 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a message.")
         return try {
-            val answer = controller.submit(clean, mode)
+            // GGUF invokes blocking JNI; never execute it on the Compose UI dispatcher.
+            val answer = withContext(Dispatchers.Default) { controller.submit(clean, mode) }
             val result = answer.result
             ChatBridgeState.Ready(
                 response = LolaResponseV1(
