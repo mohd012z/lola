@@ -4,6 +4,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
+ * One process-wide gate for the main WebView and system overlay. Both write
+ * into the same chat store and must never interleave user/assistant turns.
+ * The independently stored AI Assistant is intentionally outside this gate.
+ */
+internal object ChatSurfaceGate {
+    private val active = AtomicBoolean(false)
+    fun tryAcquire(): Boolean = active.compareAndSet(false, true)
+    fun release() { active.set(false) }
+}
+
+
+/**
  * Chat runner — the ONE chat pipeline shared by the main WebView UI and the
  * system-overlay mini chat (v0.2.5). Pure JVM: no Android imports, fully
  * unit-testable with a fake [ChatClient].
@@ -50,13 +62,21 @@ class ChatRunner(
      */
     private fun acquireSession(message: String, sessionId: String?): String? {
         if (message.isBlank() || !running.compareAndSet(false, true)) return null
+        if (!ChatSurfaceGate.tryAcquire()) {
+            running.set(false)
+            return null
+        }
         return try {
             val resolved = if (sessionId == null) ensureSession()
                 else runCatching { sessions.get(sessionId)?.id }.getOrNull()
-            if (resolved == null) running.set(false)
+            if (resolved == null) {
+                running.set(false)
+                ChatSurfaceGate.release()
+            }
             resolved
         } catch (e: Exception) {
             running.set(false)
+            ChatSurfaceGate.release()
             lastError = "session error: " + e.message
             null
         }
@@ -70,6 +90,7 @@ class ChatRunner(
             execute(msg, useAgent, sid)
         } finally {
             running.set(false)
+            ChatSurfaceGate.release()
         }
         return true
     }
@@ -87,12 +108,14 @@ class ChatRunner(
                     execute(msg, useAgent, sid)
                 } finally {
                     running.set(false)
+                    ChatSurfaceGate.release()
                 }
             }
             true
         } catch (e: Exception) {
             lastError = "worker start error: " + e.message
             running.set(false)
+            ChatSurfaceGate.release()
             false
         }
     }
