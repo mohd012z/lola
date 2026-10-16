@@ -166,6 +166,41 @@ class ChatRunnerTest {
     }
 
     @Test
+    fun `main and overlay runners share one generation gate`() {
+        val root = tmp()
+        val store = ProviderStore(File(root, "providers"))
+        store.save(prov("active", "active", enabled = true))
+        val sessions = ChatSessions(File(root, "chat"))
+        val mainChat = sessions.create("main", null)
+        val bubbleChat = sessions.create("bubble", null)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return "first answer"
+            }
+        }
+        val first = makeRunner(root, store, sessions, slow)
+        val second = makeRunner(root, store, ChatSessions(File(root, "chat")), CapturingClient())
+        try {
+            assertTrue(first.runAsync("first", false, mainChat))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse("second runner must not interleave turns", second.runAsync("second", false, bubbleChat))
+            assertTrue(sessions.load(bubbleChat).isEmpty())
+        } finally {
+            release.countDown()
+        }
+        val deadline = System.currentTimeMillis() + 5000
+        while (first.busy && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertFalse(first.busy)
+        assertTrue(second.run("second", false, bubbleChat))
+        assertEquals(listOf("first", "first answer"), sessions.load(mainChat).map { it.content })
+        assertEquals(2, sessions.load(bubbleChat).size)
+    }
+
+    @Test
     fun `deleted or invalid pinned session cannot redirect the reply`() {
         val root = tmp()
         val sessions = ChatSessions(File(root, "chat"))
