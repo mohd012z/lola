@@ -13,26 +13,25 @@ import java.io.File
  * - [DocumentReader] turns an imported file into a READABLE TEXT FORM:
  *     - plain text / md / json / code  -> copied verbatim
  *     - PDF (text layer)               -> per-page text (pdfbox-android, on-device)
- *     - scanned PDF / image            -> OCR is the NEXT slice; the reader
- *       reports `ocr_needed` today instead of failing silently (P6/P8:
- *       degrade, don't pretend)
- *   OCR itself (ML Kit / Tesseract) is deliberately NOT in this slice: it is
- *   a ~10MB model dependency and needs a device to validate; the reader
- *   seam here is what makes that slice a drop-in.
+ *     - PDF (scanned, no text layer)   -> per-page OCR (pdfbox render + ML Kit)
+ *     - image (png/jpg/webp/bmp)       -> OCR (ML Kit, on-device)
+ *   When no [DocumentOcr] is supplied (or OCR finds no text) the reader degrades
+ *   to `OcrNeeded` — honest, not a silent failure (P6/P8).
  * - The resulting text is passed to the LOCAL engine as context (attached
  *   below the user's message, truncated to a context budget) — so "offline
  *   AI reads the document" is exactly: import -> read text -> local model
  *   answers ABOUT it, with no network call and no prompt uploaded to the
  *   cloud.
  *
- * The interface is pure JVM (File, no Android types) so the gate + JVM unit
- * tests exercise the real dispatch logic with a fake reader, while the
- * pdfbox-backed reader runs on-device / in the connected check.
+ * The reader's dispatch is pure JVM (File, no Android types on the interface)
+ * so the gate + JVM unit tests exercise the real logic with fakes
+ * (FakePdf / FakeOcr / FakeRenderer); the pdfbox + ML Kit implementations run
+ * on-device.
  */
 sealed interface DocumentReadResult {
     /** Readable text produced (possibly truncated). [totalChars] is the pre-truncation length. */
     data class Text(val text: String, val totalChars: Int, val truncated: Boolean) : DocumentReadResult
-    /** The format needs OCR (scanned PDF / image) — next slice; not a failure. */
+    /** The format needs OCR and no OCR result was available (no engine, or OCR found no text). */
     data class OcrNeeded(val reason: String) : DocumentReadResult
     /** Unreadable format or I/O error — surfaced, not swallowed (P8). */
     data class Unreadable(val reason: String) : DocumentReadResult
@@ -46,10 +45,7 @@ interface DocumentReader {
 }
 
 /**
- * Extension -> capability dispatch. [maxChars] is the context budget the
- * chat passes when composing the model prompt (the reader returns the
- * UNtruncated form; truncation happens at the call site so the gate can pin
- * the reader's own completeness).
+ * Extension -> capability dispatch.
  */
 object ImportFormats {
     const val TEXT_EXTENSIONS = ".txt .md .markdown .json .log .csv .kt .java .py .js .ts .c .cpp .h .xml .yaml .yml .toml .ini .html .css .sql .sh .gradle.kts"
@@ -62,18 +58,24 @@ object ImportFormats {
 }
 
 /**
- * The built-in offline reader: plain formats verbatim, PDF via
- * [PdfDocumentText] (on-device text layer), images -> OcrNeeded (honest).
- * A corrupt/empty file degrades to Unreadable with a reason — never a crash.
+ * The built-in offline reader. [pdfText] (PDF text layer), [ocr] (scanned PDF +
+ * images) and [pdfRenderer] (scanned-PDF page->bitmap) are all OPTIONAL seams:
+ * when present they upgrade the corresponding `OcrNeeded` degradation into real
+ * extracted text; when absent the reader reports the honest `OcrNeeded` reason
+ * (exactly the pre-OCR behaviour, so #221's tests hold unchanged).
  */
-class OfflineDocumentReader(private val pdfText: PdfDocumentText? = null) : DocumentReader {
+class OfflineDocumentReader(
+    private val pdfText: PdfDocumentText? = null,
+    private val ocr: DocumentOcr? = null,
+    private val pdfRenderer: PdfPageRenderer? = null,
+) : DocumentReader {
     override fun read(file: File): DocumentReadResult {
         if (!file.exists()) return DocumentReadResult.Unreadable("file_missing")
         val ext = ".${file.extension.lowercase()}"
         return when {
             ImportFormats.isText(ext) -> readPlain(file)
             ImportFormats.isPdf(ext) -> readPdf(file)
-            ImportFormats.isImage(ext) -> DocumentReadResult.OcrNeeded("image_ocr_not_yet_built")
+            ImportFormats.isImage(ext) -> readImage(file)
             else -> DocumentReadResult.Unreadable("format_not_supported:$ext")
         }
     }
@@ -88,19 +90,62 @@ class OfflineDocumentReader(private val pdfText: PdfDocumentText? = null) : Docu
 
     private fun readPdf(file: File): DocumentReadResult {
         val pdf = pdfText
-        if (pdf == null) return DocumentReadResult.OcrNeeded("pdf_reader_unavailable")
-        return try {
-            val text = pdf.extractText(file)
-            when {
-                text.isNullOrBlank() ->
-                    // A PDF with no text layer is almost certainly SCANNED
-                    // pages: that is exactly what OCR (next slice) handles.
-                    DocumentReadResult.OcrNeeded("pdf_no_text_layer_scan_ocr_next")
-                else -> DocumentReadResult.Text(text, text.length, truncated = false)
+        if (pdf != null) {
+            try {
+                val text = pdf.extractText(file)
+                if (!text.isNullOrBlank()) {
+                    return DocumentReadResult.Text(text, text.length, truncated = false)
+                }
+                // A PDF whose text layer is blank is almost certainly SCANNED
+                // pages — fall through to on-device OCR below.
+            } catch (_: Exception) {
+                return DocumentReadResult.Unreadable("pdf_error")
             }
-        } catch (_: Exception) {
-            DocumentReadResult.Unreadable("pdf_error")
         }
+        // No usable text layer (or no pdf reader at all).
+        val engine = ocr
+        if (engine == null) {
+            return if (pdf == null) DocumentReadResult.OcrNeeded("pdf_reader_unavailable")
+            else DocumentReadResult.OcrNeeded("pdf_no_text_layer_scan_ocr_next")
+        }
+        return readScannedPdf(file, engine)
+    }
+
+    private fun readScannedPdf(file: File, engine: DocumentOcr): DocumentReadResult {
+        val renderer = pdfRenderer
+            ?: return DocumentReadResult.OcrNeeded("pdf_ocr_renderer_unavailable")
+        val pages = renderer.pageCount(file)
+        if (pages <= 0) return DocumentReadResult.Unreadable("pdf_error")
+        val cap = pages.coerceAtMost(MAX_OCR_PAGES)
+        var anyText = ""
+        for (i in 0 until cap) {
+            val bmp = renderer.renderPage(file, i) ?: continue
+            val out = try {
+                engine.read(bmp, i + 1)
+            } finally {
+                bmp.recycle()
+            }
+            if (!out.isNullOrBlank()) {
+                anyText += if (anyText.isBlank()) out else "\n$out"
+                if (anyText.length >= DOCUMENT_CONTEXT_BUDGET_CHARS) break
+            }
+        }
+        return if (anyText.isBlank()) DocumentReadResult.OcrNeeded("ocr_no_text_found")
+        else DocumentReadResult.Text(anyText, anyText.length, truncated = false)
+    }
+
+    private fun readImage(file: File): DocumentReadResult {
+        val engine = ocr
+            ?: return DocumentReadResult.OcrNeeded("image_ocr_not_yet_built")
+        val out = engine.read(file)
+        return if (out.isNullOrBlank()) DocumentReadResult.OcrNeeded("ocr_no_text_found")
+        else DocumentReadResult.Text(out, out.length, truncated = false)
+    }
+
+    private companion object {
+        // Bound the scanned-PDF page count so a 100-page scan can't OCR-forever
+        // on a slow device; the chat budget truncates the composed context anyway.
+        const val MAX_OCR_PAGES = 20
     }
 }
 

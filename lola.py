@@ -407,6 +407,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the chat-attachments + offline-document-reading gate. Source-level gate over the answer to 'how does the offline AI read/OCR documents from the import folder': cloud/CloudProviderPresets (Minda team endpoint first, then OpenAI/ChatGPT and Groq as one-tap PREFILLS — Save stays explicit, the OpenAI literals live in the presets file not the settings screen) + chat/DocumentReader (sealed Text/OcrNeeded/Unreadable result, format dispatch, on-device pdfbox-android PDF text-layer seam, imports-folder copy, prompt composition truncated to a 12k-char context budget with an explicit ellipsis marker — scanned PDFs and images honestly report OcrNeeded as the next slice, they never crash) + LolaLiveChatScreen (the attach button -> SAF OpenDocument picker -> off-device read on pick -> chip + status -> submitted into the prompt, cleared after send) + the pdfbox-android gradle dependency. JVM falsification tests (DocumentReaderTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-document-ocr-smoke",
+        action="store_true",
+        help="Run the on-device OCR for scanned documents gate. Source-level gate over the 'how does the offline AI READ SCANNED documents' slice (continuation of #221): chat/DocumentOcr (the DocumentOcr seam — read(File) + read(Bitmap) — and the PdfPageRenderer seam, plus the on-device implementations AndroidMlKitDocumentOcr [Google ML Kit text recognition, the BUNDLED no-Play-services variant so the OCR model ships in the APK assets = fully offline] and AndroidPdfPageRenderer [pdfbox PDFRenderer.renderImage]) + chat/DocumentReader (OfflineDocumentReader gains the optional ocr + pdfRenderer seams; scanned images and scanned-PDF pages now route through on-device OCR; the honest OcrNeeded reasons — image_ocr_not_yet_built / pdf_ocr_renderer_unavailable / ocr_no_text_found — are preserved when no engine is supplied so #221's behaviour is unchanged; a scanned PDF accumulates page text up to the 12k context budget) + LolaLiveChatScreen (the reader is constructed with the on-device OCR engine) + the com.google.mlkit:text-recognition gradle dependency. JVM falsification tests (DocumentOcrTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -930,6 +935,15 @@ def main() -> int:
         from lola_android_chat_attachments import run_android_chat_attachments_smoke
 
         result = run_android_chat_attachments_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_document_ocr_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-document-ocr-smoke must run without target inputs.")
+        from lola_android_document_ocr import run_android_document_ocr_smoke
+
+        result = run_android_document_ocr_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

@@ -73,6 +73,7 @@ _MODULES = (
     "lola_android_claim_hybrid_validation",
     "lola_android_adversarial_suite",
     "lola_android_chat_attachments",
+    "lola_android_document_ocr",
     "lola_decisive_experiment",
 )
 
@@ -387,6 +388,14 @@ def _privacy_classifier_ok() -> bool:
         return False
 
 
+def _android_document_ocr_ok() -> bool:
+    try:
+        from lola_android_document_ocr import run_android_document_ocr_smoke
+        return bool(run_android_document_ocr_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _lifecycle_cancellation_ok() -> bool:
     try:
         from lola_android_lifecycle_cancellation import run_android_lifecycle_cancellation_smoke
@@ -467,6 +476,7 @@ def verify_merged_stack() -> dict:
         "android_agent_ui": _android_agent_ui_ok(),
         "android_provider_state": _android_provider_state_ok(),
         "privacy_classifier": _privacy_classifier_ok(),
+        "android_document_ocr": _android_document_ocr_ok(),
         "lifecycle_cancellation": _lifecycle_cancellation_ok(),
         "cee_integration": _cee_integration_ok(),
         "claim_hybrid_validation": _claim_hybrid_validation_ok(),

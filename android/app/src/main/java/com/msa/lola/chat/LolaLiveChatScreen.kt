@@ -63,7 +63,7 @@ fun LolaLiveChatScreen(
             docStatus = "• attach: could not read file (${e.javaClass.simpleName})"
             return@rememberLauncherForActivityResult
         }
-        val reader = OfflineDocumentReader(AndroidPdfDocumentText())
+        val reader = OfflineDocumentReader(AndroidPdfDocumentText(), AndroidMlKitDocumentOcr(), AndroidPdfPageRenderer())
         val result = reader.read(file)
         when (result) {
             is DocumentReadResult.Text -> {
@@ -71,7 +71,7 @@ fun LolaLiveChatScreen(
                 docStatus = "• attached ${file.name} — ${result.totalChars} chars (offline read)"
             }
             is DocumentReadResult.OcrNeeded ->
-                docStatus = "• ${result.reason} — OCR lands in the next slice"
+                docStatus = "• ${result.reason} — scanned content needs OCR (on-device ML Kit); nothing was read"
             is DocumentReadResult.Unreadable ->
                 docStatus = "• attach: ${result.reason}"
         }
