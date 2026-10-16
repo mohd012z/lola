@@ -83,6 +83,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
                 status = "CANCELLED"
                 break
             }
+            if (cancellation.cancelled) { status = "CANCELLED"; break }
             rounds = round
             lastText = r.text
             if (r.toolCalls.isEmpty()) {
@@ -98,9 +99,16 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
             for (call in r.toolCalls) {
                 onEvent?.invoke(
                     AgentEvent(phase = "TOOL_CALL", round = round, tool = call.name,
-                        detail = call.arguments.take(80)),
+                        detail = "requested"),
                 )
-                val exec = registry.execute(call.name, call.arguments)
+                if (cancellation.cancelled) { status = "CANCELLED"; break }
+                val exec = try {
+                    registry.execute(call.name, call.arguments, cancellation)
+                } catch (e: Cancelled) {
+                    status = "CANCELLED"
+                    break
+                }
+                if (cancellation.cancelled) { status = "CANCELLED"; break }
                 messages.add(ChatMessage("tool", exec.output, toolCallId = call.id))
                 onEvent?.invoke(
                     AgentEvent(phase = "TOOL_RESULT", round = round, tool = call.name,
@@ -109,6 +117,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
             }
             // If that was the last allowed round and there was no final answer,
             // flag it so the caller knows the model didn't conclude on its own.
+            if (status == "CANCELLED") break
             if (round == maxRounds) {
                 status = "MAX_ROUNDS"
             }
