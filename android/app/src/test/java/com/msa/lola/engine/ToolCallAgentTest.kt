@@ -129,7 +129,7 @@ class ToolCallAgentTest {
         val call = events.first { it.phase == "TOOL_CALL" }
         assertEquals(1, call.round)
         assertEquals("multiply", call.tool)
-        assertTrue(call.detail.orEmpty().contains("27"))
+        assertEquals("requested", call.detail) // Never expose raw tool arguments to UI events.
         val result = events.first { it.phase == "TOOL_RESULT" }
         assertTrue(result.detail.orEmpty().startsWith("ok("))
     }
