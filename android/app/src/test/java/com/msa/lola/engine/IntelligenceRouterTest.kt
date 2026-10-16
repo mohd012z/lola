@@ -83,4 +83,36 @@ class IntelligenceRouterTest {
         assertEquals(listOf("local"), result.provenance)
         assertTrue(result.needsRecheck)
     }
+    @Test fun hybridAdvisoryCancellationPropagates() = runTest {
+        val cancelling = object : AIProvider {
+            override val id = "cloud"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw Cancelled("user stopped")
+            }
+        }
+        val router = IntelligenceRouter(FakeLocal(true), listOf(cancelling))
+        assertThrows(Cancelled::class.java) {
+            kotlinx.coroutines.runBlocking {
+                router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+            }
+        }
+    }
+
+    @Test fun hybridAdvisoryOrdinaryFailureStillDegradesToLocal() = runTest {
+        val failing = object : AIProvider {
+            override val id = "cloud"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw ServerFailure("temporary outage")
+            }
+        }
+        val result = IntelligenceRouter(FakeLocal(true), listOf(failing))
+            .generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+        assertEquals("SINGLE_SOURCE", result.evidenceState)
+        assertTrue(result.needsRecheck)
+    }
+
 }
