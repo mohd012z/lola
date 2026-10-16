@@ -54,7 +54,7 @@ def run_android_agent_quality_smoke(root: Path | None = None) -> dict:
 
     # 1. AgentSystemPrompt — the planner prompt is a single source of truth
     checks.append(("system_prompt_object_exists",
-                   "object AgentSystemPrompt" in prompt and "const val TEXT: String" in prompt))
+                   "object AgentSystemPrompt" in prompt and "val TEXT: String" in prompt))
     checks.append(("system_prompt_names_both_tools_and_direct_rule",
                    "local_answer" in prompt and "recall" in prompt
                    and "Answer directly" in prompt))

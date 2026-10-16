@@ -33,7 +33,12 @@ and the planner had to reach for `recall` (an extra round) — or guess.
 ## The fix (single seam: brain → engine)
 
 1. **`brain/AgentSystemPrompt.kt` (NEW)** — a short, prescriptive planner
-   prompt (`object AgentSystemPrompt { const val TEXT }`): persona
+   prompt (`object AgentSystemPrompt { val TEXT }` — `val`, NOT `const val`,
+   because a `const` initializer must be a compile-time constant and
+   `.trimIndent()` is a method call; the object is a singleton so the string
+   is still built once. **CI-only K2 trap:** Python source-gates read the
+   file as text and cannot see this, so the first Android build caught it):
+   persona
    ("You are Lola, privacy-first"), both tools named with their precise
    "when to use" contract, and the answer-quality rules (answer directly
    when you can; prefer fewer tool calls; don't loop; return plain text

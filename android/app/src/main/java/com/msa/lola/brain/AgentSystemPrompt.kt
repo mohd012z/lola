@@ -15,9 +15,15 @@ package com.msa.lola.brain
  * Lives in the brain package (next to the agent that uses it) as a single
  * source of truth — the gate pins its presence, the JVM test pins that it
  * reaches the cloud as a `system` message.
+ *
+ * NOTE: `val` (not `const val`) — a `const` initializer must be a compile-time
+ * constant, and `.trimIndent()` is a method call. The object is a singleton,
+ * so the string is still built exactly once at first access; there is no
+ * per-call cost. (K2 rejects `const val X = "…".trimIndent()` — CI-only trap:
+ * Python source-gates read the file as text and cannot see it.)
  */
 object AgentSystemPrompt {
-    const val TEXT: String = """
+    val TEXT: String = """
         You are Lola, a privacy-first assistant. You plan and answer directly when you can;
         you call tools only when they genuinely improve the answer.
 
