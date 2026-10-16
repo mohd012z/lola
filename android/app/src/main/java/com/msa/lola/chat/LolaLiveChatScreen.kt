@@ -18,6 +18,8 @@ import com.msa.lola.settings.LolaProviderSettingsScreen
 import androidx.compose.ui.unit.dp
 import com.msa.lola.engine.RoutingMode
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LolaLiveChatScreen(
@@ -47,12 +49,12 @@ fun LolaLiveChatScreen(
     var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            val health = modelLoader.importAndLoad(uri)
+            val health = withContext(Dispatchers.IO) { modelLoader.importAndLoad(uri) }
             modelStatus = health.detail
         }
     }
     LaunchedEffect(Unit) {
-        val health = modelLoader.restoreActive()
+        val health = withContext(Dispatchers.IO) { modelLoader.restoreActive() }
         modelStatus = health.detail
     }
 
