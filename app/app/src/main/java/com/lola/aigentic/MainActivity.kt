@@ -630,10 +630,17 @@ class MainActivity : AppCompatActivity() {
         if (chatPending) return false
         val msg = text.trim()
         if (msg.isEmpty() || !ChatSurfaceGate.tryAcquire()) return false
-        val sid = ensureSession()
+        val sid = try {
+            ensureSession()
+        } catch (e: Exception) {
+            chatError = "session open failed: " + e.message
+            ChatSurfaceGate.release()
+            return false
+        }
         chatPending = true
         chatError = null
         lastChat = System.currentTimeMillis()
+        try {
         Thread {
           try {
             val bound = chatSessions.get(sid)?.providerId
@@ -689,6 +696,12 @@ class MainActivity : AppCompatActivity() {
             ChatSurfaceGate.release()
           }
         }.start()
+        } catch (e: Exception) {
+            chatError = "chat worker start failed: " + e.message
+            chatPending = false
+            ChatSurfaceGate.release()
+            return false
+        }
         return true
     }
 
