@@ -39,9 +39,10 @@ data class ToolAgentResult(
  * Deterministic given the provider (tests inject a scripted [AIProvider]); no
  * Android, no network, no global state.
  */
-class ToolCallAgent(private val maxRounds: Int = 8) {
+class ToolCallAgent(private val maxRounds: Int = 8, private val maxToolCalls: Int = 32) {
     init {
         require(maxRounds >= 1) { "maxRounds must be >= 1" }
+        require(maxToolCalls >= 1) { "maxToolCalls must be >= 1" }
     }
 
     suspend fun run(
@@ -61,6 +62,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
         var lastText = ""
         var status = "DONE"
         var rounds = 0
+        var executedToolCalls = 0
 
         for (round in 1..maxRounds) {
             if (cancellation.cancelled) {
@@ -97,6 +99,11 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
             messages.add(ChatMessage("assistant", lastText, toolCalls = r.toolCalls))
             allToolCalls.addAll(r.toolCalls)
             for (call in r.toolCalls) {
+                if (executedToolCalls >= maxToolCalls) {
+                    status = "TOOL_BUDGET_EXCEEDED"
+                    break
+                }
+                executedToolCalls++
                 onEvent?.invoke(
                     AgentEvent(phase = "TOOL_CALL", round = round, tool = call.name,
                         detail = "requested"),
@@ -117,7 +124,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
             }
             // If that was the last allowed round and there was no final answer,
             // flag it so the caller knows the model didn't conclude on its own.
-            if (status == "CANCELLED") break
+            if (status == "CANCELLED" || status == "TOOL_BUDGET_EXCEEDED") break
             if (round == maxRounds) {
                 status = "MAX_ROUNDS"
             }
