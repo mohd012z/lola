@@ -424,7 +424,7 @@ body.in-work #workManagerOpen{display:inline-flex}
 </div>
 
 <!-- ================= MINI CHAT OVERLAY ================= -->
-<div id="miniBubble" title="Mini chat">💬</div>
+<div id="miniBubble" title="Mini chat" role="button" tabindex="0" aria-label="Open LOLA mini chat">💬</div>
 <div id="miniPanel">
   <div id="miniResize" title="Drag to resize">◢</div>
   <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button onclick="toggleAssistant(true)" title="AI Assistant">🤖 AI</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
@@ -1007,7 +1007,11 @@ function toggleMini(open){
   p.classList.toggle('on',open);
   if(open)tickImport();
 }
-$('miniBubble').addEventListener('click',()=>toggleMini());
+// Pointer-up handles taps and drags; an additional click handler would
+// toggle twice for one physical tap on Android WebView.
+$('miniBubble').addEventListener('keydown',e=>{
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleMini()}
+});
 (()=>{
   const b=$('miniBubble');let sx=0,sy=0,ox=0,oy=0,dragging=false,moved=false;
   b.addEventListener('pointerdown',e=>{
@@ -1024,10 +1028,12 @@ $('miniBubble').addEventListener('click',()=>toggleMini());
     b.style.right='auto';b.style.bottom='auto';
   });
   b.addEventListener('pointerup',e=>{
+    if(!dragging)return;
     dragging=false;
     try{localStorage.setItem('lolaMiniPos',b.style.left+'|'+b.style.top)}catch(err){}
     if(!moved)toggleMini();
   });
+  b.addEventListener('pointercancel',()=>{dragging=false});
   try{const pos=localStorage.getItem('lolaMiniPos');if(pos){const[x,y]=pos.split('|');if(x&&y){b.style.left=x;b.style.top=y;b.style.right='auto';b.style.bottom='auto'}}}catch(e){}
   /* never auto-open the panel on load — tapping the bubble opens it. */
 })();
