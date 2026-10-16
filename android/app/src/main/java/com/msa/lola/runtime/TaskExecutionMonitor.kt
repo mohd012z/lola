@@ -17,12 +17,19 @@ class TaskExecutionMonitor(
     private val inspector: ResultInspector = ResultInspector(),
     private val journal: TaskEventJournal = TaskEventJournal(),
 ) {
-    private val tasks = mutableMapOf<String, TaskLifecycle>()
+    private val tasks = LinkedHashMap<String, TaskLifecycle>()
+    private val maxHistoryTasks = 128
     private val decisions = mutableMapOf<String, InspectionResult>()
 
     @Synchronized fun begin(id: String, component: String) {
         require(id.isNotBlank())
         require(id !in tasks) { "duplicate task id" }
+        if (tasks.size >= maxHistoryTasks) {
+            val old = tasks.entries.firstOrNull { (_, item) ->
+                item.phase in setOf(TaskPhase.COMPLETED, TaskPhase.FAILED, TaskPhase.CANCELLED, TaskPhase.REJECTED)
+            }?.key
+            if (old != null) { tasks.remove(old); decisions.remove(old) }
+        }
         val task = TaskLifecycle()
         tasks[id] = task
         record(id, "CREATED", component)
