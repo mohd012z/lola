@@ -66,7 +66,12 @@ class ToolRegistry {
 
     fun has(name: String): Boolean = name in handlers
 
-    fun execute(name: String, argsJson: String, cancellation: Cancellation = Cancellation.NONE): ToolExecutionResult {
+    /** Backward-compatible non-cancellable API for existing deterministic tools. */
+    fun execute(name: String, argsJson: String): ToolExecutionResult =
+        execute(name, argsJson, Cancellation.NONE)
+
+    /** Pass the active token for agent tools that can block. */
+    fun execute(name: String, argsJson: String, cancellation: Cancellation): ToolExecutionResult {
         if (cancellation.cancelled) throw Cancelled("tool execution stopped")
         val handler = handlers[name] ?: return ToolExecutionResult(name, "unknown tool: $name", "unknown tool")
         return try {
