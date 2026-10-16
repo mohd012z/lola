@@ -32,8 +32,9 @@ What this gate proves deterministically (stdlib, 0 model calls):
      register/specs/has/execute dispatch, unknown-tool + handler-exception
      errors, and the 4 deterministic builtIns.
   2. engine/ToolCallAgent — the loop (maxRounds bound, DONE/MAX_ROUNDS/
-     CANCELLED statuses, cancellation check between rounds, assistant +
-     tool result messages appended, toolCalls accumulated, transcript returned).
+     CANCELLED/TOOL_BUDGET_EXCEEDED statuses, cancellation check between rounds,
+     cumulative tool-execution budget across rounds, assistant + tool result
+     messages appended, executed toolCalls accumulated, transcript returned).
   3. engine/OpenAiCompatibleProvider — the verbatim messages[] path emits
      tool_call_id on `tool` messages and tool_calls on assistant messages.
   4. JVM tests exist (executed in the Android APK job — no local SDK).
@@ -90,17 +91,30 @@ def run_android_tool_agent_smoke(root: Path | None = None) -> dict:
     checks.append(("agent_max_rounds_bound",
                    "class ToolCallAgent(private val maxRounds: Int" in agent
                    and "require(maxRounds >= 1)" in agent))
+    checks.append(("agent_tool_budget_bound",
+                   "maxToolCalls" in agent
+                   and "require(maxToolCalls >= 1)" in agent
+                   and '"TOOL_BUDGET_EXCEEDED"' in agent))
     checks.append(("agent_statuses",
-                   '"DONE"' in agent and '"MAX_ROUNDS"' in agent and '"CANCELLED"' in agent))
+                   '"DONE"' in agent and '"MAX_ROUNDS"' in agent and '"CANCELLED"' in agent
+                   and '"TOOL_BUDGET_EXCEEDED"' in agent))
     checks.append(("agent_cancellation_between_rounds",
                    "cancellation.cancelled" in agent))
     checks.append(("agent_appends_tool_result",
                    'ChatMessage("tool", exec.output, toolCallId = call.id)' in agent))
     checks.append(("agent_appends_assistant_calls",
                    'ChatMessage("assistant", lastText, toolCalls = r.toolCalls)' in agent))
+    # #227: the cumulative budget accumulates one call at a time (only executed
+    # calls are counted) instead of addAll-ing every requested call.
     checks.append(("agent_accumulates_calls_and_transcript",
-                   "allToolCalls.addAll(r.toolCalls)" in agent
+                   "allToolCalls.add(call)" in agent
+                   and "executedToolCalls" in agent
                    and "transcript = messages.toList()" in agent))
+    checks.append(("registry_cancellable_execute",
+                   "fun execute(name: String, argsJson: String): ToolExecutionResult" in registry
+                   and "fun execute(name: String, argsJson: String, cancellation: Cancellation)" in registry
+                   and "maxArgumentChars" in registry
+                   and "maxOutputChars" in registry))
     checks.append(("agent_result_type",
                    "data class ToolAgentResult" in agent
                    and "val rounds: Int" in agent
