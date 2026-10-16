@@ -1335,26 +1335,37 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun deleteSession(id: String): Boolean {
-            if (chatPending || ChatOverlayService.isChatBusy()) return false
-            val ok = chatSessions.delete(id)
-            if (ok) {
-                activeSession = if (activeSession == id) chatSessions.list().firstOrNull()?.id else activeSession
-                activeSession?.let { chatSessions.select(it) }
+            // Deleting while another surface reserves inference can resurrect
+            // a partially written thread. Mutations must hold the same gate.
+            if (!ChatSurfaceGate.tryAcquire()) return false
+            try {
+                val ok = chatSessions.delete(id)
+                if (ok) {
+                    activeSession = if (activeSession == id)
+                        chatSessions.list().firstOrNull()?.id else activeSession
+                    activeSession?.let { chatSessions.select(it) }
+                }
+                return ok
+            } finally {
+                ChatSurfaceGate.release()
             }
-            return ok
         }
 
         @android.webkit.JavascriptInterface
         fun clearChat() {
-            if (chatPending || ChatOverlayService.isChatBusy()) return
-            val sid = selectedChat()
-            if (sid != null) {
-                chatSessions.clear(sid)
-                val fresh = chatSessions.create("Chat", activeWork)
-                activeSession = fresh
-                chatSessions.select(fresh)
+            if (!ChatSurfaceGate.tryAcquire()) return
+            try {
+                val sid = selectedChat()
+                if (sid != null) {
+                    chatSessions.clear(sid)
+                    val fresh = chatSessions.create("Chat", activeWork)
+                    activeSession = fresh
+                    chatSessions.select(fresh)
+                }
+                chatError = null
+            } finally {
+                ChatSurfaceGate.release()
             }
-            chatError = null
         }
 
         /** Bind the active session to a provider ("" or null = follow the
