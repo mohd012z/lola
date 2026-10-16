@@ -4,6 +4,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class ChatRunnerTest {
 
@@ -31,7 +34,7 @@ class ChatRunnerTest {
         readFolderFile = { _, _ -> "E2 cited-local: f" }
     )
 
-    private fun makeRunner(dir: File, store: ProviderStore, sessions: ChatSessions, client: CapturingClient): ChatRunner =
+    private fun makeRunner(dir: File, store: ProviderStore, sessions: ChatSessions, client: ChatClient): ChatRunner =
         ChatRunner(
             store = store,
             sessions = sessions,
@@ -122,6 +125,60 @@ class ChatRunnerTest {
         assertTrue(sessions.load(maintenance).isEmpty())
         assertEquals(maintenance, sessions.selectedId())
         assertEquals("global", runner.resolveProvider(maintenance)?.id)
+    }
+
+    @Test
+    fun `rapid async sends accept only one request and preserve the correct transcript`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("ready", "ready", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val sid = sessions.create("Parallel", null)
+        sessions.select(sid)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val completed = AtomicInteger(0)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                started.countDown()
+                check(release.await(5, TimeUnit.SECONDS)) { "first response timed out" }
+                completed.incrementAndGet()
+                return "reply"
+            }
+        }
+        val runner = makeRunner(dir, store, sessions, client)
+        try {
+            assertTrue(runner.runAsync("first", false, sid))
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assertTrue(runner.busy)
+            assertFalse(runner.runAsync("second", false, sid))
+            assertFalse(runner.run("third", false, sid))
+        } finally {
+            release.countDown()
+        }
+        val deadline = System.currentTimeMillis() + 5000
+        while (runner.busy && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertFalse("async runner never released busy guard", runner.busy)
+        assertEquals(1, completed.get())
+        assertEquals(listOf("first", "reply"), sessions.load(sid).map { it.content })
+        assertTrue(runner.run("fourth", false, sid))
+        assertEquals(2, completed.get())
+    }
+
+    @Test
+    fun `deleted or invalid pinned session cannot redirect the reply`() {
+        val root = tmp()
+        val sessions = ChatSessions(File(root, "chat"))
+        val fresh = sessions.create("Fresh", null)
+        val removed = sessions.create("Removed", null)
+        sessions.select(fresh)
+        assertTrue(sessions.delete(removed))
+        val runner = makeRunner(root, ProviderStore(File(root, "prov")), sessions, CapturingClient())
+        assertFalse(runner.run("lost?", false, removed))
+        assertFalse(runner.run("unsafe?", false, "../traversal"))
+        assertFalse(runner.busy)
+        assertTrue(sessions.load(fresh).isEmpty())
+        assertEquals(1, sessions.list().size)
     }
 
     @Test
