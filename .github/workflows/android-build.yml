@@ -60,6 +60,7 @@ jobs:
           test -f "$APK"
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | head -5
           "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK" && echo "zipalign OK"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$APK" && echo "APK signature OK"
           ls -lh "$APK"
           sha256sum "$APK"
       - name: Upload APK artifact
