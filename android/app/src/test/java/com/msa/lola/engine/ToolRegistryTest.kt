@@ -86,4 +86,35 @@ class ToolRegistryTest {
             assertTrue(token.cancelled)
         }
     }
+    @Test fun `oversized arguments never reach handler`() {
+        var invoked = false
+        val reg = ToolRegistry(maxArgumentChars = 8).register(
+            ToolSpec("sample", "sample", """{"type":"object"}"""),
+            ToolHandler { invoked = true; "ok" },
+        )
+        val result = reg.execute("sample", """{"data":"long"}""")
+        assertEquals("arguments too large", result.error)
+        assertFalse(invoked)
+    }
+
+    @Test fun `oversized outputs are not returned to model`() {
+        val reg = ToolRegistry(maxOutputChars = 4).register(
+            ToolSpec("sample", "sample", """{"type":"object"}"""),
+            ToolHandler { "sensitive long output" },
+        )
+        val result = reg.execute("sample", "{}")
+        assertEquals("output too large", result.error)
+        assertFalse(result.output.contains("sensitive"))
+    }
+
+    @Test fun `malformed JSON is rejected before handler`() {
+        var invoked = false
+        val reg = ToolRegistry().register(
+            ToolSpec("sample", "sample", """{"type":"object"}"""),
+            ToolHandler { invoked = true; "ok" },
+        )
+        val result = reg.execute("sample", "not-json")
+        assertEquals("invalid arguments", result.error)
+        assertFalse(invoked)
+    }
 }
