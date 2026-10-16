@@ -4,6 +4,7 @@ import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.LocalEngine
 import com.msa.lola.engine.ToolHandler
+import com.msa.lola.engine.CancellableToolHandler
 import com.msa.lola.engine.ToolRegistry
 import com.msa.lola.engine.ToolSpec
 import kotlinx.coroutines.runBlocking
@@ -33,20 +34,20 @@ class LolaToolRegistry(
     private val memory: ConversationMemory,
 ) {
     fun build(): ToolRegistry = ToolRegistry().apply {
-        register(
+        registerCancellable(
             ToolSpec(
                 name = "local_answer",
                 description = "Ask the on-device (offline GGUF) LOLA engine to answer or compute something. Returns its text answer.",
                 parameters = """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}""",
             ),
-            ToolHandler { args ->
+            CancellableToolHandler { args, cancellation ->
                 val q = JSONObject(args).optString("question", "").trim()
                 if (q.isEmpty()) {
                     "empty question"
                 } else if (!runBlocking { localEngine.health().ready }) {
                     "local engine not ready"
                 } else {
-                    runBlocking { localEngine.generate(GenerateRequest(prompt = q), Cancellation.NONE).text }
+                    runBlocking { localEngine.generate(GenerateRequest(prompt = q), cancellation).text }
                 }
             },
         )
