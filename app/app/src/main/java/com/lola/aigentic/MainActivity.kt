@@ -623,15 +623,19 @@ class MainActivity : AppCompatActivity() {
         return "work \"${w["name"]}\" with files: ${files.ifEmpty { "(none)" }}"
     }
 
-    private fun runChat(text: String, useAgent: Boolean) {
-        if (chatPending) return
+    @Synchronized
+    private fun runChat(text: String, useAgent: Boolean): Boolean {
+        // The WebView JavaScript bridge runs off the UI thread: guard check
+        // and reservation together so a second tap cannot silently vanish.
+        if (chatPending || ChatOverlayService.isChatBusy()) return false
         val msg = text.trim()
-        if (msg.isEmpty()) return
+        if (msg.isEmpty()) return false
         val sid = ensureSession()
         chatPending = true
         chatError = null
         lastChat = System.currentTimeMillis()
         Thread {
+          try {
             val bound = chatSessions.get(sid)?.providerId
                 ?.takeIf { it != null && it.isNotBlank() }
                 ?.takeIf { pid -> providerStore.get(pid) != null }
@@ -674,8 +678,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             chatSessions.append(sid, ChatMessage("assistant", reply))
+          } catch (e: Exception) {
+            chatError = "chat runtime error: " + e.message
+            runCatching {
+                chatSessions.append(sid, ChatMessage("assistant",
+                    "[chat failed] " + (e.message ?: "internal error")))
+            }
+          } finally {
             chatPending = false
+          }
         }.start()
+        return true
     }
 
     /** Deterministic local tool observations for the agent (evidence-labeled). */
@@ -1112,9 +1125,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantChat(text: String) {
+        @Synchronized
+        fun assistantChat(text: String): Boolean {
             val msg = text.trim()
-            if (msg.isEmpty() || assistantPending) return
+            if (msg.isEmpty() || assistantPending) return false
             val sid = assistantEnsure()
             val provider = assistantSessions.get(sid)?.providerId
                 ?.let { assistantProviders.get(it) }
@@ -1123,6 +1137,7 @@ class MainActivity : AppCompatActivity() {
             assistantError = null
             assistantSessions.append(sid, ChatMessage("user", msg))
             Thread {
+              try {
                 var reply: String
                 if (provider == null) {
                     reply = "[L0 · no model bound] This assistant has no enabled provider. " +
@@ -1142,8 +1157,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 assistantSessions.append(sid, ChatMessage("assistant", reply))
+              } catch (e: Exception) {
+                assistantError = "assistant runtime error: " + e.message
+                runCatching { assistantSessions.append(sid, ChatMessage("assistant",
+                    "[assistant failed] " + (e.message ?: "internal error"))) }
+              } finally {
                 assistantPending = false
+              }
             }.start()
+            return true
         }
 
         @android.webkit.JavascriptInterface
@@ -1276,7 +1298,7 @@ class MainActivity : AppCompatActivity() {
         // -- chat (multi-session) --------------------------------------------------
 
         @android.webkit.JavascriptInterface
-        fun sendChat(text: String, useAgent: Boolean) { runChat(text, useAgent) }
+        fun sendChat(text: String, useAgent: Boolean): Boolean = runChat(text, useAgent)
 
         @android.webkit.JavascriptInterface
         fun newChat(title: String): String {
