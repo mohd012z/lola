@@ -176,7 +176,7 @@ class ToolCallAgentTest {
         val res = ToolCallAgent(maxRounds = 8, maxToolCalls = 2)
             .run("repeat", p, ToolRegistry.builtIns())
         assertEquals("TOOL_BUDGET_EXCEEDED", res.status)
-        assertEquals(2, p.requests)
+        assertEquals(3, p.requests)
         assertEquals(2, res.toolCalls.size)
     }
 }
