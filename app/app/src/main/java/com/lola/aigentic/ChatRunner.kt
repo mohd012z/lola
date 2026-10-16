@@ -106,6 +106,12 @@ class ChatRunner(
             thread(name = "lola-chat-request") {
                 try {
                     execute(msg, useAgent, sid)
+                } catch (e: Exception) {
+                    lastError = "runtime error: " + e.message
+                    runCatching {
+                        sessions.append(sid, ChatMessage("assistant",
+                            "[chat failed] " + (e.message ?: "internal error")))
+                    }
                 } finally {
                     running.set(false)
                     ChatSurfaceGate.release()
