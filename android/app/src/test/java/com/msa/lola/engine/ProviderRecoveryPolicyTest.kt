@@ -43,4 +43,13 @@ class ProviderRecoveryPolicyTest {
         p.failure("cloud", FailureKind.Cancelled)
         assertTrue(p.canAttempt("cloud"))
     }
+
+    @Test fun serverRetryAfterOverridesDefaultButIsBounded() {
+        var now = 1_000L
+        val p = ProviderRecoveryPolicy(nowMs = { now }, rateLimitMs = 60_000L)
+        p.failure("cloud", FailureKind.RateLimited, retryAfterMs = 3_000L)
+        assertEquals(3_000L, p.cooldownRemainingMs("cloud"))
+        now += 3_000L
+        assertTrue(p.canAttempt("cloud"))
+    }
 }
