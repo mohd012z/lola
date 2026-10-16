@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +18,8 @@ import com.msa.lola.settings.LolaProviderSettingsScreen
 import androidx.compose.ui.unit.dp
 import com.msa.lola.engine.RoutingMode
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LolaLiveChatScreen(
@@ -31,7 +34,8 @@ fun LolaLiveChatScreen(
         LolaProviderSettingsScreen(configRepo, secrets, factory) { showSettings = false }
         return
     }
-    var prompt by remember { mutableStateOf("") }
+    var prompt by rememberSaveable { mutableStateOf("") }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var stopRequested by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(RoutingMode.AUTO) }
@@ -45,12 +49,12 @@ fun LolaLiveChatScreen(
     var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            val health = modelLoader.importAndLoad(uri)
+            val health = withContext(Dispatchers.IO) { modelLoader.importAndLoad(uri) }
             modelStatus = health.detail
         }
     }
     LaunchedEffect(Unit) {
-        val health = modelLoader.restoreActive()
+        val health = withContext(Dispatchers.IO) { modelLoader.restoreActive() }
         modelStatus = health.detail
     }
 
@@ -80,6 +84,9 @@ fun LolaLiveChatScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
+                    Text(if (showDiagnostics) "Hide log" else "Diagnostics")
+                }
                 TextButton(onClick = { showSettings = true }) { Text("Provider") }
             }
         }
@@ -90,7 +97,8 @@ fun LolaLiveChatScreen(
             Text(modelStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (val current = state) {
                 ChatBridgeState.Idle -> Text("Ask LOLA anything.")
                 ChatBridgeState.Loading -> Column(
@@ -114,6 +122,15 @@ fun LolaLiveChatScreen(
                         style = MaterialTheme.typography.labelMedium,
                     )
                     LolaChatScreen(current.response)
+                    current.inspection?.let { check ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Output inspection: ${check.decision}", style = MaterialTheme.typography.labelMedium)
+                                Text(if (check.reasons.isEmpty()) "Basic output checks passed. Factual accuracy is not certified."
+                                    else check.reasons.joinToString(" • "), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                     // Phase A: agent provenance card — how the answer was
                     // produced and which lola tools the cloud model ran.
                     val a = current.agent
@@ -136,6 +153,21 @@ fun LolaLiveChatScreen(
                     }
                 }
             }
+            if (showDiagnostics) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Task diagnostics", style = MaterialTheme.typography.titleSmall)
+                        Text("Recent task states only. Prompts and tool arguments are excluded.",
+                            style = MaterialTheme.typography.bodySmall)
+                        val entries = bridge.diagnostics().takeLast(8).asReversed()
+                        if (entries.isEmpty()) Text("No tasks yet.", style = MaterialTheme.typography.bodySmall)
+                        entries.forEach { event ->
+                            Text("${event.taskId} · ${event.stage} · ${event.status}",
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
         }
 
         // Phase A: agent toggle. When on, it supersedes the routing chips
@@ -154,7 +186,7 @@ fun LolaLiveChatScreen(
             )
             Spacer(Modifier.width(4.dp))
             Text(
-                "Cloud plans • lola tools execute",
+                "Agent may use cloud. Select LOCAL_ONLY for private offline chat.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.align(Alignment.CenterVertically),
             )

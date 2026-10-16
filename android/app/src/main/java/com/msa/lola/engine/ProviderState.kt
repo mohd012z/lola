@@ -88,7 +88,7 @@ sealed class FailureKind {
 
 class AuthenticationFailure(msg: String, cause: Throwable? = null) :
     ProviderFailure(msg, FailureKind.AuthenticationFailure, cause)
-class RateLimited(msg: String, cause: Throwable? = null) :
+class RateLimited(msg: String, cause: Throwable? = null, val retryAfterMs: Long? = null) :
     ProviderFailure(msg, FailureKind.RateLimited, cause)
 class Timeout(msg: String, cause: Throwable? = null) :
     ProviderFailure(msg, FailureKind.Timeout, cause)

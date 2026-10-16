@@ -185,4 +185,22 @@ class ProviderStateFalsificationTest {
         assertEquals(FailureKind.NoProvider, e.kind)
         assertEquals("an AUTH_FAILED provider must not be re-attempted (401 -> no retry)", 1, t.posts)
     }
+
+    @Test fun rateLimitParsesDeltaAndRfcDate() {
+        assertEquals(3_000L, parseRetryAfterMs(mapOf("Retry-After" to "3")))
+        assertEquals(86_400_000L, parseRetryAfterMs(mapOf("retry-after" to "999999")))
+        assertEquals(null, parseRetryAfterMs(mapOf("Retry-After" to "invalid")))
+        val now = java.time.Instant.parse("2026-10-16T00:00:00Z").toEpochMilli()
+        assertEquals(5_000L, parseRetryAfterMs(
+            mapOf("Retry-After" to "Fri, 16 Oct 2026 00:00:05 GMT"), now))
+    }
+
+    @Test fun server429RetryHeaderReachesProviderFailure() = runTest {
+        val cloud = OpenAiCompatibleProvider(cfg(), CountingTransport(
+            response = HttpResponse(429, "slow down", mapOf("Retry-After" to "3"))))
+        val error = assertThrowsSuspend(RateLimited::class.java) {
+            cloud.generate(req("hello"))
+        }
+        assertEquals(3_000L, error.retryAfterMs)
+    }
 }

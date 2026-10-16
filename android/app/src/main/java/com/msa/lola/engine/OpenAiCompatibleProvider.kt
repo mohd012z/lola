@@ -24,7 +24,7 @@ data class ExternalProviderConfig(
     }
 }
 
-data class HttpResponse(val code: Int, val body: String)
+data class HttpResponse(val code: Int, val body: String, val headers: Map<String, String> = emptyMap())
 
 /**
  * P45 (thread P19E): cancellation-aware transport.
@@ -78,7 +78,8 @@ class UrlConnectionTransport : ProviderTransport {
             val code = connection.responseCode
             if (cancellation.cancelled) throw CancellationException("cancelled while reading")
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            return HttpResponse(code, stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+            return HttpResponse(code, stream?.bufferedReader()?.use { it.readText() }.orEmpty(),
+                mapOf("Retry-After" to connection.getHeaderField("Retry-After").orEmpty()))
         } finally {
             connection.disconnect()
         }
@@ -232,7 +233,8 @@ class OpenAiCompatibleProvider(
             response.code in 200..299 -> null
             response.code == 401 || response.code == 403 ->
                 AuthenticationFailure("provider auth failed (HTTP ${response.code})")
-            response.code == 429 -> RateLimited("provider rate limited (HTTP 429)")
+            response.code == 429 -> RateLimited("provider rate limited (HTTP 429)",
+                retryAfterMs = parseRetryAfterMs(response.headers))
             response.code in 400..499 ->
                 AuthenticationFailure("provider rejected request (HTTP ${response.code})")
             else -> ServerFailure("provider error (HTTP ${response.code})")
@@ -285,5 +287,22 @@ class OpenAiCompatibleProvider(
         }
         state = ProviderState.READY
         return GenerateResult(text, id, false, toolCalls = toolCalls)
+    }
+}
+/**
+ * RFC 9110 Retry-After: delta seconds or HTTP-date. Bounded to one day to
+ * prevent malicious upstream headers from indefinitely disabling a provider.
+ */
+internal fun parseRetryAfterMs(headers: Map<String, String>, nowMillis: Long = System.currentTimeMillis()): Long? {
+    val raw = headers.entries.firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }
+        ?.value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val seconds = raw.toLongOrNull()
+    if (seconds != null) return seconds.coerceIn(0L, 86_400L) * 1_000L
+    return try {
+        val timestamp = java.time.ZonedDateTime.parse(raw, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+            .toInstant().toEpochMilli()
+        (timestamp - nowMillis).coerceIn(0L, 86_400_000L)
+    } catch (_: java.time.format.DateTimeParseException) {
+        null
     }
 }

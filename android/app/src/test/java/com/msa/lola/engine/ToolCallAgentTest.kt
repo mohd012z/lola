@@ -129,7 +129,7 @@ class ToolCallAgentTest {
         val call = events.first { it.phase == "TOOL_CALL" }
         assertEquals(1, call.round)
         assertEquals("multiply", call.tool)
-        assertTrue(call.detail.orEmpty().contains("27"))
+        assertEquals("requested", call.detail) // Never expose raw tool arguments to UI events.
         val result = events.first { it.phase == "TOOL_RESULT" }
         assertTrue(result.detail.orEmpty().startsWith("ok("))
     }
@@ -152,5 +152,23 @@ class ToolCallAgentTest {
         assertEquals("DONE", res.status)
         assertEquals(1, res.rounds)
         assertEquals("hi", res.text)
+    }
+
+    @Test fun `agent stops after tool cancels parent without requesting another round`() = runTest {
+        val provider = ScriptedProvider(
+            toolResult("stop", """{}""", "c1"),
+            textResult("must not be generated"),
+        )
+        val token = Cancellation()
+        val registry = ToolRegistry().registerCancellable(
+            ToolSpec("stop", "Cancel task.", """{"type":"object","properties":{}}"""),
+            CancellableToolHandler { _, cancellation ->
+                cancellation.cancel()
+                "should not become a final answer"
+            },
+        )
+        val result = ToolCallAgent().run("run", provider, registry, cancellation = token)
+        assertEquals("CANCELLED", result.status)
+        assertEquals(1, provider.requests)
     }
 }

@@ -87,7 +87,7 @@ class LolaChatBridgeAgentTest {
         assertEquals("DONE", a.status)
         assertEquals(2, a.rounds)
         assertEquals(1, a.tools.size)
-        assertTrue(a.tools[0].startsWith("local_answer("))
+        assertEquals("local_answer", a.tools[0]) // Redacted: no raw arguments in UI trace.
         // the delegated question reached the on-device engine, and the answer
         // card carries the final text.
         assertEquals(1, local.generates)

@@ -11,6 +11,11 @@ fun interface ToolHandler {
     fun invoke(argsJson: String): String
 }
 
+/** Tool handlers that participate in the parent agent's Stop signal. */
+fun interface CancellableToolHandler {
+    fun invoke(argsJson: String, cancellation: Cancellation): String
+}
+
 /**
  * The outcome of running a single tool call. `error` is non-null when the tool
  * could not run (unknown tool, malformed arguments, or the handler threw). On an
@@ -41,10 +46,17 @@ data class ToolExecutionResult(
  */
 class ToolRegistry {
     private val specs = LinkedHashMap<String, ToolSpec>()
-    private val handlers = LinkedHashMap<String, ToolHandler>()
+    private val handlers = LinkedHashMap<String, CancellableToolHandler>()
 
     /** Register a callable. Re-registering the same name replaces it. */
     fun register(spec: ToolSpec, handler: ToolHandler): ToolRegistry {
+        specs[spec.name] = spec
+        handlers[spec.name] = CancellableToolHandler { args, _ -> handler.invoke(args) }
+        return this
+    }
+
+    /** Prefer this overload for long-running model or file tools. */
+    fun registerCancellable(spec: ToolSpec, handler: CancellableToolHandler): ToolRegistry {
         specs[spec.name] = spec
         handlers[spec.name] = handler
         return this
@@ -54,14 +66,27 @@ class ToolRegistry {
 
     fun has(name: String): Boolean = name in handlers
 
+    /** Backward-compatible non-cancellable API for existing deterministic tools. */
     fun execute(name: String, argsJson: String): ToolExecutionResult =
-        handlers[name]?.let { handler ->
-            try {
-                ToolExecutionResult(name, handler.invoke(argsJson))
-            } catch (e: Throwable) {
-                ToolExecutionResult(name, "tool error: ${e.message ?: e::class.java.simpleName}", "handler exception")
-            }
-        } ?: ToolExecutionResult(name, "unknown tool: $name", "unknown tool")
+        execute(name, argsJson, Cancellation.NONE)
+
+    /** Pass the active token for agent tools that can block. */
+    fun execute(name: String, argsJson: String, cancellation: Cancellation): ToolExecutionResult {
+        if (cancellation.cancelled) throw Cancelled("tool execution stopped")
+        val handler = handlers[name] ?: return ToolExecutionResult(name, "unknown tool: $name", "unknown tool")
+        return try {
+            val output = handler.invoke(argsJson, cancellation)
+            if (cancellation.cancelled) throw Cancelled("tool execution stopped")
+            ToolExecutionResult(name, output)
+        } catch (e: Cancelled) {
+            throw e
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Never send provider/server exception text (which may contain secrets) to the model.
+            ToolExecutionResult(name, "tool execution failed", "handler exception")
+        }
+    }
 
     companion object {
         /**

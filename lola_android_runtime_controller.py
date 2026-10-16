@@ -47,7 +47,10 @@ def run_android_runtime_controller_smoke(root: Path | None = None) -> dict:
     checks.append(("controller_file_present", bool(c)))
     checks.append(("class_com.msa.lola.runtime.LolaRuntimeController",
                    "class LolaRuntimeController" in c and "package com.msa.lola.runtime" in c))
-    checks.append(("controller_owns_router", "IntelligenceRouter(local, external)" in c))
+    checks.append(("controller_owns_router",
+                   bool(re.search(r"IntelligenceRouter\s*\(\s*local\s*,\s*external\s*,\s*recovery\s*=\s*recovery\s*\)", c))
+                   and "private val router: IntelligenceRouter" in c
+                   and "private val recovery" in c))
 
     # 2. P19C injection seam
     checks.append(("injection_seam_registerProviders", "fun registerProviders(providers: List<AIProvider>)" in c))

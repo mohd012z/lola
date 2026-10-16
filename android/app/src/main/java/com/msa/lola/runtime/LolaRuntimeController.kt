@@ -16,6 +16,9 @@ import com.msa.lola.engine.NoProviderAvailable
 import com.msa.lola.engine.ProviderFailure
 import com.msa.lola.engine.ProviderHealth
 import com.msa.lola.engine.RoutingMode
+import com.msa.lola.inspector.InspectionResult
+import com.msa.lola.inspector.InspectionDecision
+import com.msa.lola.observer.TaskEvent
 import java.util.UUID
 
 /**
@@ -55,6 +58,7 @@ sealed interface SessionAdmission {
 data class RuntimeAnswer(
     val session: InferenceSession,
     val result: GenerateResult,
+    val inspection: InspectionResult? = null,
 )
 
 class LolaRuntimeController(
@@ -69,6 +73,14 @@ class LolaRuntimeController(
     private val cee: CeeEngine? = null,
 ) {
     val controllerId: String = UUID.randomUUID().toString().take(8)
+    private val taskMonitor = TaskExecutionMonitor(now)
+    private val recovery = com.msa.lola.engine.ProviderRecoveryPolicy(now)
+
+    fun providerCooldownMs(id: String): Long = recovery.cooldownRemainingMs(id)
+
+    /** Sanitized task metadata for a compact diagnostic screen. */
+    fun taskEvents(taskId: String? = null): List<TaskEvent> = taskMonitor.events(taskId)
+    fun taskPhase(taskId: String): TaskPhase? = taskMonitor.phase(taskId)
 
     @Volatile
     private var external: List<AIProvider> = externalProviders
@@ -91,7 +103,7 @@ class LolaRuntimeController(
     private val sessions = mutableListOf<InferenceSession>()
 
     private val router: IntelligenceRouter
-        get() = IntelligenceRouter(local, external)
+        get() = IntelligenceRouter(local, external, recovery = recovery)
 
     /**
      * P19C injection seam: atomically replace the registered cloud providers.
@@ -100,6 +112,7 @@ class LolaRuntimeController(
      */
     fun registerProviders(providers: List<AIProvider>) {
         external = providers.filter { it.id.isNotBlank() }
+        recovery.reset() // New credentials/configuration allow a new attempt.
     }
 
     val registeredProviders: List<String>
@@ -115,6 +128,7 @@ class LolaRuntimeController(
      */
     fun stopCurrent(): Boolean {
         val token = activeToken ?: return false
+        activeSession?.let { taskMonitor.stopRequested(it.requestId) }
         token.cancel()
         return true
     }
@@ -143,10 +157,13 @@ class LolaRuntimeController(
             activeToken = token
         }
 
+        taskMonitor.begin(session.requestId, "chat")
+
         if (mode == RoutingMode.LOCAL_ONLY) {
             when (val admission = admitLocalHeavyweight()) {
                 is SessionAdmission.REJECTED -> {
                     session.finish(now(), "REJECTED")
+                    taskMonitor.finish(session.requestId, "REJECTED")
                     synchronized(this) { clearActiveIf(session) }
                     throw IllegalStateException("Local inference busy (LOCAL_HEAVY_ALREADY_ACTIVE)")
                 }
@@ -158,6 +175,7 @@ class LolaRuntimeController(
 
         var outcome = "FAILED"
         var provider: String? = null
+        var inspection: InspectionResult? = null
         try {
             // P46 (thread P19F): the CEE / LCF Runtime is the FIRST local tier.
             // LOCAL_ONLY = network-DENY, so the deterministic CEE is tried before
@@ -169,15 +187,22 @@ class LolaRuntimeController(
                 val c = cee
                 if (c != null && c.isApplicable(clean)) {
                     val result = c.generate(GenerateRequest(prompt = clean), token)
-                    outcome = "DONE"
+                    if (token.cancelled) throw Cancelled("user stopped")
+                    inspection = taskMonitor.inspect(session.requestId, result.text, result.needsRecheck)
+                    outcome = if (inspection.decision == InspectionDecision.REJECT) "REJECTED" else "DONE"
                     provider = result.provider
-                    return RuntimeAnswer(session, result)
+                    return RuntimeAnswer(session, result, inspection)
                 }
             }
             val result = router.generate(GenerateRequest(prompt = clean), mode, token)
-            outcome = "DONE"
+            if (token.cancelled) throw Cancelled("user stopped")
+            inspection = taskMonitor.inspect(session.requestId, result.text, result.needsRecheck)
+            outcome = if (inspection.decision == InspectionDecision.REJECT) "REJECTED" else "DONE"
             provider = result.provider
-            return RuntimeAnswer(session, result)
+            return RuntimeAnswer(session, result, inspection)
+        } catch (e: java.util.concurrent.CancellationException) {
+            outcome = "CANCELLED"
+            throw e
         } catch (e: Cancelled) {
             // P45 (thread P19E): the transport was aborted mid-generation. The
             // session is CANCELLED (not FAILED — the user stopped it, nothing
@@ -199,6 +224,8 @@ class LolaRuntimeController(
         } finally {
             if (mode == RoutingMode.LOCAL_ONLY && activeHeavy === session) activeHeavy = null
             synchronized(this) { clearActiveIf(session) }
+            if (token.cancelled && outcome == "DONE") outcome = "CANCELLED"
+            taskMonitor.finish(session.requestId, outcome)
             if (session.isRunning) session.finish(now(), outcome, provider)
         }
     }
@@ -247,6 +274,7 @@ class LolaRuntimeController(
             activeSession = session
             activeToken = token
         }
+        taskMonitor.begin(session.requestId, "agent")
 
         var outcome = "FAILED"
         var provider: String? = null
@@ -264,14 +292,22 @@ class LolaRuntimeController(
                     throw NoProviderAvailable("agent mode: no cloud provider configured")
             }
             val answer = BrainToolAgent(cloud, local).answer(clean, token, onEvent)
-            outcome = answer.status
+            if (token.cancelled || answer.status == "CANCELLED") throw Cancelled("agent stopped")
+            val report = if (answer.status == "DONE")
+                taskMonitor.inspect(session.requestId, answer.text, needsEvidence = true) else null
+            outcome = if (report?.decision == InspectionDecision.REJECT) "REJECTED" else answer.status
             provider = "agent-${answer.via}"
-            return AgentRuntimeAnswer(session, answer)
+            return AgentRuntimeAnswer(session, answer, report)
+        } catch (e: java.util.concurrent.CancellationException) {
+            outcome = "CANCELLED"
+            throw e
         } catch (e: Cancelled) {
             outcome = "CANCELLED"
             throw e
         } finally {
             synchronized(this) { clearActiveIf(session) }
+            if (token.cancelled && outcome == "DONE") outcome = "CANCELLED"
+            taskMonitor.finish(session.requestId, outcome)
             if (session.isRunning) session.finish(now(), outcome, provider)
         }
     }
@@ -280,4 +316,5 @@ class LolaRuntimeController(
 data class AgentRuntimeAnswer(
     val session: InferenceSession,
     val result: BrainToolAnswer,
+    val inspection: InspectionResult? = null,
 )

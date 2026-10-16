@@ -24,11 +24,13 @@ class LolaToolRegistryTest {
         override val isLocal = true
         var up = ready
         var questions: List<String> = emptyList()
+        var observedToken: Cancellation? = null
         override suspend fun health() = ProviderHealth(up, "fake local")
         override suspend fun loadModel(path: String) = health()
         override suspend fun unload() { up = false }
         override suspend fun generate(r: GenerateRequest, cancellation: Cancellation): GenerateResult {
             questions = listOf(r.prompt)
+            observedToken = cancellation
             return GenerateResult(canned, id, local = true)
         }
     }
@@ -76,5 +78,14 @@ class LolaToolRegistryTest {
         assertTrue(r.output.contains("first question"))
         assertTrue(r.output.contains("first answer"))
         assertFalse(r.output.isBlank())
+    }
+
+    @Test fun `local_answer passes the parent token into GGUF generation`() {
+        val local = FakeLocal()
+        val token = Cancellation()
+        val registry = LolaToolRegistry(local, ConversationMemory()).build()
+        val result = registry.execute("local_answer", """{"question":"hello"}""", token)
+        assertTrue(result.ok)
+        assertTrue(local.observedToken === token)
     }
 }
