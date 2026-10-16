@@ -608,6 +608,20 @@ function tickImport(){
   return j;
 }
 /* ---------- sessions ---------- */
+/* Drafts are scoped to session IDs. Changing main, mini or overlay selection
+ * never silently carries an unsent prompt into another conversation. */
+const mainDrafts=new Map();
+let mainDraftSession=null;
+function syncMainDrafts(active){
+  if(active===mainDraftSession)return;
+  if(mainDraftSession!==null){
+    mainDrafts.set(mainDraftSession,{chat:$('chatInput').value,mini:$('miniInput').value});
+  }
+  const previous=mainDrafts.get(active)||{chat:'',mini:''};
+  $('chatInput').value=previous.chat||'';
+  $('miniInput').value=previous.mini||'';
+  mainDraftSession=active;
+}
 function fillThreadSelect(id,sessions,active){
   const el=$(id);if(!el)return;
   const signature=(sessions||[]).map(s=>s.id+'|'+s.title+'|'+s.messages).join('\n');
@@ -625,7 +639,10 @@ function fillThreadSelect(id,sessions,active){
 }
 function openChatThread(id){
   if(!id)return;
-  try{if(!Lola.openSession(id))throw Error('conversation not found');tickImport();refreshSessions()}
+  try{
+    if(!Lola.openSession(id))throw Error('conversation not found');
+    syncMainDrafts(id);tickImport();refreshSessions();
+  }
   catch(e){$('statusLine').textContent='⚠ switch chat: '+e.message}
 }
 function miniNewChat(){doNewChat();toggleMini(true)}
@@ -648,12 +665,12 @@ function refreshSessions(){
     const rn=document.createElement('button');rn.textContent='✎';rn.title='Rename';
     rn.onclick=e=>{e.stopPropagation();const tt=prompt('Rename session:');if(tt!==null&&tt.trim())Lola.renameSession(s.id,tt.trim());refreshSessions()};
     const sh=document.createElement('button');sh.textContent='⇪';sh.title='Share';
-    sh.onclick=e=>{e.stopPropagation();Lola.openSession(s.id);Lola.shareChat();closeDrawer()};
+    sh.onclick=e=>{e.stopPropagation();if(Lola.openSession(s.id)){syncMainDrafts(s.id);Lola.shareChat();closeDrawer()}};
     const dl=document.createElement('button');dl.textContent='🗑';dl.title='Delete';
     dl.onclick=e=>{e.stopPropagation();if(confirm('Delete this chat?')){if(!Lola.deleteSession(s.id))alert('Cannot delete while a chat is responding.');refreshSessions();tickImport()}};
     acts.appendChild(bd);acts.appendChild(rn);acts.appendChild(sh);acts.appendChild(dl);
     d.appendChild(t);d.appendChild(acts);
-    d.onclick=()=>{Lola.openSession(s.id);goHome();tickImport()};
+    d.onclick=()=>{if(Lola.openSession(s.id)){syncMainDrafts(s.id);goHome();tickImport()}};
     root.appendChild(d);
   });
   const gp=$('globalProv');
@@ -671,7 +688,8 @@ function refreshSessions(){
 }
 function setGlobalProvider(id){try{Lola.providerEnabled(id)}catch(e){}}
 function bindSession(s){
-  Lola.openSession(s.id);
+  if(!Lola.openSession(s.id))return;
+  syncMainDrafts(s.id);
   let provs=[];try{provs=JSON.parse(Lola.providersJson()).providers}catch(e){}
   const names=['(follow active provider)'].concat(provs.map(p=>p.name||p.id));
   const pick=prompt('Model for this chat:\n\n'+names.map((n,i)=>i+'. '+n).join('\n')+'\n\nEnter number:', s.provider_id?'2':'1');
@@ -682,10 +700,14 @@ function bindSession(s){
   Lola.bindProviderForSession(pid||'');
   refreshSessions();
 }
-function doNewChat(){Lola.newChat('');agentMode=false;syncAgent();goHome();tickImport();refreshSessions()}
+function doNewChat(){
+  const sid=Lola.newChat('');
+  syncMainDrafts(sid);agentMode=false;syncAgent();goHome();tickImport();refreshSessions()
+}
 function workChat(workId){
   const sid=Lola.workChat(workId);
   if(!sid){alert('Work chat: no works found');return}
+  syncMainDrafts(sid);
   agentMode=true;syncAgent();
   goHome();tickImport();
   $('statusLine').textContent='📁 Work chat started — this session is bound to the work';
@@ -1104,9 +1126,18 @@ function miniSend(){
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
 /* ---------- AI assistant panel (separate session + provider) ---------- */
 let assLast='';
+const assistantDrafts=new Map();
+let assistantDraftSession=null;
+function syncAssistantDraft(active){
+  if(active===assistantDraftSession)return;
+  if(assistantDraftSession!==null)assistantDrafts.set(assistantDraftSession,$('assInput').value);
+  $('assInput').value=assistantDrafts.get(active)||'';
+  assistantDraftSession=active;
+}
 function refreshAssThreads(){
   let j;try{j=JSON.parse(Lola.assistantSessionsJson())}catch(e){return}
   fillThreadSelect('assThread',j.sessions||[],j.active_session);
+  syncAssistantDraft(j.active_session);
   return j;
 }
 function assNewChat(){
@@ -1182,7 +1213,7 @@ $('assInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefaul
 /* ---------- main poll ---------- */
 function tick(){
   const j=tickImport();
-  if(j)renderMsgs(j);
+  if(j){syncMainDrafts(j.active_session);renderMsgs(j)}
   refreshEnvelope();
   if($('sheet-models').classList.contains('on'))refreshModels();
   if($('sheet-plugins').classList.contains('on'))refreshProviders();
