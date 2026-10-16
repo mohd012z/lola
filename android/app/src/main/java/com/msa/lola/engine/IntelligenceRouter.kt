@@ -62,7 +62,7 @@ class IntelligenceRouter(
             } catch (e: java.util.concurrent.CancellationException) {
                 throw e
             } catch (e: ProviderFailure) {
-                recovery.failure(adviser.id, e.kind)
+                recovery.failure(adviser.id, e.kind, (e as? RateLimited)?.retryAfterMs)
                 return first.copy(
                     evidenceState = "SINGLE_SOURCE",
                     provenance = listOf(first.provider),
@@ -115,7 +115,7 @@ class IntelligenceRouter(
             } catch (e: java.util.concurrent.CancellationException) {
                 throw e
             } catch (e: ProviderFailure) {
-                recovery.failure(c.id, e.kind)
+                recovery.failure(c.id, e.kind, (e as? RateLimited)?.retryAfterMs)
                 last = e
             } catch (e: Throwable) {
                 last = classifyProviderFailure(e)
