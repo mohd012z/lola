@@ -74,6 +74,9 @@ class LolaRuntimeController(
 ) {
     val controllerId: String = UUID.randomUUID().toString().take(8)
     private val taskMonitor = TaskExecutionMonitor(now)
+    private val recovery = com.msa.lola.engine.ProviderRecoveryPolicy(now)
+
+    fun providerCooldownMs(id: String): Long = recovery.cooldownRemainingMs(id)
 
     /** Sanitized task metadata for a compact diagnostic screen. */
     fun taskEvents(taskId: String? = null): List<TaskEvent> = taskMonitor.events(taskId)
@@ -100,7 +103,7 @@ class LolaRuntimeController(
     private val sessions = mutableListOf<InferenceSession>()
 
     private val router: IntelligenceRouter
-        get() = IntelligenceRouter(local, external)
+        get() = IntelligenceRouter(local, external, recovery = recovery)
 
     /**
      * P19C injection seam: atomically replace the registered cloud providers.
@@ -109,6 +112,7 @@ class LolaRuntimeController(
      */
     fun registerProviders(providers: List<AIProvider>) {
         external = providers.filter { it.id.isNotBlank() }
+        recovery.reset() // New credentials/configuration allow a new attempt.
     }
 
     val registeredProviders: List<String>
