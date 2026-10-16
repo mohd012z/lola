@@ -625,11 +625,11 @@ class MainActivity : AppCompatActivity() {
 
     @Synchronized
     private fun runChat(text: String, useAgent: Boolean): Boolean {
-        // The WebView JavaScript bridge runs off the UI thread: guard check
-        // and reservation together so a second tap cannot silently vanish.
-        if (chatPending || ChatOverlayService.isChatBusy()) return false
+        // Both the WebView and overlay append to the same persisted chat log.
+        // Reserve the process-wide gate BEFORE launching a worker.
+        if (chatPending) return false
         val msg = text.trim()
-        if (msg.isEmpty()) return false
+        if (msg.isEmpty() || !ChatSurfaceGate.tryAcquire()) return false
         val sid = ensureSession()
         chatPending = true
         chatError = null
@@ -686,6 +686,7 @@ class MainActivity : AppCompatActivity() {
             }
           } finally {
             chatPending = false
+            ChatSurfaceGate.release()
           }
         }.start()
         return true
