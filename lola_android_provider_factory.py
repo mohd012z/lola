@@ -46,6 +46,7 @@ def run_android_provider_factory_smoke(root: Path | None = None) -> dict:
     ks = _read(main / "security/AndroidKeyStoreKeyProvider.kt")
     adapter = _read(main / "brain/EngineProviderAdapter.kt")
     settings = _read(main / "settings/LolaProviderSettingsScreen.kt")
+    hub = _read(main / "settings/LolaSettingsHubScreen.kt")
     chat = _read(main / "chat/LolaLiveChatScreen.kt")
     probe = _read(main / "cloud/ProviderProbe.kt")
     factory_t = _read(test / "cloud/ProviderFactoryTest.kt")
@@ -91,13 +92,34 @@ def run_android_provider_factory_smoke(root: Path | None = None) -> dict:
     # 6. settings screen — masked token + test connection
     checks.append(("settings_masked_token",
                    "PasswordVisualTransformation" in settings and "secrets.put(" in settings))
-    checks.append(("settings_test_connection", "ProviderProbe" in settings and "Test connection" in settings))
+    checks.append(("settings_test_connection",
+                   "ProviderProbe" in settings and "Test connection" in settings
+                   # Recheck #5 ("still the same"): a blank form field must test
+                   # the SAVED token (SecretStore), not fail as "Not injectable".
+                   and "secrets.get(id)" in settings and "token.ifBlank" in settings))
+    # Recheck #5 (Anam screenshot: NetworkOnMainThreadException on Test
+    # connection): the probe must run its network round-trip OFF the calling
+    # (main) thread. The settings button launches on the main thread, so the
+    # withContext is pinned INSIDE ProviderProbe (self-contained), and a JVM
+    # test proves generate() ran on a different thread.
+    probe_t = _read(test / "cloud/ProviderProbeTest.kt")
+    checks.append(("probe_network_off_main_thread",
+                   "withContext(Dispatchers.Default)" in probe
+                   and "import kotlinx.coroutines.Dispatchers" in probe))
+    checks.append(("probe_off_thread_jvm_test",
+                   "class ProviderProbeTest" in probe_t
+                   and "testRunsNetworkOffTheCallingThread" in probe_t
+                   and "p.generateThread != calling" in probe_t))
     checks.append(("settings_separate_stores",
                    "configRepo.save(" in settings and "secrets.delete(" in settings))
 
-    # 7. chat screen — settings entry point
+    # 7. chat screen — settings entry point. Recheck #4 (UI declutter): the
+    #    Provider button moved out of the chat header into the Settings hub;
+    #    the provider screen is still opened FROM the chat screen (now via
+    #    the hub), so pin the hub-routed flag instead of the old showSettings.
     checks.append(("chat_settings_entry",
-                   "LolaProviderSettingsScreen" in chat and "showSettings" in chat))
+                   "LolaProviderSettingsScreen" in chat and "showProvidersFromHub" in chat
+                   and "onManageProviders" in hub))
 
     # 8. JVM tests exist (executed in the Android APK job — no local SDK)
     checks.append(("jvm_tests_factory_transport",

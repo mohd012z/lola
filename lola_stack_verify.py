@@ -73,6 +73,12 @@ _MODULES = (
     "lola_android_claim_hybrid_validation",
     "lola_android_adversarial_suite",
     "lola_android_chat_attachments",
+    "lola_android_document_ocr",
+    "lola_android_chat_history",
+    "lola_android_chatgpt_api",
+    "lola_android_aigentic_ui",
+    "lola_android_v2_shell",
+    "lola_android_offline_deepdive",
     "lola_decisive_experiment",
 )
 
@@ -387,6 +393,54 @@ def _privacy_classifier_ok() -> bool:
         return False
 
 
+def _android_document_ocr_ok() -> bool:
+    try:
+        from lola_android_document_ocr import run_android_document_ocr_smoke
+        return bool(run_android_document_ocr_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _android_chat_history_ok() -> bool:
+    try:
+        from lola_android_chat_history import run_android_chat_history_smoke
+        return bool(run_android_chat_history_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _android_chatgpt_api_ok() -> bool:
+    try:
+        from lola_android_chatgpt_api import run_android_chatgpt_api_smoke
+        return bool(run_android_chatgpt_api_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _android_aigentic_ui_ok() -> bool:
+    try:
+        from lola_android_aigentic_ui import run_android_aigentic_ui_smoke
+        return bool(run_android_aigentic_ui_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _android_v2_shell_ok() -> bool:
+    try:
+        from lola_android_v2_shell import run_android_v2_shell_smoke
+        return bool(run_android_v2_shell_smoke()["passed"])
+    except Exception:
+        return False
+
+
+def _android_offline_deepdive_ok() -> bool:
+    try:
+        from lola_android_offline_deepdive import run_android_offline_deepdive_smoke
+        return bool(run_android_offline_deepdive_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _lifecycle_cancellation_ok() -> bool:
     try:
         from lola_android_lifecycle_cancellation import run_android_lifecycle_cancellation_smoke
@@ -467,6 +521,12 @@ def verify_merged_stack() -> dict:
         "android_agent_ui": _android_agent_ui_ok(),
         "android_provider_state": _android_provider_state_ok(),
         "privacy_classifier": _privacy_classifier_ok(),
+        "android_document_ocr": _android_document_ocr_ok(),
+        "android_chat_history": _android_chat_history_ok(),
+        "android_chatgpt_api": _android_chatgpt_api_ok(),
+        "android_aigentic_ui": _android_aigentic_ui_ok(),
+        "android_v2_shell": _android_v2_shell_ok(),
+        "android_offline_deepdive": _android_offline_deepdive_ok(),
         "lifecycle_cancellation": _lifecycle_cancellation_ok(),
         "cee_integration": _cee_integration_ok(),
         "claim_hybrid_validation": _claim_hybrid_validation_ok(),

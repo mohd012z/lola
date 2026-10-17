@@ -15,7 +15,7 @@ class GgufLocalEngineTest {
             this.config = config
             return loaded
         }
-        override fun generate(prompt: String, maxNewTokens: Int): String {
+        override fun generate(prompt: String, maxNewTokens: Int, system: String): String {
             check(loaded)
             generatedBudget = maxNewTokens
             return "local:$prompt"
@@ -36,7 +36,7 @@ class GgufLocalEngineTest {
         assertEquals("local:hello", result.text)
         assertEquals("local-gguf", result.provider)
         assertTrue(result.local)
-        assertEquals(128, native.generatedBudget)
+        assertEquals(512, native.generatedBudget)
     }
 
     @Test fun governorReloadsRuntimeWithReducedBudgets() = runTest {

@@ -23,10 +23,13 @@ import com.msa.lola.engine.UrlConnectionTransport
  * The token is passed by value for this request's lifetime only — it is not
  * stored by the factory (see architecture §3.2).
  */
-class ProviderFactory(
+// open: ProviderProbeTest subclasses this to inject a fake provider and
+// verify the probe's thread behaviour without a real network.
+open class ProviderFactory(
     private val transport: ProviderTransport = UrlConnectionTransport(),
 ) {
-    fun create(config: ProviderConfig, token: String): AIProvider? {
+    // open (with the class): see above.
+    open fun create(config: ProviderConfig, token: String): AIProvider? {
         if (!config.enabled) return null
         if (token.isBlank()) return null
         // HTTPS is required for credential-bearing traffic (ExternalProviderConfig enforces it too).

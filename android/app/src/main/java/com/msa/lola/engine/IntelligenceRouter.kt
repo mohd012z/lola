@@ -3,7 +3,7 @@ package com.msa.lola.engine
 import com.msa.lola.privacy.PrivacyClassifier
 import com.msa.lola.privacy.PrivacySensitivity
 
-enum class RoutingMode { LOCAL_ONLY, AUTO, HYBRID }
+enum class RoutingMode { LOCAL_ONLY, AUTO, HYBRID, CLOUD }
 
 /**
  * P43 — state-aware router (thread P19D).
@@ -45,6 +45,40 @@ class IntelligenceRouter(
     suspend fun generate(request: GenerateRequest, mode: RoutingMode, cancellation: Cancellation = Cancellation.NONE): GenerateResult {
         val localHealth = local.health()
         val candidates = pickExternal()
+
+        // CLOUD (ChatGPT-API slice): the user EXPLICITLY chose cloud — it
+        // answers first (priority order), local is the FALLBACK, never the
+        // default. On cloud failure: if local is ready, answer locally with an
+        // honest "cloud down → local" marker (never silent — needsRecheck +
+        // provenance carry the truth); if local is down too, the typed error.
+        // No privacy gate here: picking CLOUD IS the consent to upload.
+        if (mode == RoutingMode.CLOUD) {
+            if (candidates.isNotEmpty()) {
+                var last: ProviderFailure? = null
+                for (c in candidates) {
+                    try {
+                        return c.generate(request, cancellation)
+                    } catch (e: Cancelled) {
+                        throw e // P45: a Stop is not a provider to fail over
+                    } catch (e: ProviderFailure) {
+                        last = e
+                    } catch (e: Throwable) {
+                        last = classifyProviderFailure(e)
+                    }
+                }
+                if (localHealth.ready) {
+                    val local = local.generate(request, cancellation)
+                    return local.copy(
+                        evidenceState = "SINGLE_SOURCE",
+                        provenance = listOf(local.provider),
+                        needsRecheck = true,
+                        text = "[cloud down → answered on-device]\n" + local.text,
+                    )
+                }
+                throw last ?: NoProviderAvailable("Cloud providers could not answer (and local is down)")
+            }
+            throw NoProviderAvailable("Cloud mode: no provider configured — set a key in Provider")
+        }
 
         if (localHealth.ready) {
             val first = local.generate(request, cancellation)

@@ -36,8 +36,65 @@ data class AgentInfo(
  * never fabricates a provider result. Until the full Python cognitive runtime
  * is ported/served to Android, generated provider text is explicitly marked
  * UNVERIFIED and is not presented as evidence.
+ *
+ * Conversation: the bridge now keeps a [history] of completed turns (the
+ * on-screen chat log) and persists it through [historyStore] (DataStore) so a
+ * relaunch RESUMES the conversation — Anam's "chat history persistence with
+ * callback/resume". A new chat = clear history + reset the store. History is
+ * LOCAL_ONLY (prompts + answer text + public labels; never a token).
  */
 class LolaChatBridge(private val controller: LolaRuntimeController) {
+
+    /** The on-screen conversation (newest last). Restored on resume. */
+    var history: List<StoredTurn> = emptyList()
+        private set
+
+    /** Persisted across relaunch (DataStore). Null = in-memory only (JVM tests). */
+    var historyStore: ChatHistoryStore? = null
+
+    /**
+     * The surface this bridge instance drives — the history it owns.
+     * Independence (Anam: "chat/work chat/ai assistant/chat bubble must have
+     * independency chat history"): every load/save/clear is keyed by this
+     * surface id, and [recordTurn] STAMPS it onto the turn, so a bridge can
+     * never leak a turn into another surface's history.
+     */
+    var surface: String = ChatSurface.CHAT.id
+
+    /**
+     * Multi-agent (Anam: "add multi agents/chat, can create 10 agents ...
+     * select the capability professional type"): the roster store + the
+     * currently selected agent. null = no agent → the prompt is sent
+     * BYTE-IDENTICAL (agentPersonaPrompt). The screen owns the resolved
+     * profile (roster is DataStore-backed, loaded as screen state).
+     */
+    var agentStore: AgentProfileStore? = null
+    var selectedAgent: AgentProfile? = null
+
+    /**
+     * Resume: load THIS surface's stored conversation into [history] and
+     * report whether there was anything to restore. Idempotent; safe to call
+     * on every launch.
+     */
+    suspend fun resume(): Boolean {
+        val store = historyStore ?: return false
+        val saved = store.load(surface)
+        history = saved
+        return saved.isNotEmpty()
+    }
+
+    /** New chat: clear THIS surface's log + persisted store (other surfaces untouched). */
+    suspend fun newChat() {
+        history = emptyList()
+        historyStore?.clear(surface)
+    }
+
+    /** Record a completed (or failed/stopped) turn + persist it (surface-stamped). */
+    suspend fun recordTurn(turn: StoredTurn) {
+        val stamped = turn.copy(surface = surface, agent = selectedAgent?.let { "${it.name} (${it.capability.label})" } ?: "")
+        history = history + stamped
+        historyStore?.save(surface, history)
+    }
 
     /**
      * Phase A: live agent progress (round N / tool call / tool result). The
@@ -51,7 +108,9 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a message.")
         return try {
-            val answer = controller.submit(clean, mode)
+            // Multi-agent: the selected professional persona is prepended
+            // HERE (null agent => byte-identical pre-multi-agent prompt).
+            val answer = controller.submit(agentPersonaPrompt(selectedAgent, clean), mode)
             val result = answer.result
             ChatBridgeState.Ready(
                 response = LolaResponseV1(
@@ -94,7 +153,7 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
         if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a message.")
         return try {
             val answer = withContext(Dispatchers.Default) {
-                controller.submitAgent(clean) { event ->
+                controller.submitAgent(agentPersonaPrompt(selectedAgent, clean)) { event ->
                     // Hop to main before touching UI state (the agent run fires
                     // these from the Default dispatcher). Only when a UI
                     // callback is wired — a null callback keeps the run

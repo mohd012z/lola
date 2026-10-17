@@ -101,7 +101,7 @@ def run_android_chat_attachments_smoke(root: Path | None = None) -> dict:
     checks.append(("chat_saf_picker",
                    'OpenDocument(),' in chat))
     checks.append(("chat_offline_read_on_pick",
-                   "OfflineDocumentReader(AndroidPdfDocumentText())" in chat))
+                   "OfflineDocumentReader(AndroidPdfDocumentText(" in chat))
     checks.append(("chat_chip_and_status",
                    "var pendingDoc by remember" in chat and "var docStatus by remember" in chat
                    and 'Text("remove")' in chat))

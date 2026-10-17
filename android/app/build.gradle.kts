@@ -63,6 +63,11 @@ dependencies {
     // (LOCAL_ONLY — no network; scanned pages report OcrNeeded, not a crash).
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
+    // On-device OCR for scanned images / scanned-PDF pages (LOCAL_ONLY: the
+    // bundled ML Kit variant ships the OCR model inside the APK assets — no
+    // Google Play services, no network). See chat/DocumentOcr.kt.
+    implementation("com.google.mlkit:text-recognition:16.0.0")
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.json:json:20240303")

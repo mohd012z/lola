@@ -407,6 +407,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the chat-attachments + offline-document-reading gate. Source-level gate over the answer to 'how does the offline AI read/OCR documents from the import folder': cloud/CloudProviderPresets (Minda team endpoint first, then OpenAI/ChatGPT and Groq as one-tap PREFILLS — Save stays explicit, the OpenAI literals live in the presets file not the settings screen) + chat/DocumentReader (sealed Text/OcrNeeded/Unreadable result, format dispatch, on-device pdfbox-android PDF text-layer seam, imports-folder copy, prompt composition truncated to a 12k-char context budget with an explicit ellipsis marker — scanned PDFs and images honestly report OcrNeeded as the next slice, they never crash) + LolaLiveChatScreen (the attach button -> SAF OpenDocument picker -> off-device read on pick -> chip + status -> submitted into the prompt, cleared after send) + the pdfbox-android gradle dependency. JVM falsification tests (DocumentReaderTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-document-ocr-smoke",
+        action="store_true",
+        help="Run the on-device OCR for scanned documents gate. Source-level gate over the 'how does the offline AI READ SCANNED documents' slice (continuation of #221): chat/DocumentOcr (the DocumentOcr seam — read(File) + read(Bitmap) — and the PdfPageRenderer seam, plus the on-device implementations AndroidMlKitDocumentOcr [Google ML Kit text recognition, the BUNDLED no-Play-services variant so the OCR model ships in the APK assets = fully offline] and AndroidPdfPageRenderer [pdfbox PDFRenderer.renderImage]) + chat/DocumentReader (OfflineDocumentReader gains the optional ocr + pdfRenderer seams; scanned images and scanned-PDF pages now route through on-device OCR; the honest OcrNeeded reasons — image_ocr_not_yet_built / pdf_ocr_renderer_unavailable / ocr_no_text_found — are preserved when no engine is supplied so #221's behaviour is unchanged; a scanned PDF accumulates page text up to the 12k context budget) + LolaLiveChatScreen (the reader is constructed with the on-device OCR engine) + the com.google.mlkit:text-recognition gradle dependency. JVM falsification tests (DocumentOcrTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--android-chat-history-smoke",
+        action="store_true",
+        help="Run the chat-history + UI-recheck gate. Source-level gate over the fix for 'recheck all button and function, the ui is different from previous': a persisted, resumable conversation (chat/ChatHistory StoredTurn + DataStore ChatHistoryStore — LOCAL_ONLY, never a token) wired into chat/LolaChatBridge (recordTurn accumulates + persists; resume restores on relaunch; newChat clears log + store), a conversation-bubble chat screen (chat/ConversationView Q&A pairs, honest STOPPED/ERROR turns, agent provenance, functional follow-up chips that prefill the composer instead of dead no-op buttons), ALWAYS-visible attach status (the old screen hid failures that never created a chip), A-/A+ font scaling, and the provider settings 'Configured providers' list (see/Load/Delete — before, only the form's id could be removed), SURFACE INDEPENDENCE (chat/work_chat/assistant/bubble each own a chat.turns.<surface> history, bridge stamps every turn), MULTI-AGENT (10 professional AgentCapability types, AgentProfileStore MAX_AGENTS=10 with honest NameTaken/AtCapacity, pure agentPersonaPrompt, persona at submit in both bridge paths, per-answer agent label) and OFFLINE MODEL DOWNLOAD (curated https ModelCatalog, ModelTransport seam, P45-cancellable downloader, ModelDialog with live progress + Cancel). JVM tests (ChatHistoryTest, LolaChatBridgeHistoryTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--android-chatgpt-api-smoke",
+        action="store_true",
+        help="Run the ChatGPT-API (primary cloud) gate. Source-level gate for Anam's 'please add chatgpt api': the OpenAI/ChatGPT preset + transport already existed, but a saved key was decorative while a GGUF was loaded (AUTO is local-first) and provider order was alphabetical DataStore key order. Adds: a CLOUD routing mode (explicit cloud-first, honest marked local fallback, typed no-provider error, no privacy gate — the choice IS the consent), explicit ProviderConfig.priority (lower = first, default 100, tie-broken by id) with priority-ordered enabledConfigs(), preset priorities (team=1, openai=2, groq=3), a settings Priority field + 'p<n>' on configured rows, and a scrollable preset row. JVM tests (IntelligenceRouterTest cloud*, ProviderConfigRepositoryTest priority_*) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--android-aigentic-ui-smoke",
+        action="store_true",
+        help="Run the LOLA Aigentic UI gate. Source-level gate for Anam's 'use lola aigentic ui and combine in lola' + screenshot fixes: the old WebView app's dark-navy identity (commit 1b640d8, index.html palette) is now the NATIVE app's Material3 theme applied app-wide in MainActivity (LolaAigenticTheme); edge-to-edge window + statusBarsPadding() so content never overlaps the notification/status header; and the agent SELECTOR (pill chips from the persisted roster, 'no agent' = plain prompt) sits above the chat composer, wired to bridge.selectedAgent. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--android-v2-shell-smoke",
+        action="store_true",
+        help="Run the v2 shell + Works folder-import gate. Source-level gate for Anam's 'use lola aigentic ui (the LAYOUT)' + 'how to import any document in folder' + 'how to work offline/online': the old WebView app's fixed bottom nav (Chat/Works/Models/Plugins/Settings) is restored natively as the default screen; Works imports a SAF folder and reads every supported document off-device (PDF + on-device OCR + images + office); the corpus feeds the chat so a question answers about the imported folder (no corpus => byte-identical prompt). Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--android-offline-deepdive-smoke",
+        action="store_true",
+        help="Run the offline deep-dive gate. Source-level gate for Anam's 'offline still rubbish': (1) the CMake path bug that made every shipped liblola_llama.so a STUB (llama.cpp looked for at <repo>/third_party but provisioned at <repo>/android/third_party) — both paths now accepted + the APK reports its runtime state so a stub build WARNS instead of silently failing; (2) the 401 ggml-org catalog URLs dropped for a byte-verified allow-list; (3) the sampler repeat penalty + raised 4096-ctx/512-token budgets (128 cut thinking models mid-answer); (4) the model's chat template applied to (system, prompt) for instruct models. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -930,6 +960,60 @@ def main() -> int:
         from lola_android_chat_attachments import run_android_chat_attachments_smoke
 
         result = run_android_chat_attachments_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_document_ocr_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-document-ocr-smoke must run without target inputs.")
+        from lola_android_document_ocr import run_android_document_ocr_smoke
+
+        result = run_android_document_ocr_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_chat_history_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-chat-history-smoke must run without target inputs.")
+        from lola_android_chat_history import run_android_chat_history_smoke
+
+        result = run_android_chat_history_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_chatgpt_api_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-chatgpt-api-smoke must run without target inputs.")
+        from lola_android_chatgpt_api import run_android_chatgpt_api_smoke
+
+        result = run_android_chatgpt_api_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_aigentic_ui_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-aigentic-ui-smoke must run without target inputs.")
+        from lola_android_aigentic_ui import run_android_aigentic_ui_smoke
+
+        result = run_android_aigentic_ui_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_v2_shell_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-v2-shell-smoke must run without target inputs.")
+        from lola_android_v2_shell import run_android_v2_shell_smoke
+
+        result = run_android_v2_shell_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_offline_deepdive_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-offline-deepdive-smoke must run without target inputs.")
+        from lola_android_offline_deepdive import run_android_offline_deepdive_smoke
+
+        result = run_android_offline_deepdive_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

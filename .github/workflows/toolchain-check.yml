@@ -77,6 +77,12 @@ on:
       - "lola_android_claim_hybrid_validation.py"
       - "lola_android_adversarial_suite.py"
       - "lola_android_chat_attachments.py"
+      - "lola_android_document_ocr.py"
+      - "lola_android_chat_history.py"
+      - "lola_android_chatgpt_api.py"
+      - "lola_android_aigentic_ui.py"
+      - "lola_android_v2_shell.py"
+      - "lola_android_offline_deepdive.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -166,6 +172,12 @@ on:
       - "lola_android_claim_hybrid_validation.py"
       - "lola_android_adversarial_suite.py"
       - "lola_android_chat_attachments.py"
+      - "lola_android_document_ocr.py"
+      - "lola_android_chat_history.py"
+      - "lola_android_chatgpt_api.py"
+      - "lola_android_aigentic_ui.py"
+      - "lola_android_v2_shell.py"
+      - "lola_android_offline_deepdive.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -280,6 +292,12 @@ jobs:
             lola_android_claim_hybrid_validation.py \
             lola_android_adversarial_suite.py \
             lola_android_chat_attachments.py \
+            lola_android_document_ocr.py \
+            lola_android_chat_history.py \
+            lola_android_chatgpt_api.py \
+            lola_android_aigentic_ui.py \
+            lola_android_v2_shell.py \
+            lola_android_offline_deepdive.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -372,6 +390,18 @@ jobs:
         run: python lola.py --android-adversarial-suite-smoke
       - name: "Chat attachments + offline document reading gate (attach -> SAF picker -> off-device read -> prompt; Minda/OpenAI/ChatGPT/Groq presets; scanned PDF + images report OcrNeeded as the next slice)"
         run: python lola.py --android-chat-attachments-smoke
+      - name: "On-device OCR for scanned documents gate (ML Kit bundled no-Play-services: scanned images + scanned-PDF pages -> real text, off the main thread, OcrNeeded when no engine/no text)"
+        run: python lola.py --android-document-ocr-smoke
+      - name: "Chat history + UI recheck gate (persisted/resumable Q&A conversation + new chat; attach status always visible; functional follow-ups; A-/A+ font size; configured-provider list see/Load/Delete)"
+        run: python lola.py --android-chat-history-smoke
+      - name: "ChatGPT API primary gate (CLOUD routing mode: explicit cloud-first with honest marked local fallback + typed no-provider error; ProviderConfig.priority with priority-ordered enabledConfigs; preset priorities team-first; settings Priority field; scrollable preset row)"
+        run: python lola.py --android-chatgpt-api-smoke
+      - name: "LOLA Aigentic UI gate (dark-navy Aigentic identity as the app-wide native theme; edge-to-edge + statusBarsPadding so content never overlaps the notification header; agent selector above the composer)"
+        run: python lola.py --android-aigentic-ui-smoke
+      - name: "v2 shell + Works folder-import gate (bottom-nav Chat/Works/Models/Plugins/Settings; Works imports a SAF folder and reads every document off-device; corpus feeds the chat)"
+        run: python lola.py --android-v2-shell-smoke
+      - name: "offline deep-dive gate (real llama.cpp in the APK via the fixed CMake path; stub runtime WARNS in the Models UI; 401 catalog URLs dropped; repeat penalty + 4096/512 budgets; chat template applied)"
+        run: python lola.py --android-offline-deepdive-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test

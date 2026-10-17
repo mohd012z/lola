@@ -23,6 +23,12 @@ data class CloudProviderPreset(
     val baseUrl: String,
     val model: String,
     val hint: String,
+    /**
+     * Default cloud priority the preset offers (lower = tried first). The
+     * user can change it in the form before Save — this is just the prefill,
+     * same discipline as baseUrl/model (a preset never implies a decision).
+     */
+    val priority: Int,
 )
 
 object CloudProviderPresets {
@@ -33,6 +39,7 @@ object CloudProviderPresets {
         baseUrl = MindaProviderDefaults.BASE_URL,
         model = MindaProviderDefaults.MODEL,
         hint = "Team self-hosted Qwen 27B — token from the Cyberaman endpoint.",
+        priority = 1,
     )
     /** OpenAI (ChatGPT) — the user asked for the ChatGPT API explicitly. */
     val OPENAI = CloudProviderPreset(
@@ -41,6 +48,7 @@ object CloudProviderPresets {
         baseUrl = "https://api.openai.com/v1",
         model = "gpt-4o-mini",
         hint = "OpenAI API key. Cloud only — offline use always falls back to the on-device GGUF engine.",
+        priority = 2,
     )
     /** Groq — fast/cheap OpenAI-compatible, useful for the agent tool loop. */
     val GROQ = CloudProviderPreset(
@@ -49,6 +57,7 @@ object CloudProviderPresets {
         baseUrl = "https://api.groq.com/openai/v1",
         model = "llama-3.3-70b-versatile",
         hint = "Groq API key (OpenAI-compatible). High-throughput cloud for planning; execution stays on-device.",
+        priority = 3,
     )
 
     /** Order is display order: team endpoint first. */
