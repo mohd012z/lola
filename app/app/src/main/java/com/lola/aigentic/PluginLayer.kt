@@ -91,8 +91,15 @@ class ProviderStore(private val dir: File) {
             }
             """.trimIndent()
         )
-        runCatching { f.setReadable(false, false); f.setWritable(false, false) }
-        f.setReadable(true, false); f.setWritable(true, false)
+        // Limit access to the app's file owner. The second argument means
+        // ownerOnly=true; false would grant access to other filesystem users.
+        // Android app-private storage provides a separate sandbox boundary.
+        runCatching {
+            f.setReadable(false, false)
+            f.setWritable(false, false)
+            f.setReadable(true, true)
+            f.setWritable(true, true)
+        }
         return p
     }
 
