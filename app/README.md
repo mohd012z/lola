@@ -92,6 +92,31 @@ any app-local data you want to preserve.
 - Never commit, paste into an issue, or place an API key into a build workflow.
   Keep API use opt-in and inspect the provider settings before sending prompts.
 
+## Connect OpenAI while keeping GitHub spending off
+
+1. Open **LOLA Aigentic → ☰ → Plugins (providers)**.
+2. Select **OpenAI (ChatGPT API)**. The preset provides the correct host root
+   `https://api.openai.com` and model `gpt-4o-mini`.
+3. Enter your **OpenAI Platform API key** locally on the device. Do not put the
+   key into GitHub secrets, source code, commit messages, or this README.
+4. **Save provider**. The OpenAI preset is intentionally **disabled** on first
+   creation: you must tap **Enable** in Plugins to allow new API requests.
+5. When you no longer want LOLA to initiate cloud requests, tap **Disable**.
+   New chat/agent/mini-chat requests bound to that disabled provider fall back
+   to labeled local L0 status, rather than sending to another paid provider.
+   Already-running network calls can still complete.
+
+**Billing separation:** GitHub Actions spending can remain disabled.
+This does not grant OpenAI API credits: API model requests still require
+available credits or paid API billing. A ChatGPT subscription alone is not
+the same as OpenAI Platform API billing.
+
+**Offline limitation:** The `app/` Aigentic APK currently cannot execute
+imported GGUF weights on-device. Disabling cloud providers only gives the
+limited deterministic L0 fallback, not fully offline LLM chat. Real local
+inference is implemented in the separate `android/` module or can be
+provided by a user-configured local model server.
+
 ## Install on the phone
 
 ```
