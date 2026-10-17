@@ -621,10 +621,12 @@ class MainActivity : AppCompatActivity() {
         chatError = null
         lastChat = System.currentTimeMillis()
         Thread {
-            val bound = chatSessions.get(sid)?.providerId
-                ?.takeIf { it != null && it.isNotBlank() }
-                ?.takeIf { pid -> providerStore.get(pid) != null }
-            val provider = bound?.let { providerStore.get(it) } ?: providerStore.active
+            // An explicitly bound, now-disabled provider MUST NOT be used or
+            // silently replaced with another billable endpoint.
+            val provider = ProviderRoutingPolicy.resolve(
+                providerStore.list(),
+                chatSessions.get(sid)?.providerId,
+            )
             val history = chatSessions.load(sid).takeLast(31)
             chatSessions.append(sid, ChatMessage("user", msg))
             var reply: String
@@ -1049,7 +1051,10 @@ class MainActivity : AppCompatActivity() {
             val msg = text.trim()
             if (msg.isEmpty() || assistantPending) return
             val sid = assistantEnsure()
-            val provider = assistantProviders.list().firstOrNull { it.enabled }
+            val provider = ProviderRoutingPolicy.resolve(
+                assistantProviders.list(),
+                assistantSessions.get(sid)?.providerId,
+            )
             assistantPending = true
             assistantError = null
             assistantSessions.append(sid, ChatMessage("user", msg))
@@ -1082,11 +1087,9 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantEnsure()
             val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
             assistantSessions.bindProvider(sid, id)
-            if (id != null) {
-                assistantProviders.list().filter { it.enabled }.forEach { p ->
-                    if (p.id != id) assistantProviders.save(p.copy(enabled = false))
-                }
-            }
+            // Binding a provider in this panel must not toggle its global
+            // enabled state. Enable/Disable in Plugins is the only consent
+            // control for starting new cloud requests.
         }
 
         @android.webkit.JavascriptInterface
