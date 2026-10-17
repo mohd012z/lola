@@ -117,6 +117,21 @@ fun LolaLiveChatScreen(
         LolaProviderSettingsScreen(configRepo, secrets, factory) { showSettings = false }
         return
     }
+    // Multi-agent: the manager screen (create up to 10, pick professional
+    // type, select for this chat).
+    var showAgents by remember { mutableStateOf(false) }
+    if (showAgents) {
+        LolaAgentsScreen(
+            store = bridge.agentStore!!,
+            currentAgent = bridge.selectedAgent,
+            onSelect = { agent ->
+                bridge.selectedAgent = agent
+                showAgents = false
+            },
+            onBack = { showAgents = false },
+        )
+        return
+    }
     var prompt by remember { mutableStateOf("") }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var stopRequested by remember { mutableStateOf(false) }
@@ -213,6 +228,8 @@ fun LolaLiveChatScreen(
                     // Font size (editable parameter) — scales the conversation.
                     TextButton(onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) }) { Text("A−") }
                     TextButton(onClick = { textScale = (textScale + 0.1f).coerceAtMost(1.5f) }) { Text("A+") }
+                    // Multi-agent: create/select the professional agent for this chat.
+                    TextButton(onClick = { showAgents = true }) { Text("Agents") }
                     // New chat: clear the on-screen log AND the persisted store.
                     TextButton(onClick = { scope.launch { bridge.newChat() } }) { Text("New chat") }
                     TextButton(onClick = { showSettings = true }) { Text("Provider") }
@@ -239,6 +256,25 @@ fun LolaLiveChatScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
+            }
+
+            // Multi-agent: the selected professional agent (clear it to go back
+            // to the plain prompt — byte-identical to no agent).
+            val sel = bridge.selectedAgent
+            if (sel != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        "agent: ${sel.name} (${sel.capability.label})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { bridge.selectedAgent = null }) { Text("clear") }
+                }
             }
 
             // The conversation: Q&A pairs, agent provenance, honest errors.

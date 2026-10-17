@@ -1,6 +1,6 @@
 package com.msa.lola.chat
 
-import com.msa.lola.engine.AIProvider
+import android.app.Application
 import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
@@ -19,10 +19,12 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Bridge conversation history — recordTurn accumulates the on-screen log and
- * persists it (when a store is wired); resume() restores it (the "relaunch
- * resume"); newChat() clears both. Proven through the REAL bridge + a fake
- * controller answer (zero AI, zero network).
+ * Bridge conversation history — recordTurn accumulates the on-screen log,
+ * STAMPS the surface onto each turn, and persists it (when a store is wired);
+ * resume() restores this surface only (the "relaunch resume"); newChat()
+ * clears this surface only. Proven through the REAL bridge + a fake
+ * controller answer (zero AI, zero network), including the SURFACE
+ * INDEPENDENCE invariant (two bridges on two surfaces never share history).
  */
 class LolaChatBridgeHistoryTest {
 
@@ -46,6 +48,9 @@ class LolaChatBridgeHistoryTest {
         assertEquals(2, bridge.history.size)
         assertEquals("q1", bridge.history[0].user)
         assertEquals("a2", bridge.history[1].text)
+        // every turn is stamped with the bridge's surface
+        assertEquals(ChatSurface.CHAT.id, bridge.history[0].surface)
+        assertEquals(ChatSurface.CHAT.id, bridge.history[1].surface)
     }
 
     @Test fun recordTurn_persists_when_a_store_is_wired() = runTest {
@@ -55,12 +60,39 @@ class LolaChatBridgeHistoryTest {
         bridge.recordTurn(StoredTurn(user = "q1", text = "a1", ts = 1L))
         assertEquals(1, store.saved.size)
         assertEquals("q1", store.saved.lastOrNull()!!.user)
-        // A fresh bridge with the same store RESUMES the conversation.
+        // A fresh bridge on the SAME surface RESUMES the conversation.
         val again = LolaChatBridge(LolaRuntimeController(FakeLocal()))
         again.historyStore = store
         assertTrue(again.resume())
         assertEquals(1, again.history.size)
         assertEquals("q1", again.history[0].user)
+    }
+
+    @Test fun independent_surfaces_never_share_history() = runTest {
+        val store = RecordingStore()
+        val chat = LolaChatBridge(LolaRuntimeController(FakeLocal()))
+        chat.historyStore = store
+        chat.surface = ChatSurface.CHAT.id
+        chat.recordTurn(StoredTurn(user = "chat question", text = "chat answer", ts = 1L))
+
+        val bubble = LolaChatBridge(LolaRuntimeController(FakeLocal()))
+        bubble.historyStore = store
+        bubble.surface = ChatSurface.BUBBLE.id
+        assertTrue("a fresh surface resumes empty", !bubble.resume())
+        bubble.recordTurn(StoredTurn(user = "bubble question", text = "bubble answer", ts = 2L))
+
+        // The store holds two separate per-surface histories.
+        assertEquals(1, store.saved.filter { it.surface == ChatSurface.CHAT.id }.size)
+        assertEquals(1, store.saved.filter { it.surface == ChatSurface.BUBBLE.id }.size)
+        // Bumping the bubble must not touch the chat's saved history.
+        bubble.recordTurn(StoredTurn(user = "bubble second", text = "bubble second", ts = 3L))
+        assertEquals(2, store.saved.filter { it.surface == ChatSurface.BUBBLE.id }.size)
+        assertEquals(1, store.saved.filter { it.surface == ChatSurface.CHAT.id }.size)
+        // ...and clearing the bubble must not touch the chat.
+        bubble.newChat()
+        assertTrue(bubble.history.isEmpty())
+        assertEquals(1, store.saved.filter { it.surface == ChatSurface.CHAT.id }.size)
+        assertTrue(store.saved.none { it.surface == ChatSurface.BUBBLE.id })
     }
 
     @Test fun resume_with_no_store_is_false_and_empty() = runTest {
@@ -97,11 +129,17 @@ class LolaChatBridgeHistoryTest {
     }
 
     /** In-memory store double with the same contract as ChatHistoryStore. */
-    private class RecordingStore : ChatHistoryStore(android.app.Application()) {
+    private class RecordingStore : ChatHistoryStore(Application()) {
         var saved: List<StoredTurn> = emptyList()
         var cleared = false
-        override suspend fun load(): List<StoredTurn> = saved
-        override suspend fun save(turns: List<StoredTurn>) { saved = turns }
-        override suspend fun clear() { cleared = true; saved = emptyList() }
+        override suspend fun load(surface: String): List<StoredTurn> =
+            saved.filter { it.surface == surface }
+        override suspend fun save(surface: String, turns: List<StoredTurn>) {
+            saved = saved.filter { it.surface != surface } + turns
+        }
+        override suspend fun clear(surface: String) {
+            cleared = true
+            saved = saved.filter { it.surface != surface }
+        }
     }
 }

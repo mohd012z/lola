@@ -4,6 +4,13 @@
 improve the UI and function" (2026-10-16). Continuation of the chat-attachment
 line (#221 → OCR #228): this slice fixes the chat screen's recheck findings.
 
+Two follow-ups folded in the same day (Anam, 2026-10-17):
+- **"chat/work chat/ai assistant/chat bubble must have independency chat
+  history"** → per-surface history (below, §Independence).
+- **"add multi agents/chat, can create 10 agents to identify their work - can
+  select the capability professional type"** → the multi-agent roster
+  (below, §Multi-agent).
+
 ## Recheck findings (each fixed)
 
 1. **No chat history — the screen was a single self-replacing answer card.**
@@ -68,6 +75,42 @@ line (#221 → OCR #228): this slice fixes the chat screen's recheck findings.
   (fills the form) and a **Delete** (removes config AND secret — the same
   two-store split the form writes).
 
+## Independence (per-surface history)
+
+`ChatSurface` names the four surfaces (`chat` / `work_chat` / `assistant` /
+`bubble`). The store keeps ONE DataStore JSON pref per surface
+(`chat.turns.<surface>`) — atomic whole-array writes; surfaces can never
+share or cross-read history. The bridge's `surface` (default CHAT) is the
+history it owns: `resume()` / `newChat()` act on exactly one surface, and
+`recordTurn` STAMPS the surface onto every turn (defence-in-depth: even a
+call site that forgets the stamp can't leak across surfaces). The main screen
+drives the `chat` surface; the work-chat tab, AI assistant tab, and mini-chat
+bubble (Anam's overlay direction) will each mount a bridge with their own
+surface id — the persistence layer is surface-ready now.
+
+## Multi-agent (10 agents, selectable professional type)
+
+- **`chat/AgentProfiles.kt`** (new): `AgentCapability` — 10 professional
+  types (Software Engineer, Data Analyst, Research Analyst, Writer/Editor,
+  Translator, Teacher, Product Manager, Customer Support, Creative Designer,
+  Generalist), each with a deterministic persona. `AgentProfile` (id + name +
+  capability). `AgentProfileStore` — DataStore-backed roster, `MAX_AGENTS =
+  10`, unique case-insensitive names, honest `NameTaken` / `AtCapacity` /
+  `InvalidName` results (never a silent drop), corrupt blob degrades to empty.
+  LOCAL_ONLY: names + capability ids only.
+- **Persona wrapping is PURE**: `agentPersonaPrompt(agent, base)` —
+  `agent == null` returns `base` BYTE-IDENTICAL (no agent = exactly the
+  pre-multi-agent behaviour); otherwise the professional persona is prepended.
+  The wrapper lives in the bridge at submit (both `submit` and `submitAgent`),
+  so the ENGINE sees the persona while the STORED history keeps the user's
+  clean prompt + an `agent = "Name (Capability)"` display label (the persona
+  itself is never persisted).
+- **UI**: top-bar **Agents** button → `LolaAgentsScreen` (name + capability
+  chips → Create; tap a row to SELECT for this chat; Delete; honest
+  at-capacity / name-taken feedback; 0/10 counter). The selected agent shows
+  under the model row with a **clear** (back to the plain prompt); every
+  answer bubble labels the agent that produced the work.
+
 ## Privacy invariants (unchanged)
 
 LOCAL_ONLY: history is DataStore on-device; the blob never carries a token
@@ -84,15 +127,16 @@ provider changes — this slice is UI + persistence only.
 ## Evidence
 
 - Gates: `chat_attachments` 22/22, `document_ocr` 21/21, **`chat_history`
-  25/25 (new)**, `agent_ui` 21/21 (after the `Tools the model called`
-  constant), `lifecycle_cancellation` 25/25, `minda_defaults` 11/11,
-  `provider_factory` 20/20, `tool_agent` 18/18 — all GREEN after the rewrite;
-  `py_compile` all `.py` OK; YAML OK; `lola_stack_verify.py` passes with the
-  new `android_chat_history` stage.
-- Full pytest: **1569 passed / 21 skipped** (1567 + 2 new gate-wrapper tests).
-- JVM: `ChatHistoryTest` (5: round-trip, empty, clear, corrupt-degrades,
-  token-absent) + `LolaChatBridgeHistoryTest` (5: accumulate, persist+resume,
-  no-store resume, newChat clears, failed-turn honesty) — in the APK job.
+  36/36** (history + independence + multi-agent), `agent_ui` 21/21,
+  `lifecycle_cancellation` 25/25, `minda_defaults` 11/11,
+  `provider_factory` 20/20 — all GREEN; `py_compile` all `.py` OK; YAML OK;
+  `lola_stack_verify.py` passes with the new `android_chat_history` stage.
+- Full pytest: **1569 passed / 21 skipped**.
+- JVM: `ChatHistoryTest` (6 incl. surface independence + token absence),
+  `LolaChatBridgeHistoryTest` (6 incl. independent surfaces never share),
+  `MultiAgentTest` (10: roster cap/unique/honest errors/relaunch/corrupt,
+  persona purity, engine-sees-persona-but-history-stays-clean) — in the APK
+  job.
 
 ## Registration
 

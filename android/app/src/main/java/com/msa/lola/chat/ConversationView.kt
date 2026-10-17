@@ -145,6 +145,11 @@ private fun TurnPair(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.weight(1f))
+                    // Multi-agent: which agent produced this answer (identifies the work).
+                    if (turn.agent.isNotBlank()) {
+                        Text(turn.agent, style = smallStyle,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
                     Text(turn.tsTime(), style = smallStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

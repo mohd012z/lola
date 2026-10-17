@@ -21,7 +21,25 @@ functional follow-up chips, and A−/A+ font scaling. The provider settings
 gains a "Configured providers" list (see / Load / Delete) — before, only the
 id typed into the form could be removed.
 
-Deterministic, stdlib, no Android, no network, 0 model calls (20 checks).
+SURFACE INDEPENDENCE (Anam, 2026-10-17: "chat/work chat/ai assistant/chat
+bubble must have independency chat history"): the store is keyed PER SURFACE
+(chatTurnsKey(surface) = chat.turns.<surface>), the ChatSurface enum names the
+four surfaces, and the bridge STAMPS its surface onto every recorded turn —
+two bridges on two surfaces can never share or cross-read history.
+
+MULTI-AGENT (Anam, 2026-10-17: "add multi agents/chat, can create 10 agents
+to identify their work - can select the capability professional type"):
+chat/AgentProfiles (AgentCapability — 10 professional types each with a
+deterministic persona; AgentProfile; AgentProfileStore — DataStore-backed,
+MAX_AGENTS=10 cap, unique case-insensitive names, honest
+NameTaken/AtCapacity/InvalidName) + the PURE persona wrapper
+(agentPersonaPrompt: null agent = byte-identical prompt) + the bridge
+(agentStore/selectedAgent, the persona is wrapped at submit in BOTH paths,
+recordTurn stamps the "Name (Capability)" label) + the UI (Agents button →
+LolaAgentsScreen create/select/delete; selected-agent indicator + clear; the
+answer bubble shows which agent produced the work).
+
+Deterministic, stdlib, no Android, no network, 0 model calls (36 checks).
 Usage: python3 lola_android_chat_history.py
 """
 from __future__ import annotations
@@ -41,6 +59,8 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
     test = base / "android/app/src/test/java/com/msa/lola"
 
     history = _read(main / "chat/ChatHistory.kt")
+    agents = _read(main / "chat/AgentProfiles.kt")
+    agents_ui = _read(main / "chat/LolaAgentsScreen.kt")
     bridge = _read(main / "chat/LolaChatBridge.kt")
     screen = _read(main / "chat/LolaLiveChatScreen.kt")
     view = _read(main / "chat/ConversationView.kt")
@@ -48,6 +68,7 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
     main_act = _read(main / "MainActivity.kt")
     hist_t = _read(test / "chat/ChatHistoryTest.kt")
     bridge_t = _read(test / "chat/LolaChatBridgeHistoryTest.kt")
+    ma_t = _read(test / "chat/MultiAgentTest.kt")
 
     checks: list[tuple[str, bool]] = []
 
@@ -57,16 +78,25 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
                    and "val user: String" in history
                    and "val via: String" in history and "val rounds: Int" in history
                    and "val evidence: String" in history and "val ts: Long" in history))
+    # Surface independence: the ChatSurface enum names the four surfaces.
+    checks.append(("history_surface_enum",
+                   "enum class ChatSurface" in history
+                   and 'CHAT("chat")' in history and 'WORK_CHAT("work_chat")' in history
+                   and 'ASSISTANT("assistant")' in history and 'BUBBLE("bubble")' in history))
+    # One DataStore key PER surface (the independence mechanism).
+    checks.append(("history_per_surface_key",
+                   "internal fun chatTurnsKey(surface: String)" in history
+                   and '"chat.turns.$surface"' in history
+                   and "open suspend fun load(surface: String)" in history
+                   and "open suspend fun save(surface: String, turns" in history
+                   and "open suspend fun clear(surface: String)" in history))
     checks.append(("history_local_only_no_token",
                    "LOCAL_ONLY" in history
                    and "fun toJson()" in history and "fromJson(o: JSONObject)" in history))
     checks.append(("history_store_datastore",
                    "class ChatHistoryStore" in history
-                   and "preferencesDataStore" in history
-                   and "open suspend fun load()" in history
-                   and "open suspend fun save(" in history
-                   and "open suspend fun clear()" in history
-                   and "CHAT_TURNS_KEY" in history))
+                   and "preferencesDataStore(name = \"chat_history\")" in history
+                   and "stringPreferencesKey(\"chat.turns" in history))
     checks.append(("history_corrupt_degrades",
                    "catch (_: Exception)" in history and "emptyList()" in history))
 
@@ -75,12 +105,15 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
                    "var history: List<StoredTurn>" in bridge and "historyStore" in bridge))
     checks.append(("bridge_record_turn",
                    "suspend fun recordTurn(turn: StoredTurn)" in bridge
-                   and "history + turn" in bridge and "historyStore?.save" in bridge))
+                   and "turn.copy(surface = surface, agent" in bridge
+                   and "history + stamped" in bridge and "historyStore?.save(surface" in bridge))
+    checks.append(("bridge_surface_var",
+                   "var surface: String" in bridge and "ChatSurface.CHAT.id" in bridge))
     checks.append(("bridge_resume",
-                   "suspend fun resume()" in bridge and "store.load()" in bridge))
+                   "suspend fun resume()" in bridge and "store.load(surface)" in bridge))
     checks.append(("bridge_new_chat",
                    "suspend fun newChat()" in bridge
-                   and "history = emptyList()" in bridge and "historyStore?.clear()" in bridge))
+                   and "history = emptyList()" in bridge and "historyStore?.clear(surface)" in bridge))
 
     # 3. screen — conversation + always-visible attach status + functional
     #    follow-ups + font size + new chat; records every outcome (Ready/
@@ -130,20 +163,70 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
                    and "onLoad(cfg)" in settings and 'Text("Delete")' in settings
                    and "configRepo.remove(cfg.id)" in settings and "secrets.delete(cfg.id)" in settings))
 
+    checks.append(("view_agent_label",
+                   "turn.agent.isNotBlank()" in view and "Text(turn.agent" in view))
+
     # 6. composition root wires the store (LOCAL_ONLY, no token).
     checks.append(("main_wires_history_store",
                    "ChatHistoryStore(" in main_act and "bridge.historyStore" in main_act))
 
-    # 7. JVM tests exist (executed in the Android APK job)
+    # 4b. Multi-agent — the roster + pure persona wrapper
+    checks.append(("agent_capability_enum",
+                   "enum class AgentCapability" in agents
+                   and "SOFTWARE_ENGINEER" in agents and "DATA_ANALYST" in agents
+                   and "WRITER" in agents and "TEACHER" in agents
+                   and "GENERALIST" in agents and "val persona: String" in agents))
+    checks.append(("agent_profile_store",
+                   "open class AgentProfileStore" in agents
+                   and "const val MAX_AGENTS = 10" in agents
+                   and "sealed interface AgentResult" in agents
+                   and "AgentResult.NameTaken" in agents and "AgentResult.AtCapacity" in agents
+                   and "AgentResult.InvalidName" in agents
+                   and "ignoreCase = true" in agents
+                   and "preferencesDataStore(name = \"agents\")" in agents))
+    checks.append(("agent_persona_pure",
+                   "fun agentPersonaPrompt(agent: AgentProfile?, base: String)" in agents
+                   and "if (agent == null) return base" in agents))
+
+    # 4c. bridge — agent wiring (persona at submit in BOTH paths; label on the turn)
+    checks.append(("bridge_agent_wiring",
+                   "var selectedAgent: AgentProfile? = null" in bridge
+                   and "var agentStore: AgentProfileStore? = null" in bridge
+                   and "controller.submit(agentPersonaPrompt(selectedAgent, clean), mode)" in bridge
+                   and "controller.submitAgent(agentPersonaPrompt(selectedAgent, clean))" in bridge
+                   and '"${it.name} (${it.capability.label})"' in bridge))
+
+    # 4d. screen — the multi-agent UI
+    checks.append(("screen_agents_ui",
+                   "LolaAgentsScreen(" in screen and '"Agents"' in screen
+                   and "bridge.selectedAgent" in screen and "bridge.agentStore" in screen
+                   and "AgentProfileStore(" in main_act))
+    checks.append(("agents_screen_create_select",
+                   "fun LolaAgentsScreen(" in agents_ui
+                   and "store.add(name, capability)" in agents_ui
+                   and "AgentResult.AtCapacity" in agents_ui
+                   and "AgentCapability.entries.forEach" in agents_ui
+                   and "store.remove(agent.id)" in agents_ui
+                   and "onSelect(null)" in agents_ui))
+
+    # 4e. JVM tests exist (executed in the Android APK job)
+    checks.append(("jvm_multiagent_tests",
+                   "class MultiAgentTest" in ma_t
+                   and "cap_at_ten_agents_is_honest_not_silent" in ma_t
+                   and "names_are_unique_case_insensitive" in ma_t
+                   and "persona_prompt_is_byte_identical_without_an_agent" in ma_t
+                   and "selected_agent_persona_reaches_the_engine_but_history_keeps_clean_prompt" in ma_t))
     checks.append(("jvm_history_store_tests",
                    "class ChatHistoryTest" in hist_t
                    and "saveThenLoad_roundTrip" in hist_t
+                   and "independent_surfaces_keep_independent_histories" in hist_t
                    and "token_isNeverStoredInChatHistory" in hist_t
                    and "corruptedBlob_degradesToEmpty_not_a_crash" in hist_t))
     checks.append(("jvm_bridge_history_tests",
                    "class LolaChatBridgeHistoryTest" in bridge_t
                    and "recordTurn_accumulates_history_in_order" in bridge_t
                    and "recordTurn_persists_when_a_store_is_wired" in bridge_t
+                   and "independent_surfaces_never_share_history" in bridge_t
                    and "newChat_clears_history_and_store" in bridge_t))
 
     passed = all(ok for _, ok in checks)

@@ -53,26 +53,47 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
     var historyStore: ChatHistoryStore? = null
 
     /**
-     * Resume: load the stored conversation into [history] and report whether
-     * there was anything to restore. Idempotent; safe to call on every launch.
+     * The surface this bridge instance drives — the history it owns.
+     * Independence (Anam: "chat/work chat/ai assistant/chat bubble must have
+     * independency chat history"): every load/save/clear is keyed by this
+     * surface id, and [recordTurn] STAMPS it onto the turn, so a bridge can
+     * never leak a turn into another surface's history.
+     */
+    var surface: String = ChatSurface.CHAT.id
+
+    /**
+     * Multi-agent (Anam: "add multi agents/chat, can create 10 agents ...
+     * select the capability professional type"): the roster store + the
+     * currently selected agent. null = no agent → the prompt is sent
+     * BYTE-IDENTICAL (agentPersonaPrompt). The screen owns the resolved
+     * profile (roster is DataStore-backed, loaded as screen state).
+     */
+    var agentStore: AgentProfileStore? = null
+    var selectedAgent: AgentProfile? = null
+
+    /**
+     * Resume: load THIS surface's stored conversation into [history] and
+     * report whether there was anything to restore. Idempotent; safe to call
+     * on every launch.
      */
     suspend fun resume(): Boolean {
         val store = historyStore ?: return false
-        val saved = store.load()
+        val saved = store.load(surface)
         history = saved
         return saved.isNotEmpty()
     }
 
-    /** New chat: drop the on-screen log AND the persisted store (fresh start). */
+    /** New chat: clear THIS surface's log + persisted store (other surfaces untouched). */
     suspend fun newChat() {
         history = emptyList()
-        historyStore?.clear()
+        historyStore?.clear(surface)
     }
 
-    /** Record a completed (or failed/stopped) turn + persist it. */
+    /** Record a completed (or failed/stopped) turn + persist it (surface-stamped). */
     suspend fun recordTurn(turn: StoredTurn) {
-        history = history + turn
-        historyStore?.save(history)
+        val stamped = turn.copy(surface = surface, agent = selectedAgent?.let { "${it.name} (${it.capability.label})" } ?: "")
+        history = history + stamped
+        historyStore?.save(surface, history)
     }
 
     /**
@@ -87,7 +108,9 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a message.")
         return try {
-            val answer = controller.submit(clean, mode)
+            // Multi-agent: the selected professional persona is prepended
+            // HERE (null agent => byte-identical pre-multi-agent prompt).
+            val answer = controller.submit(agentPersonaPrompt(selectedAgent, clean), mode)
             val result = answer.result
             ChatBridgeState.Ready(
                 response = LolaResponseV1(
@@ -130,7 +153,7 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
         if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a message.")
         return try {
             val answer = withContext(Dispatchers.Default) {
-                controller.submitAgent(clean) { event ->
+                controller.submitAgent(agentPersonaPrompt(selectedAgent, clean)) { event ->
                     // Hop to main before touching UI state (the agent run fires
                     // these from the Default dispatcher). Only when a UI
                     // callback is wired — a null callback keeps the run
