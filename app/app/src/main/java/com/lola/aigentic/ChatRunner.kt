@@ -30,15 +30,10 @@ class ChatRunner(
     @Volatile var lastChat = 0L
 
     /** The provider this runner would use right now (session-bound or global). */
-    fun resolveProvider(): Provider? {
-        activeSession?.let { sid ->
-            sessions.get(sid)?.providerId
-                ?.takeIf { it.isNotBlank() }
-                ?.takeIf { pid -> store.get(pid) != null }
-                ?.let { pid -> return store.get(pid) }
-        }
-        return store.active
-    }
+    fun resolveProvider(): Provider? = ProviderRoutingPolicy.resolve(
+        store.list(),
+        activeSession?.let { sid -> sessions.get(sid)?.providerId },
+    )
 
     /** Blocking chat. Call from a worker thread (never the UI thread). */
     fun run(text: String, useAgent: Boolean) {
