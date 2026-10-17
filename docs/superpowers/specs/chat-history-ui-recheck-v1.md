@@ -300,6 +300,48 @@ every button to a better function. Applied:
 hub holds no state of its own (font via callback; everything else is a
 navigation callback into the same screens the chat used).
 
+## Recheck #5 (2026-10-17: "use lola aigentic ui and combine in lola" + "dont overlap the android notification header" + "add selection agent, on above chat box" + "check manage model, cloud provider etc")
+
+### LOLA Aigentic UI combined into native lola
+
+The old WebView app (commit `1b640d8`, `app/app/src/main/assets/index.html`)
+had a distinctive dark-navy identity: `--bg:#07101c`, `--panel:#101a2d`,
+`--panel2:#0b1526`, `--line:#273a59`, `--text:#edf4ff`, `--muted:#9fb1cc`,
+`--accent:#77a9ff`, `--ok:#58d7a7`, `--warn:#ffc45e`, `--bad:#ff6b80`,
+12–16px rounded cards, pill chips, dark scheme. NEW `theme/LolaAigenticTheme.kt`
+ports that palette 1:1 into a Material3 `darkColorScheme` (accent→primary,
+panel2→surface, panel→surfaceVariant, line→outline, user-bubble→primaryContainer)
+and is applied **app-wide at the composition root** — chat, agents manager,
+settings hub, cloud providers and the model dialog all inherit the identity.
+
+### The three screenshot fixes
+
+1. **No notification-header overlap**: `enableEdgeToEdge()` + the root
+   `Surface` is padded with `statusBarsPadding()` — content starts BELOW the
+   status bar while the navy background stays behind the icons. Every
+   sub-screen renders inside that Surface, so they're all inset.
+2. **Agent selection above the chat box**: the old "agent: x … clear" chip at
+   the TOP is replaced by a pill-chip SELECTOR row (`AgentPill`, the Aigentic
+   `.chip` style) directly above the composer — `agent:` label + `selected:`
+   state + a `none` pill + one pill per roster agent (`name · capability`),
+   scrollable, wired to `bridge.selectedAgent` (+ observable mirror). Roster
+   loads from the persisted store, re-keyed on `showAgents` so agents created
+   in the manager appear immediately. `none` = plain prompt (byte-identical).
+3. **Manage model / cloud provider verified**: both are hub categories that
+   open the UNCHANGED `ModelDialog` / `LolaProviderSettingsScreen` (navigation
+   callbacks, no duplicated state); the hub is reachable from the chat header
+   `Settings` button — the JVM build + gates pin the wiring.
+
+### Gate (NEW `lola_android_aigentic_ui.py`, 7 checks)
+
+`aigentic_theme_file`, `aigentic_palette` (exact old hex values),
+`theme_applied_in_mainactivity` (app-wide), `edge_to_edge_enabled`,
+`content_insets_below_status_bar` (`statusBarsPadding()`),
+`agent_selector_above_composer`, `agent_selector_wires_bridge`.
+RED on base: 4/7 fail (the 3 theme/inset + selector checks); GREEN: 7/7.
+Triple-registered (lola.py `--android-aigentic-ui-smoke`, stack-verify
+modules+stages, workflow paths/compile/smoke).
+
 ## Out of scope (next)
 
 - Mini chat overlay (draggable floating bubble over all tabs — already in

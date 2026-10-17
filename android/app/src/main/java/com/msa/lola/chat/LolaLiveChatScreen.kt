@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -129,6 +131,14 @@ fun LolaLiveChatScreen(
     // early return because the manager screen reads/writes it.
     var selectedAgent by remember { mutableStateOf(bridge.selectedAgent) }
     var showAgents by remember { mutableStateOf(false) }
+    // Recheck #5 (Anam: "add selection agent, on above chat box"): the
+    // selector's roster — loaded from the persisted store (the same DataStore
+    // the Agents manager reads/writes). Keyed on showAgents so it reloads
+    // after returning from the manager (a newly created agent appears here).
+    var agentRoster by remember { mutableStateOf(emptyList<AgentProfile>()) }
+    LaunchedEffect(showAgents) {
+        agentRoster = bridge.agentStore?.list() ?: emptyList()
+    }
     if (showAgents) {
         LolaAgentsScreen(
             store = bridge.agentStore!!,
@@ -250,27 +260,6 @@ fun LolaLiveChatScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        // Multi-agent: the selected professional agent (clear it to go back
-        // to the plain prompt — byte-identical to no agent).
-        selectedAgent?.let { sel ->
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    "agent: ${sel.name} (${sel.capability.label})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = {
-                    bridge.selectedAgent = null
-                    selectedAgent = null
-                }) { Text("clear") }
-            }
-        }
-
         // The conversation: Q&A pairs, agent provenance, honest errors.
         Box(Modifier.weight(1f).fillMaxWidth()) {
             ConversationView(
@@ -334,6 +323,54 @@ fun LolaLiveChatScreen(
                     enabled = !agentMode,
                     onClick = { mode = item },
                     label = { Text(item.name) },
+                )
+            }
+        }
+
+        // Recheck #5 (Anam: "add selection agent, on above chat box"): the
+        // agent SELECTOR — pill chips (the LOLA Aigentic UI's #agentRow style)
+        // directly above the composer. "no agent" = plain prompt
+        // (byte-identical to never selecting one). Selecting here is the same
+        // action the Agents manager's "tap a row" performs.
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Local snapshot: `selectedAgent` is a delegated property, so it
+            // can't smart-cast after a null check — read it once.
+            val sel = selectedAgent
+            Text(
+                "agent:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 2.dp),
+            )
+            Text(
+                if (sel == null) "no agent (plain prompt)"
+                else "selected: ${sel.name}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (sel == null) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            AgentPill(
+                label = "none",
+                selected = sel == null,
+                onClick = {
+                    bridge.selectedAgent = null
+                    selectedAgent = null
+                },
+            )
+            agentRoster.forEach { a ->
+                AgentPill(
+                    label = "${a.name} · ${a.capability.label}",
+                    selected = sel != null && sel.id == a.id,
+                    onClick = {
+                        bridge.selectedAgent = a
+                        selectedAgent = a
+                    },
                 )
             }
         }
@@ -440,4 +477,32 @@ fun LolaLiveChatScreen(
     if (showModels) {
         ModelDialog(modelLoader, modelStatus, onStatus = { modelStatus = it }, onDismiss = { showModels = false })
     }
+}
+
+/**
+ * Recheck #5: the agent-selector pill (the LOLA Aigentic UI's `.chip` —
+ * a rounded pill, border-only, accent when selected). One per roster agent
+ * in the row above the composer.
+ */
+@Composable
+private fun AgentPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant,
+            )
+            .border(
+                width = 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outline,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    )
 }

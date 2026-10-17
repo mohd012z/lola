@@ -422,6 +422,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the ChatGPT-API (primary cloud) gate. Source-level gate for Anam's 'please add chatgpt api': the OpenAI/ChatGPT preset + transport already existed, but a saved key was decorative while a GGUF was loaded (AUTO is local-first) and provider order was alphabetical DataStore key order. Adds: a CLOUD routing mode (explicit cloud-first, honest marked local fallback, typed no-provider error, no privacy gate — the choice IS the consent), explicit ProviderConfig.priority (lower = first, default 100, tie-broken by id) with priority-ordered enabledConfigs(), preset priorities (team=1, openai=2, groq=3), a settings Priority field + 'p<n>' on configured rows, and a scrollable preset row. JVM tests (IntelligenceRouterTest cloud*, ProviderConfigRepositoryTest priority_*) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-aigentic-ui-smoke",
+        action="store_true",
+        help="Run the LOLA Aigentic UI gate. Source-level gate for Anam's 'use lola aigentic ui and combine in lola' + screenshot fixes: the old WebView app's dark-navy identity (commit 1b640d8, index.html palette) is now the NATIVE app's Material3 theme applied app-wide in MainActivity (LolaAigenticTheme); edge-to-edge window + statusBarsPadding() so content never overlaps the notification/status header; and the agent SELECTOR (pill chips from the persisted roster, 'no agent' = plain prompt) sits above the chat composer, wired to bridge.selectedAgent. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -972,6 +977,15 @@ def main() -> int:
         from lola_android_chatgpt_api import run_android_chatgpt_api_smoke
 
         result = run_android_chatgpt_api_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_aigentic_ui_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-aigentic-ui-smoke must run without target inputs.")
+        from lola_android_aigentic_ui import run_android_aigentic_ui_smoke
+
+        result = run_android_aigentic_ui_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
