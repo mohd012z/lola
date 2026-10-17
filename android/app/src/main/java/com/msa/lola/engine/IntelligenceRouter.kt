@@ -103,6 +103,8 @@ class IntelligenceRouter(
                 return c.generate(request, cancellation)
             } catch (e: Cancelled) {
                 throw e // P45: a Stop is not a provider to fail over — propagate it
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e // Coroutine cancellation must never trigger cloud-provider failover.
             } catch (e: ProviderFailure) {
                 last = e
             } catch (e: Throwable) {
