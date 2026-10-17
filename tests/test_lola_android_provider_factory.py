@@ -112,7 +112,21 @@ HUB_KT = textwrap.dedent("""
     }
 """)
 
-PROBE_KT = "package com.msa.lola.cloud\nclass ProviderProbe(private val factory: ProviderFactory) { fun test() = \"ok\" }"
+PROBE_KT = ("package com.msa.lola.cloud\n"
+            "import kotlinx.coroutines.Dispatchers\n"
+            "import kotlinx.coroutines.withContext\n"
+            "class ProviderProbe(private val factory: ProviderFactory) {\n"
+            "  suspend fun test() = withContext(Dispatchers.Default) { \"ok\" }\n"
+            "}\n")
+
+PROBE_T_KT = ("package com.msa.lola.cloud\n"
+              "class ProviderProbeTest {\n"
+              "  fun testRunsNetworkOffTheCallingThread() {\n"
+              "    val calling = \"main\"\n"
+              "    val p = object {}\n"
+              "    if (p.generateThread != calling) {}\n"
+              "  }\n"
+              "}\n")
 
 
 def _write(root: Path, rel: str, content: str) -> None:
@@ -133,6 +147,7 @@ def _synthetic_root(tmp: Path) -> Path:
     _write(tmp, "android/app/src/main/java/com/msa/lola/chat/LolaLiveChatScreen.kt", CHAT_KT)
     _write(tmp, "android/app/src/main/java/com/msa/lola/cloud/ProviderProbe.kt", PROBE_KT)
     tb = tmp / "android/app/src/test/java/com/msa/lola"
+    _write(tmp, "android/app/src/test/java/com/msa/lola/cloud/ProviderProbeTest.kt", PROBE_T_KT)
     _write(tmp, "android/app/src/test/java/com/msa/lola/cloud/ProviderFactoryTest.kt",
            "class ProviderFactoryTest {\n  class FakeTransport\n  fun `configured provider answers a chat via the transport seam`() {}\n  fun `injected_provider_answers_when_local_unavailable`() {}\n}")
     _write(tmp, "android/app/src/test/java/com/msa/lola/brain/EngineProviderAdapterTest.kt",

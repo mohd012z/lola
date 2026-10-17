@@ -93,6 +93,19 @@ def run_android_provider_factory_smoke(root: Path | None = None) -> dict:
     checks.append(("settings_masked_token",
                    "PasswordVisualTransformation" in settings and "secrets.put(" in settings))
     checks.append(("settings_test_connection", "ProviderProbe" in settings and "Test connection" in settings))
+    # Recheck #5 (Anam screenshot: NetworkOnMainThreadException on Test
+    # connection): the probe must run its network round-trip OFF the calling
+    # (main) thread. The settings button launches on the main thread, so the
+    # withContext is pinned INSIDE ProviderProbe (self-contained), and a JVM
+    # test proves generate() ran on a different thread.
+    probe_t = _read(test / "cloud/ProviderProbeTest.kt")
+    checks.append(("probe_network_off_main_thread",
+                   "withContext(Dispatchers.Default)" in probe
+                   and "import kotlinx.coroutines.Dispatchers" in probe))
+    checks.append(("probe_off_thread_jvm_test",
+                   "class ProviderProbeTest" in probe_t
+                   and "testRunsNetworkOffTheCallingThread" in probe_t
+                   and "p.generateThread != calling" in probe_t))
     checks.append(("settings_separate_stores",
                    "configRepo.save(" in settings and "secrets.delete(" in settings))
 
