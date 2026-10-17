@@ -500,14 +500,24 @@ class ChatSessions(private val dir: File) {
         return f.readLines().mapNotNull { line ->
             val t = line.indexOf('\t')
             if (t <= 0) return@mapNotNull null
-            ChatMessage(line.substring(0, t), line.substring(t + 1))
+            val raw = line.substring(t + 1)
+            // New records use Base64 to preserve multiline code and tabs.
+            // Legacy records remain readable without migration.
+            val content = if (raw.startsWith("b64:")) {
+                runCatching {
+                    String(java.util.Base64.getDecoder().decode(raw.substring(4)), Charsets.UTF_8)
+                }.getOrElse { raw }
+            } else raw
+            ChatMessage(line.substring(0, t), content)
         }
     }
 
     fun append(id: String, msg: ChatMessage) {
         validateId(id)
         dirOf(id).mkdirs()
-        logOf(id).appendText(msg.role + "\t" + msg.content.replace("\r", " ").replace("\n", " ") + "\n")
+        val encoded = java.util.Base64.getEncoder()
+            .encodeToString(msg.content.toByteArray(Charsets.UTF_8))
+        logOf(id).appendText(msg.role + "\t" + "b64:" + encoded + "\n")
     }
 
     /** Clear = drop the session's messages; the session no longer appears in
