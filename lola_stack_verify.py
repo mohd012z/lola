@@ -75,6 +75,7 @@ _MODULES = (
     "lola_android_chat_attachments",
     "lola_android_document_ocr",
     "lola_android_chat_history",
+    "lola_android_chatgpt_api",
     "lola_decisive_experiment",
 )
 
@@ -405,6 +406,14 @@ def _android_chat_history_ok() -> bool:
         return False
 
 
+def _android_chatgpt_api_ok() -> bool:
+    try:
+        from lola_android_chatgpt_api import run_android_chatgpt_api_smoke
+        return bool(run_android_chatgpt_api_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _lifecycle_cancellation_ok() -> bool:
     try:
         from lola_android_lifecycle_cancellation import run_android_lifecycle_cancellation_smoke
@@ -487,6 +496,7 @@ def verify_merged_stack() -> dict:
         "privacy_classifier": _privacy_classifier_ok(),
         "android_document_ocr": _android_document_ocr_ok(),
         "android_chat_history": _android_chat_history_ok(),
+        "android_chatgpt_api": _android_chatgpt_api_ok(),
         "lifecycle_cancellation": _lifecycle_cancellation_ok(),
         "cee_integration": _cee_integration_ok(),
         "claim_hybrid_validation": _claim_hybrid_validation_ok(),

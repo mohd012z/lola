@@ -417,6 +417,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the chat-history + UI-recheck gate. Source-level gate over the fix for 'recheck all button and function, the ui is different from previous': a persisted, resumable conversation (chat/ChatHistory StoredTurn + DataStore ChatHistoryStore — LOCAL_ONLY, never a token) wired into chat/LolaChatBridge (recordTurn accumulates + persists; resume restores on relaunch; newChat clears log + store), a conversation-bubble chat screen (chat/ConversationView Q&A pairs, honest STOPPED/ERROR turns, agent provenance, functional follow-up chips that prefill the composer instead of dead no-op buttons), ALWAYS-visible attach status (the old screen hid failures that never created a chip), A-/A+ font scaling, and the provider settings 'Configured providers' list (see/Load/Delete — before, only the form's id could be removed), SURFACE INDEPENDENCE (chat/work_chat/assistant/bubble each own a chat.turns.<surface> history, bridge stamps every turn), MULTI-AGENT (10 professional AgentCapability types, AgentProfileStore MAX_AGENTS=10 with honest NameTaken/AtCapacity, pure agentPersonaPrompt, persona at submit in both bridge paths, per-answer agent label) and OFFLINE MODEL DOWNLOAD (curated https ModelCatalog, ModelTransport seam, P45-cancellable downloader, ModelDialog with live progress + Cancel). JVM tests (ChatHistoryTest, LolaChatBridgeHistoryTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-chatgpt-api-smoke",
+        action="store_true",
+        help="Run the ChatGPT-API (primary cloud) gate. Source-level gate for Anam's 'please add chatgpt api': the OpenAI/ChatGPT preset + transport already existed, but a saved key was decorative while a GGUF was loaded (AUTO is local-first) and provider order was alphabetical DataStore key order. Adds: a CLOUD routing mode (explicit cloud-first, honest marked local fallback, typed no-provider error, no privacy gate — the choice IS the consent), explicit ProviderConfig.priority (lower = first, default 100, tie-broken by id) with priority-ordered enabledConfigs(), preset priorities (team=1, openai=2, groq=3), a settings Priority field + 'p<n>' on configured rows, and a scrollable preset row. JVM tests (IntelligenceRouterTest cloud*, ProviderConfigRepositoryTest priority_*) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -958,6 +963,15 @@ def main() -> int:
         from lola_android_chat_history import run_android_chat_history_smoke
 
         result = run_android_chat_history_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_chatgpt_api_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-chatgpt-api-smoke must run without target inputs.")
+        from lola_android_chatgpt_api import run_android_chatgpt_api_smoke
+
+        result = run_android_chatgpt_api_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

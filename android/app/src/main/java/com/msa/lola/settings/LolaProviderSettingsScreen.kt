@@ -1,6 +1,7 @@
 package com.msa.lola.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +44,7 @@ fun LolaProviderSettingsScreen(
     var id by remember { mutableStateOf(MindaProviderDefaults.ID) }
     var baseUrl by remember { mutableStateOf(MindaProviderDefaults.BASE_URL) }
     var model by remember { mutableStateOf(MindaProviderDefaults.MODEL) }
+    var priorityText by remember { mutableStateOf("100") }
     var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Enter a provider to configure cloud injection.") }
@@ -60,7 +62,7 @@ fun LolaProviderSettingsScreen(
         // action and the token is always user-entered. The OpenAI literals
         // live in cloud/CloudProviderPresets.kt, NOT this file, so the
         // minda gate's "paid default removed from prefill" check holds.
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CloudProviderPresets.ALL.forEach { preset ->
                 FilterChip(
                     selected = id == preset.id && baseUrl == preset.baseUrl && model == preset.model,
@@ -68,6 +70,7 @@ fun LolaProviderSettingsScreen(
                         id = preset.id
                         baseUrl = preset.baseUrl
                         model = preset.model
+                        priorityText = preset.priority.toString()
                         status = preset.hint
                     },
                     label = { Text(preset.label, style = MaterialTheme.typography.labelMedium) },
@@ -86,6 +89,17 @@ fun LolaProviderSettingsScreen(
             value = model, onValueChange = { model = it }, label = { Text("Model") },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
+        // Cloud priority (ChatGPT-API slice): explicit order for CLOUD mode +
+        // the AUTO fallback. Lower = tried first. A blank/invalid value keeps
+        // the default 100 (sorts after prioritized providers).
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = priorityText, onValueChange = { priorityText = it },
+                label = { Text("Priority (lower = first)") },
+                singleLine = true, modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = token, onValueChange = { token = it }, label = { Text("API token") },
@@ -102,7 +116,7 @@ fun LolaProviderSettingsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 if (id.isBlank() || model.isBlank()) { status = "Provider id and model are required."; return@Button }
-                val cfg = ProviderConfig(id, baseUrl, model, true)
+                val cfg = ProviderConfig(id, baseUrl, model, true, priorityText.toIntOrNull() ?: 100)
                 status = "Testing…"
                 scope.launch {
                     status = "• " + probe.test(cfg, token)
@@ -111,7 +125,7 @@ fun LolaProviderSettingsScreen(
             Button(onClick = {
                 if (id.isBlank() || model.isBlank()) { status = "Provider id and model are required."; return@Button }
                 scope.launch {
-                    configRepo.save(ProviderConfig(id, baseUrl, model, true))
+                    configRepo.save(ProviderConfig(id, baseUrl, model, true, priorityText.toIntOrNull() ?: 100))
                     if (token.isNotBlank()) secrets.put(id, token)
                     status = if (token.isNotBlank()) "Saved — config in DataStore, token in Keystore-backed SecretStore."
                               else "Saved — existing token kept (token left blank)."
@@ -131,6 +145,7 @@ fun LolaProviderSettingsScreen(
                 id = cfg.id
                 baseUrl = cfg.baseUrl
                 model = cfg.model
+                priorityText = cfg.priority.toString()
                 status = "Loaded '$cfg.id' into the form — edit, then Save."
             }
         }
@@ -183,6 +198,8 @@ private fun ConfiguredProvidersList(
                 Text(cfg.model, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Text("p" + cfg.priority, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
             TextButton(onClick = { onLoad(cfg) }) { Text("Load") }
             TextButton(onClick = {
                 scope.launch {

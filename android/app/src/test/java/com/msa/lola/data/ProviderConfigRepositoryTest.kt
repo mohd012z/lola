@@ -28,6 +28,7 @@ class ProviderConfigRepositoryTest {
         assertEquals("https://api.openai.com/v1", got!!.baseUrl)
         assertEquals("gpt-4o-mini", got.model)
         assertTrue(got.enabled)
+        r.remove("openai")
     }
 
     @Test fun enabledConfigs_filtersDisabled() = runBlocking {
@@ -37,6 +38,8 @@ class ProviderConfigRepositoryTest {
         val enabled = r.enabledConfigs()
         assertEquals(1, enabled.size)
         assertEquals("on", enabled[0].id)
+        // Self-clean: the DataStore is process-shared across test methods.
+        r.remove("on"); r.remove("off")
     }
 
     @Test fun remove_clearsConfig() = runBlocking {
@@ -45,6 +48,35 @@ class ProviderConfigRepositoryTest {
         r.remove("openai")
         assertNull(r.get("openai"))
         assertTrue(r.ids.first().isEmpty())
+    }
+
+    @Test fun priority_roundTripsAndOrdersEnabledConfigs() = runBlocking {
+        val r = repo()
+        val ids = listOf("openai", "groq", "minda", "zz")
+        // Save in NON-priority order (alphabetical-ish): the order must come
+        // from the explicit priority, not the insertion/store order.
+        r.save(ProviderConfig("openai", "https://api.openai.com/v1", "gpt-4o-mini", enabled = true, priority = 2))
+        r.save(ProviderConfig("groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", enabled = true, priority = 3))
+        r.save(ProviderConfig("minda", "https://minda.cyberaman.my/v1", "llm_model_fp8", enabled = true, priority = 1))
+        val enabled = r.enabledConfigs()
+        assertEquals(listOf("minda", "openai", "groq"), enabled.map { it.id })
+        // Round-trip: the priority is persisted, not lost.
+        assertEquals(2, r.get("openai")!!.priority)
+        // Default (no explicit priority) sorts AFTER prioritized ones.
+        r.save(ProviderConfig("zz", "https://zz.example/v1", "m", enabled = true))
+        assertEquals(listOf("minda", "openai", "groq", "zz"), r.enabledConfigs().map { it.id })
+        assertEquals(100, r.get("zz")!!.priority)
+        // Self-clean: the DataStore is process-shared across test methods
+        // (Robolectric) — a leftover provider leaks into sibling tests.
+        ids.forEach { r.remove(it) }
+        assertTrue(r.ids.first().isEmpty())
+    }
+
+    @Test fun priority_removedOnDelete() = runBlocking {
+        val r = repo()
+        r.save(ProviderConfig("openai", "https://api.openai.com/v1", "gpt-4o-mini", enabled = true, priority = 1))
+        r.remove("openai")
+        assertNull(r.get("openai"))
     }
 
     @Test fun token_isNeverStoredInDataStore() = runBlocking {
@@ -66,5 +98,6 @@ class ProviderConfigRepositoryTest {
         val fields = ProviderConfig::class.java.declaredFields.map { it.name }
         assertTrue("ProviderConfig must not declare a token/apiKey field",
             fields.none { it.equals("apiKey", true) || it.equals("token", true) })
+        r.remove("openai")
     }
 }

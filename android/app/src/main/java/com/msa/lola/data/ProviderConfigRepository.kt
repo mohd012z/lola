@@ -3,6 +3,7 @@ package com.msa.lola.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -16,7 +17,7 @@ private val Context.providerDataStore by preferencesDataStore(name = "provider_c
  * two-store split). Backed by DataStore (transactional, survives relaunch).
  *
  * INVARIANT: this store holds ONLY public settings — id, base URL, model,
- * enabled. The API token lives exclusively in [com.msa.lola.security.SecretStore]
+ * enabled, priority. The API token lives exclusively in [com.msa.lola.security.SecretStore]
  * and is NEVER a key in this file. (Enforced by P40-style source gate + the
  * token-absence JVM/instrumentation tests.)
  */
@@ -25,6 +26,15 @@ data class ProviderConfig(
     val baseUrl: String,
     val model: String,
     val enabled: Boolean,
+    /**
+     * Explicit cloud priority (lower = tried first). ChatGPT-API slice:
+     * before this, the injection order was the DataStore key order —
+     * ALPHABETICAL (groq, minda, openai) — so "team first" was a lie and the
+     * CLOUD mode's "first" was a coin flip. Defaults to 100: a provider with
+     * no explicit priority sorts after prioritized ones, tie-broken by id
+     * (deterministic, never map-order).
+     */
+    val priority: Int = 100,
 ) {
     init {
         require(id.isNotBlank())
@@ -54,6 +64,7 @@ class ProviderConfigRepository(private val context: Context) {
             p[key("${config.id}.baseUrl")] = config.baseUrl
             p[key("${config.id}.model")] = config.model
             p[booleanPreferencesKey("provider.${config.id}.enabled")] = config.enabled
+            p[intPreferencesKey("provider.${config.id}.priority")] = config.priority
         }
     }
 
@@ -62,7 +73,11 @@ class ProviderConfigRepository(private val context: Context) {
         val id = p[key("$providerId.id")] ?: return null
         val base = p[key("$providerId.baseUrl")] ?: return null
         val model = p[key("$providerId.model")] ?: return null
-        return ProviderConfig(id, base, model, p[booleanPreferencesKey("provider.$providerId.enabled")] ?: true)
+        return ProviderConfig(
+            id, base, model,
+            p[booleanPreferencesKey("provider.$providerId.enabled")] ?: true,
+            p[intPreferencesKey("provider.$providerId.priority")] ?: 100,
+        )
     }
 
     suspend fun remove(providerId: String) {
@@ -71,14 +86,20 @@ class ProviderConfigRepository(private val context: Context) {
             p.remove(key("$providerId.baseUrl"))
             p.remove(key("$providerId.model"))
             p.remove(booleanPreferencesKey("provider.$providerId.enabled"))
+            p.remove(intPreferencesKey("provider.$providerId.priority"))
         }
     }
 
     /**
-     * The P19C hand-off shape: public config for every enabled provider.
+     * The P19C hand-off shape: public config for every enabled provider,
+     * in EXPLICIT PRIORITY ORDER (lower [ProviderConfig.priority] first,
+     * tie-broken by id — deterministic, never store/iteration order).
      * The caller pairs each with a [com.msa.lola.security.SecretStore] token
-     * to build [com.msa.lola.engine.ExternalProviderConfig].
+     * to build [com.msa.lola.engine.ExternalProviderConfig]. Before the
+     * ChatGPT-API slice this returned DataStore iteration order, so the
+     * router's "first healthy provider" was a coin flip across providers.
      */
     suspend fun enabledConfigs(): List<ProviderConfig> =
         ids.first().mapNotNull { get(it)?.takeIf { c -> c.enabled } }
+            .sortedWith(compareBy({ it.priority }, { it.id }))
 }

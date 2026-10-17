@@ -83,4 +83,50 @@ class IntelligenceRouterTest {
         assertEquals(listOf("local"), result.provenance)
         assertTrue(result.needsRecheck)
     }
+
+    // CLOUD mode (ChatGPT-API slice): explicit cloud-first with an honest
+    // local fallback — local is ready or not, CLOUD tries cloud first.
+    @Test fun cloudAnswersFromCloudEvenWhenLocalIsReady() = runTest {
+        val router = IntelligenceRouter(FakeLocal(true), listOf(FakeExternal("cloud", true, "remote")))
+        val result = router.generate(GenerateRequest("hello"), RoutingMode.CLOUD)
+        assertEquals("remote", result.text)
+        assertEquals("cloud", result.provider)
+        assertFalse(result.local)
+    }
+
+    @Test fun cloudFallsBackToHealthyLocalWithHonestMarker() = runTest {
+        val router = IntelligenceRouter(FakeLocal(true), listOf(FakeExternal("cloud", false, "unused")))
+        val result = router.generate(GenerateRequest("hello"), RoutingMode.CLOUD)
+        assertEquals("local", result.provider)
+        assertTrue(result.local)
+        assertTrue(result.needsRecheck)
+        assertTrue("fallback must be marked, never silent", result.text.contains("answered on-device"))
+    }
+
+    @Test fun cloudWithBothDownThrowsTypedNoProvider() = runTest {
+        val router = IntelligenceRouter(FakeLocal(false), listOf(FakeExternal("cloud", false, "unused")))
+        assertThrows(ProviderFailure::class.java) {
+            kotlinx.coroutines.runBlocking { router.generate(GenerateRequest("hello"), RoutingMode.CLOUD) }
+        }
+    }
+
+    @Test fun cloudWithNothingConfiguredThrowsHonestError() = runTest {
+        val router = IntelligenceRouter(FakeLocal(true))
+        assertThrows(NoProviderAvailable::class.java) {
+            kotlinx.coroutines.runBlocking { router.generate(GenerateRequest("hello"), RoutingMode.CLOUD) }
+        }
+    }
+
+    @Test fun cloudTriesProvidersInGivenOrder() = runTest {
+        // Registration order IS the priority order (the injector sorts by
+        // priority): first is down, second answers — the loop must skip the
+        // failed first and not reorder by id or health.
+        val router = IntelligenceRouter(
+            FakeLocal(true),
+            listOf(FakeExternal("first", false, "unused"), FakeExternal("second", true, "second-answ"))
+        )
+        val result = router.generate(GenerateRequest("hello"), RoutingMode.CLOUD)
+        assertEquals("second-answ", result.text)
+        assertEquals("second", result.provider)
+    }
 }
