@@ -78,6 +78,7 @@ on:
       - "lola_android_adversarial_suite.py"
       - "lola_android_chat_attachments.py"
       - "lola_android_document_ocr.py"
+      - "lola_android_chat_history.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -168,6 +169,7 @@ on:
       - "lola_android_adversarial_suite.py"
       - "lola_android_chat_attachments.py"
       - "lola_android_document_ocr.py"
+      - "lola_android_chat_history.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -283,6 +285,7 @@ jobs:
             lola_android_adversarial_suite.py \
             lola_android_chat_attachments.py \
             lola_android_document_ocr.py \
+            lola_android_chat_history.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -377,6 +380,8 @@ jobs:
         run: python lola.py --android-chat-attachments-smoke
       - name: "On-device OCR for scanned documents gate (ML Kit bundled no-Play-services: scanned images + scanned-PDF pages -> real text, off the main thread, OcrNeeded when no engine/no text)"
         run: python lola.py --android-document-ocr-smoke
+      - name: "Chat history + UI recheck gate (persisted/resumable Q&A conversation + new chat; attach status always visible; functional follow-ups; A-/A+ font size; configured-provider list see/Load/Delete)"
+        run: python lola.py --android-chat-history-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test

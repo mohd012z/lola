@@ -36,8 +36,44 @@ data class AgentInfo(
  * never fabricates a provider result. Until the full Python cognitive runtime
  * is ported/served to Android, generated provider text is explicitly marked
  * UNVERIFIED and is not presented as evidence.
+ *
+ * Conversation: the bridge now keeps a [history] of completed turns (the
+ * on-screen chat log) and persists it through [historyStore] (DataStore) so a
+ * relaunch RESUMES the conversation — Anam's "chat history persistence with
+ * callback/resume". A new chat = clear history + reset the store. History is
+ * LOCAL_ONLY (prompts + answer text + public labels; never a token).
  */
 class LolaChatBridge(private val controller: LolaRuntimeController) {
+
+    /** The on-screen conversation (newest last). Restored on resume. */
+    var history: List<StoredTurn> = emptyList()
+        private set
+
+    /** Persisted across relaunch (DataStore). Null = in-memory only (JVM tests). */
+    var historyStore: ChatHistoryStore? = null
+
+    /**
+     * Resume: load the stored conversation into [history] and report whether
+     * there was anything to restore. Idempotent; safe to call on every launch.
+     */
+    suspend fun resume(): Boolean {
+        val store = historyStore ?: return false
+        val saved = store.load()
+        history = saved
+        return saved.isNotEmpty()
+    }
+
+    /** New chat: drop the on-screen log AND the persisted store (fresh start). */
+    suspend fun newChat() {
+        history = emptyList()
+        historyStore?.clear()
+    }
+
+    /** Record a completed (or failed/stopped) turn + persist it. */
+    suspend fun recordTurn(turn: StoredTurn) {
+        history = history + turn
+        historyStore?.save(history)
+    }
 
     /**
      * Phase A: live agent progress (round N / tool call / tool result). The

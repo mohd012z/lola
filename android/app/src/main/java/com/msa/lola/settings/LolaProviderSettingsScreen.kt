@@ -19,6 +19,7 @@ import com.msa.lola.cloud.ProviderProbe
 import com.msa.lola.data.ProviderConfig
 import com.msa.lola.data.ProviderConfigRepository
 import com.msa.lola.security.SecretStore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -120,7 +121,20 @@ fun LolaProviderSettingsScreen(
         Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         HorizontalDivider()
-        Text("Remove a provider (deletes config AND secret):", style = MaterialTheme.typography.labelMedium)
+        // Configured providers — the list was missing: before, only the id
+        // typed into the form above could be removed, so a saved provider
+        // could not be seen, re-loaded, or deleted. Each row: label + model,
+        // a Load (fills the form above) and a Delete (config AND secret).
+        Text("Configured providers:", style = MaterialTheme.typography.labelMedium)
+        ConfiguredProvidersList(configRepo, secrets) { cfg ->
+            scope.launch {
+                id = cfg.id
+                baseUrl = cfg.baseUrl
+                model = cfg.model
+                status = "Loaded '$cfg.id' into the form — edit, then Save."
+            }
+        }
+
         Text(
             if (id.isBlank()) "No provider id entered" else "Remove '$id'",
             style = MaterialTheme.typography.bodySmall,
@@ -133,5 +147,56 @@ fun LolaProviderSettingsScreen(
                 status = "Removed '$id' — config and secret deleted."
             }
         }, enabled = id.isNotBlank()) { Text("Remove") }
+    }
+}
+
+/**
+ * The configured-providers list (DataStore-backed, LOCAL_ONLY). Deleting a
+ * row removes BOTH stores (public config + the Keystore secret) — the same
+ * two-store split invariant the form above writes.
+ */
+@Composable
+private fun ConfiguredProvidersList(
+    configRepo: ProviderConfigRepository,
+    secrets: SecretStore,
+    onLoad: (ProviderConfig) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var configs by remember { mutableStateOf<List<ProviderConfig>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        configs = configRepo.enabledConfigs() +
+            configRepo.ids.first().mapNotNull { configRepo.get(it) }.filter { !it.enabled }
+    }
+    if (configs.isEmpty()) {
+        Text("None yet — use a preset above, then Save.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    configs.forEach { cfg ->
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(cfg.id + if (cfg.enabled) "" else " (disabled)", style = MaterialTheme.typography.bodyMedium)
+                Text(cfg.model, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { onLoad(cfg) }) { Text("Load") }
+            TextButton(onClick = {
+                scope.launch {
+                    configRepo.remove(cfg.id)
+                    secrets.delete(cfg.id)
+                }
+            }) { Text("Delete") }
+        }
+    }
+    // Force a re-read of the list whenever the count of ids changes (after a
+    // Save/Delete) without a full-screen recomposition storm.
+    LaunchedEffect(configs.size) {
+        val now = configRepo.enabledConfigs() +
+            configRepo.ids.first().mapNotNull { configRepo.get(it) }.filter { !it.enabled }
+        if (now.size != configs.size) configs = now
     }
 }

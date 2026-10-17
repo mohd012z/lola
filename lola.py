@@ -412,6 +412,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the on-device OCR for scanned documents gate. Source-level gate over the 'how does the offline AI READ SCANNED documents' slice (continuation of #221): chat/DocumentOcr (the DocumentOcr seam — read(File) + read(Bitmap) — and the PdfPageRenderer seam, plus the on-device implementations AndroidMlKitDocumentOcr [Google ML Kit text recognition, the BUNDLED no-Play-services variant so the OCR model ships in the APK assets = fully offline] and AndroidPdfPageRenderer [pdfbox PDFRenderer.renderImage]) + chat/DocumentReader (OfflineDocumentReader gains the optional ocr + pdfRenderer seams; scanned images and scanned-PDF pages now route through on-device OCR; the honest OcrNeeded reasons — image_ocr_not_yet_built / pdf_ocr_renderer_unavailable / ocr_no_text_found — are preserved when no engine is supplied so #221's behaviour is unchanged; a scanned PDF accumulates page text up to the 12k context budget) + LolaLiveChatScreen (the reader is constructed with the on-device OCR engine) + the com.google.mlkit:text-recognition gradle dependency. JVM falsification tests (DocumentOcrTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-chat-history-smoke",
+        action="store_true",
+        help="Run the chat-history + UI-recheck gate. Source-level gate over the fix for 'recheck all button and function, the ui is different from previous': a persisted, resumable conversation (chat/ChatHistory StoredTurn + DataStore ChatHistoryStore — LOCAL_ONLY, never a token) wired into chat/LolaChatBridge (recordTurn accumulates + persists; resume restores on relaunch; newChat clears log + store), a conversation-bubble chat screen (chat/ConversationView Q&A pairs, honest STOPPED/ERROR turns, agent provenance, functional follow-up chips that prefill the composer instead of dead no-op buttons), ALWAYS-visible attach status (the old screen hid failures that never created a chip), A-/A+ font scaling, and the provider settings 'Configured providers' list (see/Load/Delete — before, only the form's id could be removed). JVM tests (ChatHistoryTest, LolaChatBridgeHistoryTest) run in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -944,6 +949,15 @@ def main() -> int:
         from lola_android_document_ocr import run_android_document_ocr_smoke
 
         result = run_android_document_ocr_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_chat_history_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-chat-history-smoke must run without target inputs.")
+        from lola_android_chat_history import run_android_chat_history_smoke
+
+        result = run_android_chat_history_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import com.msa.lola.chat.ChatHistoryStore
 import com.msa.lola.chat.LolaChatBridge
 import com.msa.lola.chat.LolaLiveChatScreen
 import com.msa.lola.cloud.ProviderFactory
@@ -31,6 +32,10 @@ class MainActivity : ComponentActivity() {
         val controller = LolaRuntimeController(localEngine)
         val modelLoader = AndroidModelLoader(this, localEngine, onModelSwitch = { controller.stopCurrent() })
         val bridge = LolaChatBridge(controller)
+        // Chat history persistence + resume (Anam direction): the store is
+        // DataStore-backed (LOCAL_ONLY — prompts/answers only, never a token);
+        // the bridge loads it on launch and records every completed turn.
+        bridge.historyStore = ChatHistoryStore(this)
         // P42 (thread P19C): REAL cloud injection — the composition root is the
         // only place providers are built. Two-store split: public config from
         // DataStore, tokens from the Keystore-backed SecretStore; the factory
