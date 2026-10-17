@@ -102,8 +102,7 @@ class ToolCallAgent(private val maxRounds: Int = 8, private val maxToolCalls: In
                     status = "TOOL_BUDGET_EXCEEDED"
                     break
                 }
-                executedToolCalls++
-                allToolCalls.add(call)
+                if (cancellation.cancelled) { status = "CANCELLED"; break }
                 onEvent?.invoke(
                     AgentEvent(phase = "TOOL_CALL", round = round, tool = call.name,
                         detail = "requested"),
@@ -114,7 +113,12 @@ class ToolCallAgent(private val maxRounds: Int = 8, private val maxToolCalls: In
                 } catch (e: Cancelled) {
                     status = "CANCELLED"
                     break
+                } catch (e: java.util.concurrent.CancellationException) {
+                    status = "CANCELLED"
+                    break
                 }
+                executedToolCalls++
+                allToolCalls.add(call)
                 if (cancellation.cancelled) { status = "CANCELLED"; break }
                 messages.add(ChatMessage("tool", exec.output, toolCallId = call.id))
                 onEvent?.invoke(
