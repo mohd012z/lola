@@ -47,6 +47,11 @@ class BrainToolAgent(
     private val local: LocalEngine,
     private val memory: ConversationMemory = ConversationMemory(),
     private val maxRounds: Int = 8,
+    // On-device skill learning (P10 mirror): when non-null the registry gains
+    // learn_episode / compile_skill / run_skill so the cloud planner can train
+    // and reuse skills with no inference at reuse time. null = pre-change
+    // two-tool registry (byte-identical tools[]).
+    private val skills: SkillStore? = null,
 ) {
     init {
         require(maxRounds >= 1) { "maxRounds must be >= 1" }
@@ -76,11 +81,19 @@ class BrainToolAgent(
 
         // Cloud ready: run the agent loop with lola's real tools. The cloud
         // plans; local_answer lets it delegate heavy work to the on-device engine.
+        // The store-less form keeps the pinned gate string; with a store the
+        // registry gains the learning tools (named arg — memory is a
+        // defaulted 3rd param, skills a 4th, so skills must go by name).
+        val registry = if (skills == null) {
+            LolaToolRegistry(local, memory).build()
+        } else {
+            LolaToolRegistry(local, memory = memory, skills = skills).build()
+        }
         val agent = ToolCallAgent(maxRounds)
         val res = agent.run(
             prompt = clean,
             provider = cloud,
-            registry = LolaToolRegistry(local, memory).build(),
+            registry = registry,
             cancellation = cancellation,
             onEvent = onEvent,
         )

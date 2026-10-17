@@ -61,7 +61,7 @@ def run_android_runtime_controller_smoke(root: Path | None = None) -> dict:
                    "LOCAL_HEAVY_ALREADY_ACTIVE" in c and "activeHeavy" in c))
 
     # 4. MainActivity is a dumb host
-    checks.append(("mainactivity_uses_controller", "LolaRuntimeController(localEngine)" in ma))
+    checks.append(("mainactivity_uses_controller", "LolaRuntimeController(localEngine" in ma))
     checks.append(("mainactivity_no_direct_router",
                    not re.search(r"IntelligenceRouter\s*\(", ma)))
 

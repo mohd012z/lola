@@ -72,6 +72,7 @@ _MODULES = (
     "lola_android_cee_integration",
     "lola_android_claim_hybrid_validation",
     "lola_android_adversarial_suite",
+    "lola_android_device_skills",
     "lola_decisive_experiment",
 )
 
@@ -418,6 +419,14 @@ def _adversarial_suite_ok() -> bool:
         return False
 
 
+def _android_device_skills_ok() -> bool:
+    try:
+        from lola_android_device_skills import run_android_device_skills_smoke
+        return bool(run_android_device_skills_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _decisive_experiment_ok() -> bool:
     try:
         from lola_decisive_experiment import run_decisive_smoke
@@ -470,6 +479,7 @@ def verify_merged_stack() -> dict:
         "cee_integration": _cee_integration_ok(),
         "claim_hybrid_validation": _claim_hybrid_validation_ok(),
         "adversarial_suite": _adversarial_suite_ok(),
+        "android_device_skills": _android_device_skills_ok(),
         "decisive_experiment": _decisive_experiment_ok(),
     }
     passed = all(modules.values()) and all(stages.values())

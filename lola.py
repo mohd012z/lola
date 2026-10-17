@@ -402,6 +402,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the P48 Android instrumentation adversarial suite gate (thread P19H: starts in D). Source-level gate over the real-device proof half: androidTest AdversarialControllerInstrumentedTest (rapid-fire serialization under the heavyweight admission — exactly one local generation in flight, the rest REJECTED, no stale session; stop→CANCELLED on device; the LOCAL_ONLY sensitive prompt never reaches the cloud, CEE-answered or controlled) + CredentialAtRestInstrumentedTest (token round-trip through the REAL Android Keystore, plaintext absent from the secrets file / DataStore / files dir, fresh IV per envelope, GCM tamper detection) + RealGgufInferenceInstrumentedTest @Ignore'd by default (no model in CI; run explicitly with lolaModelPath) + .github/workflows/android-apk.yml building/uploading the androidTest APK and the connected-check job am-instrumenting both suites. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-device-skills-smoke",
+        action="store_true",
+        help="Run the on-device skill learning gate (the 'train deeper' slice — the app-layer mirror of the P10 knowledge compiler). Source-level gate over: brain/DeviceSkill (compile COMPETENCE from episodes — common structure -> discriminating conditions -> unanimous recovery -> check/diagnose/recover steps; run returns applied/condition_not_met/unobserved/incomplete/domain_mismatch; fail-closed INCOMPLETE below two successes — P10 parity) + brain/SkillStore (episodes + compiled skills persisted in the app's private files dir, deterministic serialization, controlled-empty on corrupt input) + brain/LolaToolRegistry (learn_episode/compile_skill/run_skill registered ONLY behind the optional SkillStore param — with no store the registry is exactly the two pre-change tools, byte-identical tools[]) + brain/BrainToolAgent (store threads into the registry by name — the 3rd registry param is a DEFAULTED memory, so a 3-arg positional call would bind the store onto it) + runtime/LolaRuntimeController (optional skills param; the no-store path keeps the gate-pinned BrainToolAgent(cloud, local).answer(clean, token, onEvent)) + MainActivity (composition root builds the SkillStore from filesDir). The answer to the ChatGPT-Brain 'LEARNING (Limited)' panel: lola's brain compiles skills ON-DEVICE and REUSES them with no inference, no cloud, no network — the P11 learn-once-seal-reuse proof at the app layer. JVM parity suite (DeviceSkillTest) runs in the Android APK job (no local SDK). Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -916,6 +921,15 @@ def main() -> int:
         from lola_android_adversarial_suite import run_android_adversarial_suite_smoke
 
         result = run_android_adversarial_suite_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_device_skills_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-device-skills-smoke must run without target inputs.")
+        from lola_android_device_skills import run_android_device_skills_smoke
+
+        result = run_android_device_skills_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
