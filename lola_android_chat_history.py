@@ -151,9 +151,14 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
     checks.append(("screen_records_failed_stopped",
                    'provider = "error"' in screen and 'provider = "stopped"' in screen
                    and "stopped = true" in screen))
-    checks.append(("screen_followups_functional",
-                   "FollowupChips(" in screen and "followupsFor(" in screen
-                   and "prompt = q" in screen))
+    checks.append(("view_empty_state_stripped",
+                   # recheck #3 ("that is not in plan"): the "LOLA" hero +
+                   # pitch and the follow-up SUGGESTION chips are gone — the
+                   # empty state is the plain prompt (positive form so an
+                   # empty tree still goes RED).
+                   '"Ask LOLA anything."' in view
+                   and "fun FollowupChips(" not in view
+                   and "displaySmall" not in view))
     checks.append(("screen_font_scale",
                    "textScale" in screen and "coerceAtMost(1.5f)" in screen
                    and "coerceAtLeast(0.8f)" in screen))
@@ -168,9 +173,13 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
     checks.append(("view_agent_provenance",
                    '"AGENT"' in view and "via ${turn.via}" in view
                    and "Tools the model called" in view))
-    checks.append(("view_followup_chips",
-                   "fun FollowupChips(" in view and "FilterChip(" in view
-                   and "onFollowup(label)" in view))
+    checks.append(("view_no_unplanned_chips",
+                   # recheck #3: no suggested follow-up chips in the view.
+                   # Anchored to a positive presence so an empty tree still
+                   # goes RED (a bare negative is vacuously true on "").
+                   "fun TurnPair(" in view
+                   and "FollowupChips" not in view
+                   and "onFollowup" not in view))
     checks.append(("view_font_scale",
                    "textScale: Float" in view and "fontSize * textScale" in view))
 

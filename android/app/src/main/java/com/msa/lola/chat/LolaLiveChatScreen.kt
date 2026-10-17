@@ -65,30 +65,13 @@ import kotlinx.coroutines.launch
  *   recordTurn, newChat, select/clear) — the log can no longer stay stale
  *   after a relaunch or lag an agent change.
  * - COMPOSER ORDER restored to the original: [field] [Send/Run] [attach].
+ *
+ * Recheck #3 (2026-10-17, "recheck the ui, that is not in plan"): stripped
+ * everything not asked for — the "LOLA" hero empty state (back to the plain
+ * "Ask LOLA anything."), the follow-up SUGGESTION chips (he wanted the dead
+ * buttons FIXED, not new suggested prompts), and per-bubble timestamps.
+ * Every element that remains traces to a documented request.
  */
-/**
- * Context follow-ups for a turn — deterministic, on-device (no model call):
- * one generic deep-dive, plus a document-specific "explain" when the turn
- * referenced an attached document. Capped + deduped so the chip row never
- * overflows. (The old screen rendered follow-ups as no-op buttons; these
- * prefill the composer.)
- */
-private fun followupsFor(turn: StoredTurn): List<String> {
-    val out = mutableListOf<String>()
-    if (turn.text.isNotBlank() && !turn.error.isNotBlank() && !turn.stopped) {
-        out += "Explain that in more detail"
-    }
-    val docName = turn.user.substringAfter("Attached document: ", "").substringBefore(" (")
-    if (turn.user.contains("[Attached document:") && docName.isNotBlank()) {
-        out += "Summarise the key points of $docName"
-        out += "List the questions this document answers"
-    }
-    if (turn.via.isNotBlank()) {
-        out += "Why did the agent call those tools?"
-    }
-    return out.distinct().take(3)
-}
-
 /**
  * The agent provenance card's tool-trace heading (Phase A gate pin — kept
  * as the screen-level constant; the card itself renders per turn in
@@ -148,7 +131,7 @@ fun LolaLiveChatScreen(
     var pendingDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
     var docStatus by remember { mutableStateOf("") }
     // INTEGRATION: bridge.history is a plain (non-observable) var — mirror it
-    // here so the conversation log + follow-up row actually recompose.
+    // here so the conversation log actually recomposes (recheck #2).
     var turns by remember { mutableStateOf(emptyList<StoredTurn>()) }
 
     val context = LocalContext.current
@@ -280,7 +263,6 @@ fun LolaLiveChatScreen(
                 loading = state is ChatBridgeState.Loading,
                 loadingLine = if (agentMode) agentProgress else "",
                 textScale = textScale,
-                onFollowup = { q -> prompt = q },
             )
         }
 
@@ -342,14 +324,6 @@ fun LolaLiveChatScreen(
         }
 
         val loading = state is ChatBridgeState.Loading
-
-        // Context follow-ups for the last answered turn — one tap prefills
-        // the composer (the old screen's follow-ups were dead no-op buttons).
-        val lastTurn = turns.lastOrNull()
-        val followups = lastTurn?.let { followupsFor(it) } ?: emptyList()
-        if (followups.isNotEmpty() && !loading) {
-            FollowupChips(followups, onFollowup = { q -> prompt = q })
-        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Bottom,

@@ -215,6 +215,38 @@ inference — `mutableListOf<String>()` is the shape.
 - Commit `237c949` on `feat/document-ocr-offline-scanned-20261016`, PR #228
   MERGEABLE against #221.
 
+## Recheck #3 (2026-10-17: "recheck the ui, that is not in plan")
+
+Audit of the as-built UI element-by-element against the documented plan
+(Anam's lola direction + this spec's requests). Stripped — NOT asked for:
+
+1. **"LOLA" hero + pitch empty state** (recheck #1) — back to the plain
+   `Ask LOLA anything.` (the pre-recheck empty state).
+2. **Follow-up SUGGESTION chips** (`followupsFor` / `FollowupChips`,
+   "Explain that in more detail", …) — recheck #1 turned the old dead
+   buttons into suggested prompts; the plan was FIX the dead buttons, not
+   add suggested prompts. Removed from screen + view.
+3. **Per-bubble timestamps** (`tsTime`) — chrome, not in plan. Removed.
+
+Kept (every element traces to a documented request): header (pre-recheck
+landmark), A−/A+ (font-size param), Agents (multi-agent request), New chat
+(session mgmt), Models (catalog download request), Q&A feed + resume
+(history persistence request), attach chip + always-visible status
+(attachments request), agent toggle + routing chips (Phase A), agent
+provenance card (agent tools), per-turn agent label ("identify their work").
+
+Gates re-anchored (stacked-phase rule): `view_empty_state_stripped` +
+`view_no_unplanned_chips` (both anchored to positive presence so an empty
+tree still goes RED — a bare `not in` is vacuously true on "").
+
+### Evidence (recheck #3)
+
+- Gates: `chat_history` **43/43** (incl. both wrapper tests),
+  `chat_attachments` 22/22, `document_ocr` 21/21, `agent_ui` 21/21,
+  `lifecycle_cancellation` 25/25, `tool_agent` 20/20.
+- JVM: **238 run / 0 failed / 1 skipped**; `assembleDebug` BUILD SUCCESSFUL.
+- Full pytest: 1569 passed / 21 skipped.
+
 ## Out of scope (next)
 
 - Mini chat overlay (draggable floating bubble over all tabs — already in

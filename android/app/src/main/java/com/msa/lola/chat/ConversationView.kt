@@ -1,6 +1,5 @@
 package com.msa.lola.chat
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,18 +13,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 
 /**
  * The on-screen conversation log (the "chat" that was missing — the old screen
@@ -34,11 +30,9 @@ import kotlinx.coroutines.launch
  * - Each [StoredTurn] renders as a Q&A PAIR: the user's question (right,
  *   primaryContainer) + the answer (left, surfaceVariant card).
  * - Stops and errors are shown honestly, not silently dropped.
- * - Agent turns carry provenance (via/rounds/tools).
- * - Follow-up questions render as tappable chips (via [onFollowup]) that
- *   prefill the composer — the old `ActionRow` wired these to a no-op default
- *   (dead buttons); they are now functional.
- * - Empty state = a plain, friendly prompt (no fake answer).
+ * - Agent turns carry provenance (via/rounds/tools) + the agent that
+ *   produced them (Anam: "identify their work").
+ * - Empty state = a plain prompt (no hero art — recheck #3: not in plan).
  * - Auto-scrolls to the newest turn.
  */
 @Composable
@@ -46,7 +40,6 @@ fun ConversationView(
     history: List<StoredTurn>,
     loading: Boolean,
     loadingLine: String,
-    onFollowup: (String) -> Unit,
     textScale: Float = 1f,
 ) {
     val scroll = rememberScrollState()
@@ -68,23 +61,15 @@ fun ConversationView(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (history.isEmpty() && !loading) {
-            Column(
-                Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("LOLA", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-                Text(
-                    "Ask anything. Attach a document for an offline read + OCR. " +
-                        "Your chat stays on this device and resumes on relaunch.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                "Ask LOLA anything.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
         }
         history.forEach { turn ->
-            TurnPair(turn, onFollowup = onFollowup,
-                bodyStyle = bodyStyle, labelStyle = labelStyle, smallStyle = smallStyle)
+            TurnPair(turn, bodyStyle = bodyStyle, labelStyle = labelStyle, smallStyle = smallStyle)
         }
         if (loading) {
             Surface(
@@ -108,7 +93,6 @@ fun ConversationView(
 @Composable
 private fun TurnPair(
     turn: StoredTurn,
-    onFollowup: (String) -> Unit,
     bodyStyle: androidx.compose.ui.text.TextStyle,
     labelStyle: androidx.compose.ui.text.TextStyle,
     smallStyle: androidx.compose.ui.text.TextStyle,
@@ -150,8 +134,6 @@ private fun TurnPair(
                         Text(turn.agent, style = smallStyle,
                             color = MaterialTheme.colorScheme.primary)
                     }
-                    Text(turn.tsTime(), style = smallStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val body = if (turn.error.isNotBlank()) turn.error else turn.text
                 if (body.isNotBlank()) Text(body, style = bodyStyle)
@@ -178,35 +160,6 @@ private fun TurnPair(
                     }
                 }
             }
-        }
-    }
-}
-
-/** Compact device-local HH:mm for a turn timestamp. */
-private fun StoredTurn.tsTime(): String {
-    if (ts <= 0) return ""
-    val secs = ts / 1000
-    return "%02d:%02d".format(((secs / 3600) % 24).toInt(), ((secs / 60) % 60).toInt())
-}
-
-/**
- * Tappable follow-up chips — the old `LolaChatScreen.ActionRow` rendered these
- * wired to a no-op `onAction` default (dead). They now prefill the composer so
- * the person can refine the question in one tap.
- */
-@Composable
-fun FollowupChips(labels: List<String>, onFollowup: (String) -> Unit) {
-    if (labels.isEmpty()) return
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        labels.forEach { label ->
-            FilterChip(
-                selected = false,
-                onClick = { onFollowup(label) },
-                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-            )
         }
     }
 }
