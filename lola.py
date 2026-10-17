@@ -429,7 +429,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--android-v2-shell-smoke",
         action="store_true",
-        help="Run the v2 shell + Works folder-import gate. Source-level gate for Anam's 'use lola aigentic ui (the LAYOUT)' + 'how to import any document in folder' + 'how to work offline/online': the old WebView app's fixed bottom nav (Chat/Works/Models/Plugins/Settings) is restored natively as the default screen; Works imports a SAF folder and reads every supported document off-device (PDF + on-device OCR + images + office, zero network); the corpus feeds the chat so a question answers about the imported folder (no corpus => byte-identical prompt). Deterministic, stdlib-only, zero model calls.",
+        help="Run the v2 shell + Works folder-import gate. Source-level gate for Anam's 'use lola aigentic ui (the LAYOUT)' + 'how to import any document in folder' + 'how to work offline/online': the old WebView app's fixed bottom nav (Chat/Works/Models/Plugins/Settings) is restored natively as the default screen; Works imports a SAF folder and reads every supported document off-device (PDF + on-device OCR + images + office); the corpus feeds the chat so a question answers about the imported folder (no corpus => byte-identical prompt). Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
+        "--android-offline-deepdive-smoke",
+        action="store_true",
+        help="Run the offline deep-dive gate. Source-level gate for Anam's 'offline still rubbish': (1) the CMake path bug that made every shipped liblola_llama.so a STUB (llama.cpp looked for at <repo>/third_party but provisioned at <repo>/android/third_party) — both paths now accepted + the APK reports its runtime state so a stub build WARNS instead of silently failing; (2) the 401 ggml-org catalog URLs dropped for a byte-verified allow-list; (3) the sampler repeat penalty + raised 4096-ctx/512-token budgets (128 cut thinking models mid-answer); (4) the model's chat template applied to (system, prompt) for instruct models. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
         "--gguf-competition-smoke",
@@ -1000,6 +1005,15 @@ def main() -> int:
         from lola_android_v2_shell import run_android_v2_shell_smoke
 
         result = run_android_v2_shell_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_offline_deepdive_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-offline-deepdive-smoke must run without target inputs.")
+        from lola_android_offline_deepdive import run_android_offline_deepdive_smoke
+
+        result = run_android_offline_deepdive_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

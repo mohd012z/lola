@@ -58,6 +58,18 @@ fun ModelDialog(
     var downloaded by remember { mutableStateOf(0L) }
     var total by remember { mutableStateOf<Long?>(null) }
 
+    // Offline deep-dive: an APK built without the pinned llama.cpp tree carries
+    // the STUB runtime (loads fine, but nativeLoadModel always returns false).
+    // Surface the runtime state up front so "offline doesn't work" is never
+    // silent — the user sees WHY before burning 100 MB on a download.
+    var runtimeAvailable by remember { mutableStateOf(modelLoader.runtimePackaged()) }
+    LaunchedEffect(Unit) {
+        // Refresh off the main thread (the loader reads the JNI flag).
+        runtimeAvailable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            modelLoader.runtimePackaged()
+        }
+    }
+
     // SAF import (the pre-existing "Select GGUF" path).
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -106,6 +118,16 @@ fun ModelDialog(
             ) {
                 Text(modelStatus, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!runtimeAvailable) {
+                    // The stub runtime: a download would succeed but every model
+                    // load would fail — say so NOW (offline deep-dive).
+                    Text(
+                        "This build does not include the on-device inference engine — a downloaded model cannot run on this device. " +
+                            "Use cloud providers (Settings → Cloud provider) for now, or install a build with the offline engine.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Text("Download an offline model (explicit, https allow-list):",
                     style = MaterialTheme.typography.labelMedium)
                 ModelCatalog.ALL.forEach { item ->

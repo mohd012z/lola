@@ -397,6 +397,63 @@ recursive import + skip, per-doc outcomes, prompt-context budget); all 11
 Android gates green; pytest **1575/0**; BUILD SUCCESSFUL. String-template
 `$docs.size` → `${docs.size}` trap logged.
 
+## Offline deep-dive (2026-10-17: "please check offline still rubbish, deepdive other sources to improve")
+
+Empirical investigation (baked a host copy of the pinned llama.cpp d812350 /
+0.6.0 + a 3-model bake-off: Qwen3-0.6B, SmolLM2-135M, Llama-3.2-1B) found
+FOUR root causes, all fixed and gate-locked:
+
+1. **STUB RUNTIME (the big one).** CMake looked for llama.cpp at
+   `<repo>/third_party/llama.cpp` (5 levels up from `cpp/`) but every
+   provisioner (CI + local) puts it at `<repo>/android/third_party/llama.cpp`
+   (4 up) → `LOLA_HAS_LLAMA_CPP` was never defined → the shipped
+   `liblola_llama.so` was a 306 KB stub with **0 `llama_` symbols** → every
+   offline model load failed with "Native GGUF runtime unavailable or model
+   load failed". After the fix the APK ships `liblola_llama.so` (30 `llama_`
+   symbols) + `libllama.so`/`libggml*.so` (DT_NEEDED chain complete, both
+   ABIs). `CMakeLists.txt` now accepts both provision paths.
+2. **Honest runtime state.** `nativeRuntimePackaged()` (JNI) →
+   `GgufLocalEngine.nativeBridgePackaged()` → `AndroidModelLoader.runtimePackaged()`
+   → Models tab WARNS before a download when the build is a stub ("This build
+   does not include the on-device inference engine…") instead of a silent
+   100%-then-fail.
+3. **DEAD CATALOG.** ggml-org SmolLM2 135M/360M Q8_0 resolve URLs now return
+   HTTP 401 anonymously. New byte-verified (Range GET → "GGUF" magic)
+   allow-list: Qwen3-0.6B Q4_K_M (~397 MB, recommended — clean complete
+   answers in the bake-off), SmolLM2 135M/360M Q4_K_M (bartowski, fastest),
+   Qwen3 1.7B Q4_0 (~1.1 GB, best quality).
+4. **BAD SAMPLER / NO TEMPLATE.** (a) No repeat penalty → small models looped;
+   now `llama_sampler_init_penalties(n_vocab, 64, 1.1f, 0, 0)` (the 0.6.0 API,
+   after top-k/top-p per the header note). (b) 128-token cap cut thinking
+   models mid-answer (Qwen3 spends ~40 tokens thinking first);
+   `GgufRuntimeConfig` defaults → 4096 ctx / 512 output (governor still scales
+   down under thermal pressure; JNI/C++ ceilings widened to 8192). (c) Raw
+   text fed to instruct models; the JNI now applies the model's OWN chat
+   template via `llama_model_chat_template` + `llama_chat_apply_template`
+   (verified at the pin: it recognises Qwen's jinja template) with
+   `OFFLINE_DEFAULT_SYSTEM` (the agent persona overrides via request.system;
+   no-template models fall back to the pre-change "system\n\nprompt").
+   Works corpus context is now mode-aware (local 6k chars fits the 4096 ctx;
+   CLOUD 120k).
+
+### Gate (NEW `lola_android_offline_deepdive.py`, 7 checks)
+
+`cmake_accepts_android_third_party` (candidate loop, not just the old path),
+`runtime_packaged_flag` (JNI→engine→loader→dialog chain),
+`catalog_dropped_401_repos`, `catalog_allow_list_intact`,
+`sampler_repeat_penalty`, `token_budgets_raised`, `chat_template_applied`.
+RED on base e4f19b3: 6/7 fail. GREEN: 7/7. Triple-registered (lola.py
+`--android-offline-deepdive-smoke`, stack-verify modules+stages, workflow
+paths/compile/smoke).
+
+**Evidence (offline deep-dive):** gate 7/7; JVM **253/0** (+1 catalog test);
+all 12 Android gates green; pytest **1577/0**; BUILD SUCCESSFUL; APK `lib/
+arm64-v8a/` = liblola_llama.so (30 `llama_` symbols, was 0) + libllama.so
+(9.8 MB) + libggml{,-cpu,-base}.so, DT_NEEDED chain complete for both ABIs;
+21 OCR assets still bundled. Bake-off numbers: Qwen3-0.6B ~5 t/s clean answer
+at n=512/rep 1.1 (was cut mid-sentence at n=128); SmolLM2-135M ~14 t/s
+(correct but weaker); Llama-3.2-1B ~2.5 t/s (too slow for the budget).
+
 ## Out of scope (next)
 
 - Mini chat overlay (draggable floating bubble over all tabs — already in

@@ -20,6 +20,21 @@ class AndroidModelLoader(
     val store: GgufModelStore get() = _store
 
     /**
+     * Offline deep-dive: true only when THIS APK was compiled with the pinned
+     * llama.cpp (LOLA_HAS_LLAMA_CPP). The stub .so (CI branch without the tree,
+     * or a local build before provision) loads fine but every model load fails
+     * — the Models UI reads this to warn BEFORE a download instead of after.
+     */
+    fun runtimePackaged(): Boolean = try {
+        (engine as? GgufLocalEngine)?.let {
+            // The JNI flag, read through the concrete engine's native bridge.
+            it.nativeBridgePackaged()
+        } ?: true
+    } catch (_: Throwable) {
+        true
+    }
+
+    /**
      * Offline model download (Anam: "need to offline model download") — the
      * curated [ModelCatalog] allow-list; an EXPLICIT user action (fetches the
      * model, never the prompt — LOCAL_ONLY inference still holds after).

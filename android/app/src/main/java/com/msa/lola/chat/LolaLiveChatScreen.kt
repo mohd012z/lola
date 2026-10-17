@@ -144,8 +144,15 @@ fun LolaLiveChatScreen(
     // Works corpus (v2 shell): when the Works tab has imported a folder, its
     // off-device text becomes prompt context for the chat — the "answer about
     // my imported documents" capability. Null (no corpus) => unchanged behaviour.
-    val worksContext: String? = worksCorpus?.takeIf { it.readCount > 0 }
-        ?.let { DocumentWorks().promptContext(it) }
+    // The char budget is chosen at SEND time by routing mode: the LOCAL engine
+    // has a 4096-token context (~9k chars), so a large corpus is truncated to
+    // fit; CLOUD (512k ctx) can take much more.
+    fun corpusContextFor(mode: RoutingMode): String? {
+        val corpus = worksCorpus ?: return null
+        if (corpus.readCount == 0) return null
+        val budget = if (mode == RoutingMode.CLOUD) 120_000 else 6_000
+        return DocumentWorks().promptContext(corpus, budget).takeIf { it.isNotBlank() }
+    }
     if (showAgents) {
         LolaAgentsScreen(
             store = bridge.agentStore!!,
@@ -426,8 +433,10 @@ fun LolaLiveChatScreen(
                             // prefixed to the prompt sent to the model (NOT to
                             // the displayed user bubble) so a Works question
                             // answers about the imported documents. No corpus =>
-                            // the exact pre-change prompt.
-                            val submitted = worksContext?.let {
+                            // the exact pre-change prompt. The char budget is
+                            // mode-aware (corpusContextFor): local's 4096-token
+                            // context can't carry a 120k-char corpus.
+                            val submitted = corpusContextFor(mode)?.let {
                                 "Refer to these documents if relevant:\n$it\n\n$submitted"
                             } ?: submitted
                             val next = if (agentMode) {

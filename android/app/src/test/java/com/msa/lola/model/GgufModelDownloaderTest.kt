@@ -117,6 +117,17 @@ class GgufModelDownloaderTest {
         assertTrue(ModelCatalog.ALL.map { it.id }.toSet().size == ModelCatalog.ALL.size)
     }
 
+    @Test fun catalog_drops_the_401_ggml_org_repos() {
+        // Offline deep-dive: the old top-two (ggml-org SmolLM2 Q8_0) now 401
+        // for anonymous resolve URLs; the working byte-verified set replaces
+        // them (Qwen3-0.6B is the recommended first entry).
+        assertFalse(ModelCatalog.ALL.any { "ggml-org/SmolLM2-135M-Instruct-gguf" in it.url })
+        assertFalse(ModelCatalog.ALL.any { "ggml-org/SmolLM2-360M-Instruct-gguf" in it.url })
+        assertTrue(ModelCatalog.ALL.any { "unsloth/Qwen3-0.6B-GGUF" in it.url })
+        // the recommended model is FIRST (the download the user sees first).
+        assertTrue("Qwen3 0.6B" in ModelCatalog.ALL.first().name)
+    }
+
     @Test fun loader_download_cancel_reports_honest_health_not_a_crash() = kotlinx.coroutines.runBlocking {
         // AndroidModelLoader is not JVM-constructible (needs a Context), so
         // the cancel→ProviderHealth mapping is proven at the downloader level

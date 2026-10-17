@@ -201,7 +201,7 @@ class LolaLifecycleCancellationTest {
         val fakeBridge = object : GgufNativeBridge {
             var loads = 0
             override fun loadModel(path: String, config: GgufRuntimeConfig): Boolean { loads++; return true }
-            override fun generate(prompt: String, maxNewTokens: Int) = "model:$prompt"
+            override fun generate(prompt: String, maxNewTokens: Int, system: String) = "model:$prompt"
             override fun unload() {}
         }
         val engine = GgufLocalEngine(fakeBridge)

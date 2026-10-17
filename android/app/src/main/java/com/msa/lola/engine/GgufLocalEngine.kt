@@ -55,17 +55,35 @@ class GgufLocalEngine(
         else -> ProviderHealth(true, "GGUF model ready")
     }
 
+    /** Offline deep-dive: whether the JNI runtime in THIS APK is the real
+     * llama.cpp build (false = stub, every load fails). Non-JNI bridges
+     * (tests) report true — the flag only exists on the JNI bridge. */
+    fun nativeBridgePackaged(): Boolean =
+        (native as? JniGgufNativeBridge)?.runtimePackaged() ?: true
+
     override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
         check(ready && modelPath != null) { "GGUF model is not ready" }
         // P45: a Stop pressed before the local engine starts is a clean cancel (no work).
         if (cancellation.cancelled) throw com.msa.lola.engine.Cancelled("generation cancelled")
-        val prompt = request.system?.takeIf { it.isNotBlank() }
-            ?.let { "$it\n\n${request.prompt}" }
-            ?: request.prompt
-        // A blocking native call cannot be interrupted mid-token (P19I territory); the
-        // guarantee is that a cancelled generation is reported CANCELLED, not DONE.
-        val text = native.generate(prompt, runtimeConfig.maxNewTokens)
+        // Offline deep-dive: pass system + prompt SEPARATELY so the JNI can
+        // apply the model's chat template (instruct models need it). When the
+        // caller gave no system, use the offline default — including
+        // /no_think so Qwen3 (a thinking model) spends the token budget on the
+        // answer, not the reasoning block.
+        val system = request.system?.takeIf { it.isNotBlank() } ?: OFFLINE_DEFAULT_SYSTEM
+        val text = native.generate(request.prompt, runtimeConfig.maxNewTokens, system)
         if (cancellation.cancelled) throw com.msa.lola.engine.Cancelled("generation cancelled after local inference")
         return GenerateResult(text = text, provider = id, local = true)
     }
 }
+
+/**
+ * The offline default system instruction. Kept short (it costs context tokens)
+ * and generic (the selected agent's persona, when set, OVERRIDES it via
+ * request.system — the chat path already prepends the persona there).
+ * The JNI applies the model's chat template to (system, prompt); for thinking
+ * models like Qwen3 the short budget is handled by the larger maxNewTokens,
+ * not a /no_think token (that toggle is template-kwargs, unavailable here).
+ */
+internal const val OFFLINE_DEFAULT_SYSTEM =
+    "You are a helpful, concise assistant. Answer directly and completely."

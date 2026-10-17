@@ -82,6 +82,7 @@ on:
       - "lola_android_chatgpt_api.py"
       - "lola_android_aigentic_ui.py"
       - "lola_android_v2_shell.py"
+      - "lola_android_offline_deepdive.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -176,6 +177,7 @@ on:
       - "lola_android_chatgpt_api.py"
       - "lola_android_aigentic_ui.py"
       - "lola_android_v2_shell.py"
+      - "lola_android_offline_deepdive.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -295,6 +297,7 @@ jobs:
             lola_android_chatgpt_api.py \
             lola_android_aigentic_ui.py \
             lola_android_v2_shell.py \
+            lola_android_offline_deepdive.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -397,6 +400,8 @@ jobs:
         run: python lola.py --android-aigentic-ui-smoke
       - name: "v2 shell + Works folder-import gate (bottom-nav Chat/Works/Models/Plugins/Settings; Works imports a SAF folder and reads every document off-device; corpus feeds the chat)"
         run: python lola.py --android-v2-shell-smoke
+      - name: "offline deep-dive gate (real llama.cpp in the APK via the fixed CMake path; stub runtime WARNS in the Models UI; 401 catalog URLs dropped; repeat penalty + 4096/512 budgets; chat template applied)"
+        run: python lola.py --android-offline-deepdive-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test

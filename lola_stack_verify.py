@@ -78,6 +78,7 @@ _MODULES = (
     "lola_android_chatgpt_api",
     "lola_android_aigentic_ui",
     "lola_android_v2_shell",
+    "lola_android_offline_deepdive",
     "lola_decisive_experiment",
 )
 
@@ -432,6 +433,14 @@ def _android_v2_shell_ok() -> bool:
         return False
 
 
+def _android_offline_deepdive_ok() -> bool:
+    try:
+        from lola_android_offline_deepdive import run_android_offline_deepdive_smoke
+        return bool(run_android_offline_deepdive_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _lifecycle_cancellation_ok() -> bool:
     try:
         from lola_android_lifecycle_cancellation import run_android_lifecycle_cancellation_smoke
@@ -517,6 +526,7 @@ def verify_merged_stack() -> dict:
         "android_chatgpt_api": _android_chatgpt_api_ok(),
         "android_aigentic_ui": _android_aigentic_ui_ok(),
         "android_v2_shell": _android_v2_shell_ok(),
+        "android_offline_deepdive": _android_offline_deepdive_ok(),
         "lifecycle_cancellation": _lifecycle_cancellation_ok(),
         "cee_integration": _cee_integration_ok(),
         "claim_hybrid_validation": _claim_hybrid_validation_ok(),

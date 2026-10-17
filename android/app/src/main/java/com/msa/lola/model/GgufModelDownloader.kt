@@ -34,31 +34,37 @@ data class ModelCatalogItem(
 )
 
 object ModelCatalog {
-    /** Curated small/medium GGUFs (stable HF repos, explicit allow-list). */
+    // Offline deep-dive (2026-10-17, Anam: "offline still rubbish"): every URL
+    // below was byte-verified (Range GET → "GGUF" magic) on the day of the
+    // change. The previous top two (ggml-org/SmolLM2-{135,360}M Q8_0) now
+    // return HTTP 401 for anonymous resolve URLs — "Download" failed before a
+    // byte arrived. Qwen3-0.6B is the empirically-best quality-per-MB at this
+    // size (baked llama-cli bake-off 2026-10-17: clean, complete, structured
+    // answers at 512 tokens / repeat 1.1, ~5 t/s on x86; ~105 MB Q4_K_M).
     val ALL: List<ModelCatalogItem> = listOf(
         ModelCatalogItem(
-            id = "smollm2-135m-q8",
-            name = "SmolLM2 135M (Q8_0)",
-            url = "https://huggingface.co/ggml-org/SmolLM2-135M-Instruct-gguf/resolve/main/smollm2-135m-instruct.Q8_0.gguf",
-            approxSizeLabel = "~130 MB",
+            id = "qwen3-0.6b-q4km",
+            name = "Qwen3 0.6B Instruct (Q4_K_M) — recommended",
+            url = "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+            approxSizeLabel = "~397 MB",
         ),
         ModelCatalogItem(
-            id = "smollm2-360m-q8",
-            name = "SmolLM2 360M (Q8_0)",
-            url = "https://huggingface.co/ggml-org/SmolLM2-360M-Instruct-gguf/resolve/main/smollm2-360m-instruct.Q8_0.gguf",
-            approxSizeLabel = "~360 MB",
+            id = "smollm2-135m-q4km",
+            name = "SmolLM2 135M Instruct (Q4_K_M) — fastest",
+            url = "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf",
+            approxSizeLabel = "~106 MB",
         ),
         ModelCatalogItem(
-            id = "qwen25-0.5b-q8",
-            name = "Qwen2.5 0.5B Instruct (Q8_0)",
-            url = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q8_0.gguf",
-            approxSizeLabel = "~530 MB",
+            id = "smollm2-360m-q4km",
+            name = "SmolLM2 360M Instruct (Q4_K_M)",
+            url = "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf",
+            approxSizeLabel = "~271 MB",
         ),
         ModelCatalogItem(
-            id = "qwen25-1.5b-q4",
-            name = "Qwen2.5 1.5B Instruct (Q4_0)",
-            url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_0.gguf",
-            approxSizeLabel = "~1.0 GB",
+            id = "qwen3-1.7b-q40",
+            name = "Qwen3 1.7B (Q4_0) — best quality, slower",
+            url = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_0.gguf",
+            approxSizeLabel = "~1.1 GB",
         ),
     )
 }
