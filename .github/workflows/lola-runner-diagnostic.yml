@@ -1,0 +1,22 @@
+name: LOLA Runner Diagnostic
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/lola-runner-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-smoke:
+    name: Runner-only startup smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify runner executes shell without checkout or dependencies
+        run: |
+          echo "RUNNER_STARTED=1"
+          echo "Runner OS: ${RUNNER_OS}"
+          echo "UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
