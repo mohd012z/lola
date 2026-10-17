@@ -867,7 +867,22 @@ function refreshProviders(){
     d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(p.name||p.id)+(p.id===j.active?' <span class="ok">● on</span>':'')+'</b><span class="sub">'+esc(p.base_url||'')+'</span></div>'
       +'<div class="sub" style="margin-top:3px">model '+esc(p.model||'')+' · '+(p.format==='github'?'🐙 github':(p.format==='huggingface'?'🤗 huggingface':'openai'))+' · key '+(p.api_key||'none')+'</div>';
     const row=document.createElement('div');row.className='row';
-    if(p.id!==j.active){const b=document.createElement('button');b.className='btn primary tiny';b.textContent='Enable';b.onclick=()=>{Lola.providerEnabled(p.id);refreshProviders()};row.appendChild(b)}
+    if(p.enabled){
+      const disable=document.createElement('button');disable.className='btn ghost tiny';disable.textContent='Disable';
+      disable.title='Stop new API calls using this provider. In-flight calls may still finish.';
+      disable.onclick=()=>{
+        if(Lola.providerDisabled(p.id)){refreshProviders()}
+        else alert('Unable to disable provider. Please retry.');
+      };
+      row.appendChild(disable);
+    }else{
+      const enable=document.createElement('button');enable.className='btn primary tiny';enable.textContent='Enable';
+      enable.onclick=()=>{
+        if(Lola.providerEnabled(p.id)){refreshProviders()}
+        else alert('Unable to enable provider. Please retry.');
+      };
+      row.appendChild(enable);
+    }
     const edit=document.createElement('button');edit.className='btn ghost tiny';edit.textContent='Edit';
     edit.onclick=()=>editProvider(p.id);row.appendChild(edit);
     const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Delete';
