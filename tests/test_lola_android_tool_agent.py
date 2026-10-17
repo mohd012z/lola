@@ -30,13 +30,23 @@ REGISTRY_KT = textwrap.dedent("""\
         fun register(spec: ToolSpec, handler: ToolHandler): ToolRegistry = this
         fun specs(): List<ToolSpec> = emptyList()
         fun has(name: String): Boolean = false
-        fun execute(name: String, argsJson: String): ToolExecutionResult {
-            return handlers[name]?.let {
-                try { ToolExecutionResult(name, it.invoke(argsJson)) }
-                catch (e: Throwable) { ToolExecutionResult(name, "x", "handler exception") }
-            } ?: ToolExecutionResult(name, "unknown tool: $name", "unknown tool")
+        fun execute(name: String, argsJson: String): ToolExecutionResult =
+            execute(name, argsJson, Cancellation.NONE)
+        fun execute(name: String, argsJson: String, cancellation: Cancellation): ToolExecutionResult {
+            if (cancellation.cancelled) throw Cancelled("tool execution stopped")
+            val handler = handlers[name] ?: return ToolExecutionResult(name, "unknown tool: $name", "unknown tool")
+            if (argsJson.length > maxArgumentChars) {
+                return ToolExecutionResult(name, "tool arguments exceed limit", "arguments too large")
+            }
+            val raw = try { handler.invoke(argsJson, cancellation) }
+                catch (e: Throwable) { return ToolExecutionResult(name, "x", "handler exception") }
+            return if (raw.length > maxOutputChars) {
+                ToolExecutionResult(name, "tool output exceeds limit", "output too large")
+            } else ToolExecutionResult(name, raw)
         }
         companion object {
+            const val maxArgumentChars = 16_000
+            const val maxOutputChars = 12_000
             fun builtIns(epochSeconds: Long = 0L): ToolRegistry = ToolRegistry()
                 .register(ToolSpec("echo", "e", "{}"), ToolHandler { JSONObject(it).optString("text", "") })
                 .register(ToolSpec("add", "a", "{}"), ToolHandler { "" })
@@ -55,14 +65,15 @@ AGENT_KT = textwrap.dedent("""\
         val toolCalls: List<ToolCall>,
         val transcript: List<ChatMessage>,
     )
-    class ToolCallAgent(private val maxRounds: Int = 8) {
-        init { require(maxRounds >= 1) { "maxRounds must be >= 1" } }
+    class ToolCallAgent(private val maxRounds: Int = 8, private val maxToolCalls: Int = 32) {
+        init { require(maxRounds >= 1) { "maxRounds must be >= 1" }; require(maxToolCalls >= 1) { "maxToolCalls must be >= 1" } }
         suspend fun run(prompt: String, provider: AIProvider, registry: ToolRegistry, cancellation: Cancellation = Cancellation.NONE): ToolAgentResult {
             val messages = mutableListOf<ChatMessage>()
             val allToolCalls = mutableListOf<ToolCall>()
             var lastText = ""
             var status = "DONE"
             var rounds = 0
+            var executedToolCalls = 0
             for (round in 1..maxRounds) {
                 if (cancellation.cancelled) { status = "CANCELLED"; break }
                 val r = provider.generate(GenerateRequest(prompt = prompt, messages = messages.toList(), tools = registry.specs()), cancellation)
@@ -70,11 +81,14 @@ AGENT_KT = textwrap.dedent("""\
                 lastText = r.text
                 if (r.toolCalls.isEmpty()) { status = "DONE"; messages.add(ChatMessage("assistant", lastText)); break }
                 messages.add(ChatMessage("assistant", lastText, toolCalls = r.toolCalls))
-                allToolCalls.addAll(r.toolCalls)
                 for (call in r.toolCalls) {
-                    val exec = registry.execute(call.name, call.arguments)
+                    if (executedToolCalls >= maxToolCalls) { status = "TOOL_BUDGET_EXCEEDED"; break }
+                    executedToolCalls++
+                    allToolCalls.add(call)
+                    val exec = registry.execute(call.name, call.arguments, cancellation)
                     messages.add(ChatMessage("tool", exec.output, toolCallId = call.id))
                 }
+                if (status == "CANCELLED" || status == "TOOL_BUDGET_EXCEEDED") break
                 if (round == maxRounds) { status = "MAX_ROUNDS" }
             }
             return ToolAgentResult(text = lastText, status = status, rounds = rounds, toolCalls = allToolCalls, transcript = messages.toList())

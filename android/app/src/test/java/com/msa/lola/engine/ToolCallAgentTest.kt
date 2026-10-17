@@ -171,4 +171,12 @@ class ToolCallAgentTest {
         assertEquals("CANCELLED", result.status)
         assertEquals(1, provider.requests)
     }
+    @Test fun `cumulative tool budget halts repetitive execution`() = runTest {
+        val p = ScriptedProvider(toolResult("echo", """{"text":"hi"}""", "c1"))
+        val res = ToolCallAgent(maxRounds = 8, maxToolCalls = 2)
+            .run("repeat", p, ToolRegistry.builtIns())
+        assertEquals("TOOL_BUDGET_EXCEEDED", res.status)
+        assertEquals(3, p.requests)
+        assertEquals(2, res.toolCalls.size)
+    }
 }
