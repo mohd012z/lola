@@ -346,7 +346,8 @@ body.in-work #workManagerOpen{display:inline-flex}
         <input id="pvFormat" class="search" style="margin-top:7px" list="fmtList" value="openai">
         <datalist id="fmtList"><option value="openai"><option value="github"><option value="huggingface"></datalist>
         <div class="sub" style="margin-top:4px">format: <code>openai</code> = /v1/chat/completions (OpenAI, Ollama, llama.cpp) · <code>github</code> = /chat/completions (GitHub Copilot API) · <code>huggingface</code> = Inference Providers (paste your <code>hf_…</code> token in the key field)</div>
-        <div class="row"><button class="btn primary" onclick="saveProvider()">Save provider</button><label style="display:flex;gap:6px;align-items:center;font-size:.8rem"><input id="pvEnabled" type="checkbox" checked> enabled</label></div>
+        <div class="row"><button id="pvSaveBtn" class="btn primary" onclick="saveProvider()">Save provider</button><button class="btn ghost" onclick="cancelProviderEdit()">Cancel</button><label style="display:flex;gap:6px;align-items:center;font-size:.8rem"><input id="pvEnabled" type="checkbox" checked> enabled</label></div>
+        <div id="pvEditHint" class="sub" role="status" aria-live="polite"></div>
       </div>
     </div>
   </div>
@@ -865,15 +866,47 @@ function refreshProviders(){
       +'<div class="sub" style="margin-top:3px">model '+esc(p.model||'')+' · '+(p.format==='github'?'🐙 github':(p.format==='huggingface'?'🤗 huggingface':'openai'))+' · key '+(p.api_key||'none')+'</div>';
     const row=document.createElement('div');row.className='row';
     if(p.id!==j.active){const b=document.createElement('button');b.className='btn primary tiny';b.textContent='Enable';b.onclick=()=>{Lola.providerEnabled(p.id);refreshProviders()};row.appendChild(b)}
+    const edit=document.createElement('button');edit.className='btn ghost tiny';edit.textContent='Edit';
+    edit.onclick=()=>editProvider(p.id);row.appendChild(edit);
     const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Delete';
-    del.onclick=()=>{if(confirm('Delete provider '+(p.name||p.id)+'?')){Lola.removeProvider(p.id);refreshProviders()}};
+    del.onclick=()=>{if(confirm('Delete provider '+(p.name||p.id)+'?')){if(Lola.removeProvider(p.id)){if(editingProviderId===p.id)cancelProviderEdit();refreshProviders()}else alert('Could not delete provider.')}};
     row.appendChild(del);d.appendChild(row);root.appendChild(d);
   });
 }
-function toggleProvForm(){$('provForm').style.display=$('provForm').style.display==='none'?'block':'none'}
+let editingProviderId=null;
+function clearProviderForm(){
+  editingProviderId=null;
+  $('pvName').value='';$('pvBase').value='';$('pvModel').value='';$('pvKey').value='';
+  $('pvFormat').value='openai';$('pvEnabled').checked=true;
+  $('pvKey').placeholder='API key (optional for local providers)';
+  $('pvSaveBtn').textContent='Save provider';$('pvEditHint').textContent='';
+}
+function cancelProviderEdit(){clearProviderForm();$('provForm').style.display='none'}
+function toggleProvForm(){
+  if($('provForm').style.display==='none'||editingProviderId){
+    clearProviderForm();$('provForm').style.display='block';
+  }else cancelProviderEdit();
+}
+function editProvider(id){
+  let data;
+  try{data=JSON.parse(Lola.providersJson())}catch(e){alert('Cannot load provider: '+e.message);return}
+  const p=(data.providers||[]).find(x=>x.id===id);
+  if(!p){alert('Provider no longer exists. Refresh and try again.');return}
+  editingProviderId=id;
+  $('pvName').value=p.name||'';
+  $('pvBase').value=p.base_url||'';
+  $('pvModel').value=p.model||'';
+  $('pvFormat').value=p.format||'openai';
+  $('pvEnabled').checked=!!p.enabled;
+  $('pvKey').value=''; // Never copy the redacted key into an editable field.
+  $('pvKey').placeholder='Leave blank to KEEP the existing API key';
+  $('pvSaveBtn').textContent='Save changes';
+  $('pvEditHint').textContent='Editing '+(p.name||p.id)+' — leave API key blank to keep it.';
+  $('provForm').style.display='block';
+  $('pvName').focus();
+}
 function presetProv(kind){
-  toggleProvForm();
-  if($('provForm').style.display==='none')toggleProvForm();
+  clearProviderForm();$('provForm').style.display='block';
   const P={
     ollama:{name:'ollama',base:'http://192.168.1.50:11434/v1',model:'llama3.2',fmt:'openai'},
     llama:{name:'llama-server',base:'http://192.168.1.50:8080/v1',model:'qwen2.5-coder',fmt:'openai'},
@@ -889,10 +922,12 @@ function saveProvider(){
   const key=$('pvKey').value;const en=$('pvEnabled').checked;
   const fmt=($('pvFormat').value||'openai').trim()||'openai';
   if(!base||!model){alert('Base URL and model are required.');return}
-  try{Lola.saveProvider(JSON.stringify({name,base_url:base,model,api_key:key,enabled:en,format:fmt}));refreshProviders()}
-  catch(e){alert('save failed: '+e.message)}
-  $('pvName').value='';$('pvBase').value='';$('pvModel').value='';$('pvKey').value='';$('pvFormat').value='openai';
-  toggleProvForm();
+  const payload={name,base_url:base,model,api_key:key,enabled:en,format:fmt};
+  if(editingProviderId)payload.id=editingProviderId;
+  let saved=false;
+  try{saved=Lola.saveProvider(JSON.stringify(payload))}catch(e){alert('Save failed: '+e.message);return}
+  if(!saved){alert('Save rejected. Your previous provider settings have not been changed.');return}
+  cancelProviderEdit();refreshProviders();
 }
 /* ---------- prefs ---------- */
 function loadPrefs(){
