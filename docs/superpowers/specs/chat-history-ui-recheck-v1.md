@@ -174,6 +174,47 @@ provider changes — this slice is UI + persistence only.
 - `.github/workflows/toolchain-check.yml`: both path lists + compile list +
   smoke step.
 
+## Recheck #2 (2026-10-17: "u messup the ui and integration")
+
+Two real defects, verified by re-reading the screen against `git show
+8e4dd3f` (the app's previous look):
+
+1. **Header identity** — recheck #1's `TopAppBar` crammed five `TextButton`s
+   (A−, A+, Agents, New chat, Provider) into the header: it overflowed a
+   phone and the app no longer looked like the app. Fix: the header is
+   restored VERBATIM (plain Row: `LOLA` + mode + `Provider`); the new
+   controls live on a slim second Row. Composer order also restored to the
+   original `[field][Send/Run][attach]` (recheck #1 had `attach` before
+   Send). Early-return full-screen switches verified safe (Compose slot
+   table keeps `remember`ed state) — NOT "fixed".
+2. **Integration: non-observable state** — `bridge.history` and
+   `bridge.selectedAgent` are plain Kotlin `var`s, not Compose state. A
+   layout reading them only recomposes when ANOTHER observable in the same
+   frame changes; on relaunch-resume (or an agent change with no other
+   state write) the log/indicator can render stale or empty. Fix:
+   screen-local observable mirrors (`var turns`, `var selectedAgent`)
+   synced at every mutation point (resume, recordTurn×3, newChat, select,
+   clear); `ConversationView`/follow-ups read `turns`.
+3. Gate needle re-anchored (stacked-phase rule): `screen_conversation_view`
+   pins `history = turns` + `turns = bridge.history` (the mirror + its
+   sync) instead of `history = bridge.history`.
+
+New K2 trap learned: `mutableListOf<String>` (no `()`) = "Property access
+cannot have explicit type arguments"; bare `mutableListOf()` can fail
+inference — `mutableListOf<String>()` is the shape.
+
+### Evidence (recheck #2)
+
+- Gates: `chat_history` **43/43**, `chat_attachments` 22/22,
+  `document_ocr` 21/21, `agent_ui` 21/21, `lifecycle_cancellation` 25/25,
+  `tool_agent` 20/20 — all GREEN; `py_compile` OK.
+- Full pytest: **1569 passed / 21 skipped** (30 subtests).
+- JVM: **238 run / 0 failed / 1 skipped** (`:app:testDebugUnitTest`),
+  `:app:assembleDebug` BUILD SUCCESSFUL; APK jar holds 21
+  `mlkit-google-ocr-models/` entries + 14 DEX (LOCAL_ONLY proof).
+- Commit `237c949` on `feat/document-ocr-offline-scanned-20261016`, PR #228
+  MERGEABLE against #221.
+
 ## Out of scope (next)
 
 - Mini chat overlay (draggable floating bubble over all tabs — already in
