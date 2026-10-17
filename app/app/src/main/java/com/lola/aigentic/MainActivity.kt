@@ -1456,6 +1456,20 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
+        /** Disconnect this provider for future requests without deleting the credential.
+         *  A request already in flight may finish; the app does not cancel it here.
+         */
+        @android.webkit.JavascriptInterface
+        fun providerDisabled(id: String): Boolean {
+            val p = providerStore.get(id) ?: return false
+            return try {
+                providerStore.save(p.copy(enabled = false))
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+
         private fun disableOtherProviders(keepId: String) {
             providerStore.list().filter { it.id != keepId && it.enabled }.forEach {
                 providerStore.save(it.copy(enabled = false))
