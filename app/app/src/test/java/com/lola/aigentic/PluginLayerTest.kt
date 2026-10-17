@@ -13,6 +13,27 @@ class PluginLayerTest {
         return d
     }
 
+    @Test
+    fun `chat transcript preserves multiline code tabs and unicode after reload`() {
+        val root = tempDir("multiline")
+        val store = ChatSessions(root)
+        val sid = store.create("Code", null)
+        val message = "fun main() {\\n\\tprintln(\\\"Hello 🌍\\\")\\n}\\n"
+            .replace("\\n", "\n").replace("\\t", "\t")
+        store.append(sid, ChatMessage("assistant", message))
+        assertEquals(message, ChatSessions(root).load(sid).single().content)
+        assertEquals(1, File(File(root, sid), "log.txt").readLines().size)
+    }
+
+    @Test
+    fun `legacy plain text transcript remains readable`() {
+        val root = tempDir("legacy_chat")
+        val store = ChatSessions(root)
+        val sid = store.create("Legacy", null)
+        File(File(root, sid), "log.txt").writeText("user\\tlegacy message\\n".replace("\\t", "\t").replace("\\n", "\n"))
+        assertEquals("legacy message", store.load(sid).single().content)
+    }
+
     // -- ChatSessions ------------------------------------------------------
 
     @Test
