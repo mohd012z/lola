@@ -36,3 +36,8 @@ venv/
 !.env.example
 *.pem
 *.key
+
+# local gradle build state (CI builds its own)
+android/.gradle/
+android/app/.cxx/
+android/app/build/

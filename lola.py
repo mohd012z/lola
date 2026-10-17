@@ -427,6 +427,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the LOLA Aigentic UI gate. Source-level gate for Anam's 'use lola aigentic ui and combine in lola' + screenshot fixes: the old WebView app's dark-navy identity (commit 1b640d8, index.html palette) is now the NATIVE app's Material3 theme applied app-wide in MainActivity (LolaAigenticTheme); edge-to-edge window + statusBarsPadding() so content never overlaps the notification/status header; and the agent SELECTOR (pill chips from the persisted roster, 'no agent' = plain prompt) sits above the chat composer, wired to bridge.selectedAgent. Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-v2-shell-smoke",
+        action="store_true",
+        help="Run the v2 shell + Works folder-import gate. Source-level gate for Anam's 'use lola aigentic ui (the LAYOUT)' + 'how to import any document in folder' + 'how to work offline/online': the old WebView app's fixed bottom nav (Chat/Works/Models/Plugins/Settings) is restored natively as the default screen; Works imports a SAF folder and reads every supported document off-device (PDF + on-device OCR + images + office, zero network); the corpus feeds the chat so a question answers about the imported folder (no corpus => byte-identical prompt). Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--gguf-competition-smoke",
         action="store_true",
         help="Run the P18 controlled GGUF competition gate (thread S9/S10): LCF/CEE vs the real tiny-GGUF (qwen2 0.5B). Measured where real (GGUF disk/RAM/cold-start/params from the actual file via lola_gguf; LCF capability from the proven decisive experiment, 0 neural calls, false-solved 0; LCF disk = the real P16 .lcf bytes), estimated where inference needs the Android engine (GGUF free-language — tagged 'estimated', never a fake number). Per-class scores for factual/procedural/technical_reasoning/transfer/free_language; NO overall IQ score; ownership() decides per class and emits the router policy. Deterministic, stdlib-only, zero model calls.",
@@ -986,6 +991,15 @@ def main() -> int:
         from lola_android_aigentic_ui import run_android_aigentic_ui_smoke
 
         result = run_android_aigentic_ui_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_v2_shell_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-v2-shell-smoke must run without target inputs.")
+        from lola_android_v2_shell import run_android_v2_shell_smoke
+
+        result = run_android_v2_shell_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 

@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.dp
 import com.msa.lola.chat.AgentProfileStore
 import com.msa.lola.chat.ChatHistoryStore
 import com.msa.lola.chat.LolaChatBridge
-import com.msa.lola.chat.LolaLiveChatScreen
 import com.msa.lola.cloud.ProviderFactory
 import com.msa.lola.data.ProviderConfigRepository
 import com.msa.lola.engine.GgufLocalEngine
@@ -24,6 +23,7 @@ import com.msa.lola.runtime.LolaRuntimeController
 import com.msa.lola.security.AndroidKeyStoreKeyProvider
 import com.msa.lola.security.KeystoreCipher
 import com.msa.lola.security.SecretStore
+import com.msa.lola.shell.LolaV2Shell
 import com.msa.lola.theme.LolaAigenticTheme
 import kotlinx.coroutines.launch
 
@@ -80,7 +80,9 @@ class MainActivity : ComponentActivity() {
                         // navy background behind the icons.
                         .statusBarsPadding(),
                 ) {
-                    LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                    // v2 shell: the old LOLA Aigentic app's bottom-nav layout
+                    // (Chat / Works / Models / Plugins / Settings).
+                    LolaV2Shell(bridge, modelLoader, configRepo, secrets, factory)
                 }
             }
         }

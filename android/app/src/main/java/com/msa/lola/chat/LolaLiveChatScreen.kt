@@ -45,6 +45,7 @@ import com.msa.lola.model.AndroidModelLoader
 import com.msa.lola.security.SecretStore
 import com.msa.lola.settings.LolaProviderSettingsScreen
 import com.msa.lola.settings.LolaSettingsHubScreen
+import com.msa.lola.works.DocumentWorks
 import kotlinx.coroutines.launch
 
 /**
@@ -98,6 +99,7 @@ fun LolaLiveChatScreen(
     configRepo: ProviderConfigRepository,
     secrets: SecretStore,
     factory: ProviderFactory,
+    worksCorpus: DocumentWorks.Corpus? = null,
 ) {
     var prompt by remember { mutableStateOf("") }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
@@ -139,6 +141,11 @@ fun LolaLiveChatScreen(
     LaunchedEffect(showAgents) {
         agentRoster = bridge.agentStore?.list() ?: emptyList()
     }
+    // Works corpus (v2 shell): when the Works tab has imported a folder, its
+    // off-device text becomes prompt context for the chat — the "answer about
+    // my imported documents" capability. Null (no corpus) => unchanged behaviour.
+    val worksContext: String? = worksCorpus?.takeIf { it.readCount > 0 }
+        ?.let { DocumentWorks().promptContext(it) }
     if (showAgents) {
         LolaAgentsScreen(
             store = bridge.agentStore!!,
@@ -414,6 +421,15 @@ fun LolaLiveChatScreen(
                         state = ChatBridgeState.Loading
                         agentProgress = if (agentMode) "agent • starting" else ""
                         scope.launch {
+                            // Works corpus context (v2 shell): when a folder has
+                            // been imported, the off-device document text is
+                            // prefixed to the prompt sent to the model (NOT to
+                            // the displayed user bubble) so a Works question
+                            // answers about the imported documents. No corpus =>
+                            // the exact pre-change prompt.
+                            val submitted = worksContext?.let {
+                                "Refer to these documents if relevant:\n$it\n\n$submitted"
+                            } ?: submitted
                             val next = if (agentMode) {
                                 bridge.submitAgent(submitted)
                             } else {

@@ -81,6 +81,7 @@ on:
       - "lola_android_chat_history.py"
       - "lola_android_chatgpt_api.py"
       - "lola_android_aigentic_ui.py"
+      - "lola_android_v2_shell.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -174,6 +175,7 @@ on:
       - "lola_android_chat_history.py"
       - "lola_android_chatgpt_api.py"
       - "lola_android_aigentic_ui.py"
+      - "lola_android_v2_shell.py"
       - "lola_decisive_experiment.py"
       - "fixtures/adaptive_execution/weak_phone.json"
       - "fixtures/adaptive_execution/mid_phone.json"
@@ -292,6 +294,7 @@ jobs:
             lola_android_chat_history.py \
             lola_android_chatgpt_api.py \
             lola_android_aigentic_ui.py \
+            lola_android_v2_shell.py \
             lola_decisive_experiment.py \
             analyze-apk.py \
             lola_mobile.py \
@@ -392,6 +395,8 @@ jobs:
         run: python lola.py --android-chatgpt-api-smoke
       - name: "LOLA Aigentic UI gate (dark-navy Aigentic identity as the app-wide native theme; edge-to-edge + statusBarsPadding so content never overlaps the notification header; agent selector above the composer)"
         run: python lola.py --android-aigentic-ui-smoke
+      - name: "v2 shell + Works folder-import gate (bottom-nav Chat/Works/Models/Plugins/Settings; Works imports a SAF folder and reads every document off-device; corpus feeds the chat)"
+        run: python lola.py --android-v2-shell-smoke
       - name: North-star decisive experiment (20 train / 20 unseen / false-solved)
         run: python lola.py --decisive-experiment
       - name: Tiny-to-Beast harness smoke test

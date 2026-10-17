@@ -342,6 +342,61 @@ RED on base: 4/7 fail (the 3 theme/inset + selector checks); GREEN: 7/7.
 Triple-registered (lola.py `--android-aigentic-ui-smoke`, stack-verify
 modules+stages, workflow paths/compile/smoke).
 
+## Recheck #6 (2026-10-17: "how i want to work offline/online, how to import any document in folder?, please use lola aigentic ui, the problem still persist")
+
+Anam's "the problem still persist" = the **LAYOUT** was still missing (recheck #5
+ported the COLORS). The old app (commit `1b640d8`, index.html) was a **tabbed
+app with a fixed bottom nav** — Chat / Works / Models / Plugins / Settings — and
+that structure is what the single-screen native app lacked. Also: he asked how
+offline/online works and how to import a **folder** of documents.
+
+### v2 shell (NEW `shell/LolaV2Shell.kt` — the default screen)
+
+The old app's bottom nav, rebuilt natively. `MainActivity` now mounts
+`LolaV2Shell` (was the bare chat screen). Tabs, reusing the existing gated
+screens (no chat logic duplicated):
+- **Chat** — `LolaLiveChatScreen` (unchanged), now with an optional
+  `worksCorpus` param (default null = byte-identical).
+- **Works** — `works/WorksTabScreen`: import a FOLDER (SAF OpenDocumentTree),
+  every document read OFF-DEVICE (PDF incl. scanned-OCR, images, txt/md/csv,
+  office), "Ask about these documents" hands the corpus to the Chat tab.
+- **Models** — the offline catalog (`ModelDialog`) as the tab body.
+- **Plugins** — the agent tools (`local_answer`, `recall`).
+- **Settings** — the categorized hub (recheck #4).
+
+### Works engine (NEW `works/DocumentWorks.kt` + `works/WorksTabScreen.kt`)
+
+`importTree(dir, reader)` walks a folder (recursively), reads every
+`SUPPORTED` extension via the SAME off-device `DocumentReader` the chat uses
+(PDF text → on-device ML Kit OCR for scans → images → office), and reports
+`readCount / skippedCount / totalChars` honestly (an `OcrNeeded` doc is counted
+skipped, never faked). `promptContext(corpus)` turns the corpus into prompt
+context with a per-doc + total budget. `copyTreeToDir` copies a SAF tree uri
+into a local dir the reader can walk (SAF uris aren't plain File paths).
+The chat prefixes the context to the SENT prompt (not the displayed bubble)
+only when a corpus is present — no corpus ⇒ the exact pre-change prompt.
+
+### How offline/online works (the answer, also in-app)
+
+- **Offline** = LOCAL_ONLY routing + an on-device GGUF (Models tab) for the
+  brain + Works reading documents off-device + on-device OCR. Zero network.
+- **Online** = AUTO / CLOUD routing using a saved cloud key (ChatGPT/Minda/
+  Groq, Cloud provider in Settings). CLOUD = cloud-first.
+
+### Gate (NEW `lola_android_v2_shell.py`, 7 checks)
+
+`v2_shell_exists`, `v2_bottom_nav_tabs` (the 5-tab list), `shell_is_default_screen`
+(Mount in MainActivity), `works_folder_import` (importTree + walkTopDown +
+OpenDocumentTree), `works_reads_offline` (same reader, Text/OcrNeeded),
+`works_corpus_feeds_chat`, `works_jvm_tests`. RED on base: 6/7 fail. GREEN: 7/7.
+Triple-registered (lola.py `--android-v2-shell-smoke`, stack-verify
+modules+stages, workflow paths/compile/smoke).
+
+**Evidence (recheck #6):** gate 7/7; JVM **252/0** (4 new DocumentWorksTest:
+recursive import + skip, per-doc outcomes, prompt-context budget); all 11
+Android gates green; pytest **1575/0**; BUILD SUCCESSFUL. String-template
+`$docs.size` → `${docs.size}` trap logged.
+
 ## Out of scope (next)
 
 - Mini chat overlay (draggable floating bubble over all tabs — already in
