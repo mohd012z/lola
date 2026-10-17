@@ -133,7 +133,11 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
     #    follow-ups + font size + new chat; records every outcome (Ready/
     #    Failed/Stopped) so the log stays truthful.
     checks.append(("screen_conversation_view",
-                   "ConversationView(" in screen and "history = bridge.history" in screen))
+                   "ConversationView(" in screen and "history = turns" in screen
+                   # recheck #2: turns is the screen-local observable mirror
+                   # of the (plain, non-observable) bridge.history, synced at
+                   # resume + every recordTurn — pin the sync, not the var.
+                   and "turns = bridge.history" in screen))
     checks.append(("screen_resumes_on_launch",
                    "bridge.resume()" in screen))
     checks.append(("screen_new_chat_button",
