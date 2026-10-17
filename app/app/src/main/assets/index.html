@@ -329,6 +329,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <h3>OpenAI-compatible providers — incl. remote GGUF servers</h3>
       <div class="sub">🤖 OpenAI: paste your API key from the OpenAI Platform, not a ChatGPT subscription. The OpenAI preset uses the host root because LOLA appends <code>/v1/chat/completions</code>. Never share your secret key in chats or commit it to Git.</div>
       <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
+      <div class="sub" style="margin-top:7px" role="note"><b>API spending control:</b> Only enable a cloud provider when you intend to use it. <b>Disable</b> prevents LOLA from starting new calls with that provider, including chats already bound to it. A request already in flight may finish. This does not stop charges from other apps or cancel OpenAI billing. A ChatGPT subscription is separate from API usage.</div>
       <div id="provList" style="margin-top:10px"></div>
       <div class="row" style="justify-content:space-between"><b>Add provider</b><button class="btn tiny ghost" onclick="toggleProvForm()">＋</button></div>
       <div class="sub" style="margin-top:6px">Quick presets (fill the form, then edit + save):</div>
@@ -933,6 +934,9 @@ function presetProv(kind){
     openai:{name:'ChatGPT OpenAI',base:'https://api.openai.com',model:'gpt-4o-mini',fmt:'openai'}
   }[kind];
   $('pvName').value=P.name;$('pvBase').value=P.base;$('pvModel').value=P.model;$('pvKey').value='';$('pvFormat').value=P.fmt;
+  // Cloud providers are configured first; enabling them requires an
+  // additional explicit action to avoid surprise metered API calls.
+  $('pvEnabled').checked=kind!=='openai';
 }
 function saveProvider(){
   const name=$('pvName').value.trim()||'provider';
