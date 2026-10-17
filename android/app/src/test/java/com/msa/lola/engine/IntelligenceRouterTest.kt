@@ -115,4 +115,49 @@ class IntelligenceRouterTest {
         assertTrue(result.needsRecheck)
     }
 
+    @Test fun autoCoroutineCancellationDoesNotTryNextProvider() = runTest {
+        var fallbackCalls = 0
+        val cancelledProvider = object : AIProvider {
+            override val id = "cancelled"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw java.util.concurrent.CancellationException("stop")
+            }
+        }
+        val fallback = object : AIProvider {
+            override val id = "fallback"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                fallbackCalls++
+                return GenerateResult("should not execute", id, false)
+            }
+        }
+        val router = IntelligenceRouter(FakeLocal(false), listOf(cancelledProvider, fallback))
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                router.generate(GenerateRequest("hello"), RoutingMode.AUTO)
+            }
+        }
+        assertEquals(0, fallbackCalls)
+    }
+
+    @Test fun hybridCoroutineCancellationDoesNotReturnLocalSuccess() = runTest {
+        val cancelledProvider = object : AIProvider {
+            override val id = "cancelled"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw java.util.concurrent.CancellationException("stop")
+            }
+        }
+        val router = IntelligenceRouter(FakeLocal(true), listOf(cancelledProvider))
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+            }
+        }
+    }
+
 }
