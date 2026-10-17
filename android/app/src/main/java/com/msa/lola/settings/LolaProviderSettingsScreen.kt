@@ -119,7 +119,16 @@ fun LolaProviderSettingsScreen(
                 val cfg = ProviderConfig(id, baseUrl, model, true, priorityText.toIntOrNull() ?: 100)
                 status = "Testing…"
                 scope.launch {
-                    status = "• " + probe.test(cfg, token)
+                    // Recheck #5 (Anam: "still the same"): Test connection used ONLY
+                    // the token typed in the form field. With a blank field (the
+                    // saved key is in the SecretStore) the factory's fail-closed
+                    // check returned "Not injectable" — you had to re-paste your
+                    // key just to test it. Fall back to the SAVED token when the
+                    // field is blank, exactly like chat does (LolaCloudInjector
+                    // reads the same SecretStore).
+                    val testToken = token.ifBlank { secrets.get(id) ?: "" }
+                    val note = if (token.isBlank()) " (saved token)" else ""
+                    status = "• " + probe.test(cfg, testToken) + note
                 }
             }) { Text("Test connection") }
             Button(onClick = {

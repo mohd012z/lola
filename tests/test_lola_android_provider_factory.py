@@ -94,6 +94,7 @@ SETTINGS_KT = textwrap.dedent("""
         configRepo.save(cfg)
         secrets.put(id, token)
         secrets.delete(id)
+        val testToken = token.ifBlank { secrets.get(id) ?: "" }
     }
 """)
 

@@ -92,7 +92,11 @@ def run_android_provider_factory_smoke(root: Path | None = None) -> dict:
     # 6. settings screen — masked token + test connection
     checks.append(("settings_masked_token",
                    "PasswordVisualTransformation" in settings and "secrets.put(" in settings))
-    checks.append(("settings_test_connection", "ProviderProbe" in settings and "Test connection" in settings))
+    checks.append(("settings_test_connection",
+                   "ProviderProbe" in settings and "Test connection" in settings
+                   # Recheck #5 ("still the same"): a blank form field must test
+                   # the SAVED token (SecretStore), not fail as "Not injectable".
+                   and "secrets.get(id)" in settings and "token.ifBlank" in settings))
     # Recheck #5 (Anam screenshot: NetworkOnMainThreadException on Test
     # connection): the probe must run its network round-trip OFF the calling
     # (main) thread. The settings button launches on the main thread, so the
