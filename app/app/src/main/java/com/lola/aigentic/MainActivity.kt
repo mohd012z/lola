@@ -1062,7 +1062,7 @@ class MainActivity : AppCompatActivity() {
 
         private fun assistantSelected(): String? {
             val selected = assistantSessions.selectedId()
-                ?: assistantSession?.takeIf { assistantSessions.get(it) != null }
+                ?: assistantSession?.takeIf { runCatching { assistantSessions.get(it) != null }.getOrDefault(false) }
                 ?: assistantSessions.list().firstOrNull()?.id
             assistantSession = selected
             if (selected != null && assistantSessions.selectedId() != selected) assistantSessions.select(selected)
