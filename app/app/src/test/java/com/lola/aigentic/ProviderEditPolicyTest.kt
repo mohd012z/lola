@@ -86,4 +86,24 @@ class ProviderEditPolicyTest {
             root.deleteRecursively()
         }
     }
+    @Test
+    fun `disabled provider stays inactive and retains the secret after reload`() {
+        val root = Files.createTempDirectory("lola-provider-disable-test").toFile()
+        try {
+            val store = ProviderStore(root)
+            val existing = original()
+            store.save(existing)
+            assertEquals(existing.id, store.active?.id)
+            store.save(existing.copy(enabled = false))
+            val after = ProviderStore(root)
+            assertEquals(null, after.active)
+            assertEquals(existing.apiKey, after.get(existing.id)?.apiKey)
+            assertFalse(after.get(existing.id)?.enabled ?: true)
+            after.save(existing.copy(enabled = true))
+            assertEquals(existing.id, ProviderStore(root).active?.id)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
 }
