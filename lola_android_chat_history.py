@@ -75,6 +75,7 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
     screen = _read(main / "chat/LolaLiveChatScreen.kt")
     view = _read(main / "chat/ConversationView.kt")
     settings = _read(main / "settings/LolaProviderSettingsScreen.kt")
+    hub = _read(main / "settings/LolaSettingsHubScreen.kt")
     main_act = _read(main / "MainActivity.kt")
     hist_t = _read(test / "chat/ChatHistoryTest.kt")
     bridge_t = _read(test / "chat/LolaChatBridgeHistoryTest.kt")
@@ -160,8 +161,12 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
                    and "fun FollowupChips(" not in view
                    and "displaySmall" not in view))
     checks.append(("screen_font_scale",
-                   "textScale" in screen and "coerceAtMost(1.5f)" in screen
-                   and "coerceAtLeast(0.8f)" in screen))
+                   # recheck #4: A−/A+ moved to the Settings hub (Chat category)
+                   # — the hub applies the same 0.8..1.5 bounds and writes
+                   # through its onTextScale callback (observable, recheck #2).
+                   "coerceAtMost(1.5f)" in hub and "coerceAtLeast(0.8f)" in hub
+                   and "onTextScale" in hub
+                   and '"Settings"' in screen and "showHub" in screen))
 
     # 4. ConversationView — Q&A pairs, honest stops/errors, agent provenance,
     #    follow-up chips, font scaling.
@@ -224,8 +229,8 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
                    and "LinearProgressIndicator" in model_ui
                    and '"Import a .gguf from this device"' in model_ui))
     checks.append(("model_dialog_wired_in_chat",
-                   "ModelDialog(modelLoader" in screen and '"Models"' in screen
-                   and "showModels" in screen))
+                   "ModelDialog(modelLoader" in screen and '"Models"' in hub
+                   and "showModels" in screen and "onManageModels" in hub))
     checks.append(("jvm_model_download_tests",
                    "class GgufModelDownloaderTest" in model_dn_t
                    and "downloads_stores_and_activates_a_valid_gguf" in model_dn_t
@@ -259,9 +264,12 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
                    and "controller.submitAgent(agentPersonaPrompt(selectedAgent, clean))" in bridge
                    and '"${it.name} (${it.capability.label})"' in bridge))
 
-    # 4d. screen — the multi-agent UI
+    # 4d. screen — the multi-agent UI (recheck #4: the "Agents" entry point
+    #     moved to the Settings hub; the manager itself is still opened from
+    #     the chat screen, as before)
     checks.append(("screen_agents_ui",
-                   "LolaAgentsScreen(" in screen and '"Agents"' in screen
+                   "LolaAgentsScreen(" in screen and '"Agents"' in hub
+                   and "showAgents" in screen and "onManageAgents" in hub
                    and "bridge.selectedAgent" in screen and "bridge.agentStore" in screen
                    and "AgentProfileStore(" in main_act))
     checks.append(("agents_screen_create_select",
@@ -271,6 +279,30 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
                    and "AgentCapability.entries.forEach" in agents_ui
                    and "store.remove(agent.id)" in agents_ui
                    and "onSelect(null)" in agents_ui))
+
+    # 4f. Recheck #4 (2026-10-17, "show what is needed, the rest put in
+    #     setting or category, rearrange all button") — the Settings hub
+    #     exists with its categories, and the chat surface is decluttered:
+    #     only New chat + Settings remain in the header; the A−/A+ font row
+    #     and the "Agents" button are GONE from the chat screen (they now
+    #     live in the hub). Pure-negative checks are anchored to a positive
+    #     presence (the "Settings" button) so an empty tree still goes RED.
+    checks.append(("hub_screen_categories",
+                   "fun LolaSettingsHubScreen(" in hub
+                   and '"Chat"' in hub and '"Agents"' in hub
+                   and '"Models"' in hub and '"Cloud provider"' in hub
+                   and "onManageProviders" in hub))
+    checks.append(("hub_reachable_from_chat",
+                   "LolaSettingsHubScreen(" in screen and '"Settings"' in screen
+                   and "showHub" in screen))
+    checks.append(("header_rearranged",
+                   '"New chat"' in screen and '"Settings"' in screen
+                   and '"Provider"' not in screen))
+    checks.append(("font_controls_out_of_chat",
+                   '"Settings"' in screen
+                   and '"A−"' not in screen and '"A+"' not in screen))
+    checks.append(("agents_button_out_of_chat",
+                   '"Settings"' in screen and '"Agents"' not in screen))
 
     # 4e. JVM tests exist (executed in the Android APK job)
     checks.append(("jvm_multiagent_tests",

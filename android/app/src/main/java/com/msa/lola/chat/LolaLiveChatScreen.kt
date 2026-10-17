@@ -21,7 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +42,7 @@ import com.msa.lola.engine.RoutingMode
 import com.msa.lola.model.AndroidModelLoader
 import com.msa.lola.security.SecretStore
 import com.msa.lola.settings.LolaProviderSettingsScreen
+import com.msa.lola.settings.LolaSettingsHubScreen
 import kotlinx.coroutines.launch
 
 /**
@@ -71,6 +71,16 @@ import kotlinx.coroutines.launch
  * "Ask LOLA anything."), the follow-up SUGGESTION chips (he wanted the dead
  * buttons FIXED, not new suggested prompts), and per-bubble timestamps.
  * Every element that remains traces to a documented request.
+ *
+ * Recheck #4 (2026-10-17, "create better ui show what is needed, the rest
+ * put in setting or category, rearrange all button"): the chat surface now
+ * shows ONLY what answering needs — header (LOLA + New chat + Settings),
+ * the conversation, the routing chips, the agent toggle, and the composer
+ * (Send/Stop/attach). Font size, agent management, model management and the
+ * cloud-provider screen moved into the categorized Settings hub
+ * (LolaSettingsHubScreen: Chat / Agents / Models / Cloud provider). The
+ * model STATUS line stays (state, not a control). The header identity is
+ * preserved (plain row, no app bar — the recheck #2 rule).
  */
 /**
  * The agent provenance card's tool-trace heading (Phase A gate pin — kept
@@ -87,13 +97,33 @@ fun LolaLiveChatScreen(
     secrets: SecretStore,
     factory: ProviderFactory,
 ) {
-    var showSettings by remember { mutableStateOf(false) }
-    if (showSettings) {
-        LolaProviderSettingsScreen(configRepo, secrets, factory) { showSettings = false }
-        return
-    }
+    var prompt by remember { mutableStateOf("") }
+    var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
+    var stopRequested by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(RoutingMode.AUTO) }
+    // Phase A: agent mode — the cloud orchestrates with lola's real tools
+    // (local_answer -> on-device engine, recall -> memory). When on, sending
+    // routes to bridge.submitAgent and the routing chips below are ignored.
+    var agentMode by remember { mutableStateOf(false) }
+    // Font scale for the conversation (Anam: editable font size). 0.8..1.5.
+    // OBSERVABLE: the Settings hub writes it through its onTextScale callback
+    // so the conversation recomposes (recheck #2's plain-var rule).
+    var textScale by remember { mutableStateOf(1f) }
+    // Offline model download (Anam): the Models dialog (catalog download +
+    // SAF import), reached from the Settings hub (recheck #4).
+    var showModels by remember { mutableStateOf(false) }
+    // Attachments: picked files, read OFF-DEVICE into text (DocumentReader).
+    // pendingDoc = (fileName, readableText); docStatus is ALWAYS shown when
+    // non-blank (success OR failure) — the previous screen hid failures.
+    var pendingDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var docStatus by remember { mutableStateOf("") }
+    // INTEGRATION: bridge.history is a plain (non-observable) var — mirror it
+    // here so the conversation log actually recomposes (recheck #2).
+    var turns by remember { mutableStateOf(emptyList<StoredTurn>()) }
+    var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
     // Multi-agent: the manager screen (create up to 10, pick professional
-    // type, select for this chat). Full-screen with its own Back button.
+    // type, select for this chat). Full-screen with its own Back button,
+    // reached from the Settings hub (recheck #4).
     // INTEGRATION: selectedAgent is a screen-local observable mirror of the
     // (plain, non-observable) bridge.selectedAgent — declared BEFORE the
     // early return because the manager screen reads/writes it.
@@ -112,27 +142,28 @@ fun LolaLiveChatScreen(
         )
         return
     }
-    var prompt by remember { mutableStateOf("") }
-    var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
-    var stopRequested by remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf(RoutingMode.AUTO) }
-    // Phase A: agent mode — the cloud orchestrates with lola's real tools
-    // (local_answer -> on-device engine, recall -> memory). When on, sending
-    // routes to bridge.submitAgent and the routing chips below are ignored.
-    var agentMode by remember { mutableStateOf(false) }
-    // Font scale for the conversation (Anam: editable font size). 0.8..1.5.
-    var textScale by remember { mutableStateOf(1f) }
-    // Offline model download (Anam): the Models dialog (catalog download +
-    // SAF import) replaces the picker-only model row.
-    var showModels by remember { mutableStateOf(false) }
-    // Attachments: picked files, read OFF-DEVICE into text (DocumentReader).
-    // pendingDoc = (fileName, readableText); docStatus is ALWAYS shown when
-    // non-blank (success OR failure) — the previous screen hid failures.
-    var pendingDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var docStatus by remember { mutableStateOf("") }
-    // INTEGRATION: bridge.history is a plain (non-observable) var — mirror it
-    // here so the conversation log actually recomposes (recheck #2).
-    var turns by remember { mutableStateOf(emptyList<StoredTurn>()) }
+    // Settings hub (recheck #4: font / agents / models / providers move out
+    // of the chat surface into categories). Declared after textScale,
+    // modelStatus and showAgents — the hub renders all three.
+    var showHub by remember { mutableStateOf(false) }
+    var showProvidersFromHub by remember { mutableStateOf(false) }
+    if (showHub) {
+        LolaSettingsHubScreen(
+            textScale = textScale,
+            onTextScale = { textScale = it },
+            modelStatus = modelStatus,
+            onManageAgents = { showHub = false; showAgents = true },
+            onManageModels = { showModels = true },
+            onManageProviders = { showProvidersFromHub = true },
+            onBack = { showHub = false },
+        )
+        return
+    }
+    // Cloud providers (ChatGPT / Minda / Groq) — reached from the hub.
+    if (showProvidersFromHub) {
+        LolaProviderSettingsScreen(configRepo, secrets, factory) { showProvidersFromHub = false }
+        return
+    }
 
     val context = LocalContext.current
     val openDocument = rememberLauncherForActivityResult(
@@ -162,7 +193,6 @@ fun LolaLiveChatScreen(
     // Phase A: live agent progress line ("agent • round 2 • calling local_answer").
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
     // Resume: restore the persisted conversation on launch (Anam: resume).
     LaunchedEffect(Unit) {
         bridge.resume()
@@ -192,48 +222,33 @@ fun LolaLiveChatScreen(
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Header — the app's previous look (restored in recheck #2): a plain
-        // row, no app bar. [LOLA] ......... [mode] [Provider]
+        // Header (recheck #4 rearrangement): [LOLA mode] ........ [New chat] [Settings].
+        // Provider moved into the Settings hub (categorized); font size too.
+        // Header IDENTITY preserved (plain row, no app bar — recheck #2 rule).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("LOLA", style = MaterialTheme.typography.headlineMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
+                Text("LOLA", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { showSettings = true }) { Text("Provider") }
+                Text(if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    scope.launch {
+                        bridge.newChat()
+                        turns = emptyList()
+                    }
+                }) { Text("New chat") }
+                TextButton(onClick = { showHub = true }) { Text("Settings") }
             }
         }
 
-        // New controls — one slim row (recheck #2: keep the header clean).
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) }) { Text("A−") }
-            TextButton(onClick = { textScale = (textScale + 0.1f).coerceAtMost(1.5f) }) { Text("A+") }
-            TextButton(onClick = { showAgents = true }) { Text("Agents") }
-            TextButton(onClick = {
-                scope.launch {
-                    bridge.newChat()
-                    turns = emptyList()
-                }
-            }) { Text("New chat") }
-        }
-
-        // On-device model row (Models dialog: catalog download + import).
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(onClick = { showModels = true }) { Text("Models") }
-            Text(
-                modelStatus,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        // Model status — STATE, not a control (recheck #4): management moved
+        // to Settings → Models; the line just tells what is loaded.
+        Text(
+            modelStatus,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         // Multi-agent: the selected professional agent (clear it to go back
         // to the plain prompt — byte-identical to no agent).

@@ -247,6 +247,59 @@ tree still goes RED — a bare `not in` is vacuously true on "").
 - JVM: **238 run / 0 failed / 1 skipped**; `assembleDebug` BUILD SUCCESSFUL.
 - Full pytest: 1569 passed / 21 skipped.
 
+## Recheck #4 (2026-10-17: "create better ui show what is needed, the rest put in setting or category, rearrange all button")
+
+**Verdict: the chat surface was carrying 5 control rows + 7 buttons.**
+Anam's rule (also in his `ui_redesign_preference`): show only what is needed
+on the chat screen; the rest goes to **settings or a category**; rearrange
+every button to a better function. Applied:
+
+### What the chat screen KEEPS (answering needs)
+
+- **Header (rearranged):** `[LOLA  mode] ……… [New chat] [Settings]`.
+  Header identity preserved (plain row, no app bar — recheck #2 rule). The
+  `Provider` button leaves (→ hub); the mode label moves next to LOLA.
+- **Model STATUS line** (quiet text, not a control — state stays visible,
+  management moves to the hub).
+- **Selected-agent chip + clear** (the ACTIVE choice; its manager moves to
+  the hub — same reasoning as the agent toggle staying on the surface).
+- **Conversation** (Q&A pairs, agent provenance, honest errors).
+- **Attachment chip + read status** (always-visible, recheck #1).
+- **Agent toggle (FilterChip)** — answering mode, a primary decision.
+- **Routing chips** LOCAL_ONLY / AUTO / HYBRID / CLOUD — where the answer
+  comes from, a primary decision (now 4 chips, scrollable).
+- **Composer** `[field] [Send/Run] [attach]` — unchanged order.
+
+### What MOVES to the categorized Settings hub (NEW `LolaSettingsHubScreen`)
+
+- **Chat** → font size A− / A+ (0.8..1.5, the documented editable
+  parameter). Observable: the hub writes through its `onTextScale` callback
+  so the conversation recomposes (recheck #2's plain-var rule).
+- **Agents** → Manage agents (opens `LolaAgentsScreen`, unchanged).
+- **Models** → current status + Manage models (opens `ModelDialog`,
+  unchanged).
+- **Cloud provider** → Configure (opens `LolaProviderSettingsScreen`,
+  unchanged — keys, priority, test connection).
+
+### Gate re-anchors (stacked-phase rule)
+
+- `screen_font_scale`: bounds now pinned in the HUB (`coerceAtMost(1.5f)`,
+  `coerceAtLeast(0.8f)`, `onTextScale`) + `Settings`/`showHub` in screen.
+- `screen_agents_ui`: `"Agents"` pin moves to the hub; screen keeps
+  `LolaAgentsScreen(` + `showAgents` + `onManageAgents`.
+- `model_dialog_wired_in_chat`: `"Models"` pin moves to the hub.
+- NEW (5): `hub_screen_categories`, `hub_reachable_from_chat`,
+  `header_rearranged` (`Provider` gone from screen),
+  `font_controls_out_of_chat`, `agents_button_out_of_chat` — the two
+  pure-negative checks are anchored to the positive `"Settings"` presence
+  so an empty tree still goes RED (recheck #3 lesson).
+- RED on base with the new gate: 48 checks, 5 fail (exactly the re-anchored
+  ones). GREEN on tree: 48/48.
+
+**Evidence (recheck #4):** gate 48/48; JVM + build in this commit; the
+hub holds no state of its own (font via callback; everything else is a
+navigation callback into the same screens the chat used).
+
 ## Out of scope (next)
 
 - Mini chat overlay (draggable floating bubble over all tabs — already in

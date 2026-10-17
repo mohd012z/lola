@@ -100,8 +100,15 @@ SETTINGS_KT = textwrap.dedent("""
 CHAT_KT = textwrap.dedent("""
     package com.msa.lola.chat
     fun chat() {
-        var showSettings by remember { false }
-        if (showSettings) LolaProviderSettingsScreen(repo, secrets, factory)
+        var showProvidersFromHub by remember { false }
+        if (showProvidersFromHub) LolaProviderSettingsScreen(repo, secrets, factory)
+    }
+""")
+
+HUB_KT = textwrap.dedent("""
+    package com.msa.lola.settings
+    fun hub() {
+        onManageProviders()
     }
 """)
 
@@ -122,6 +129,7 @@ def _synthetic_root(tmp: Path) -> Path:
     _write(tmp, "android/app/src/main/java/com/msa/lola/security/AndroidKeyStoreKeyProvider.kt", KS_KT)
     _write(tmp, "android/app/src/main/java/com/msa/lola/brain/EngineProviderAdapter.kt", ADAPTER_KT)
     _write(tmp, "android/app/src/main/java/com/msa/lola/settings/LolaProviderSettingsScreen.kt", SETTINGS_KT)
+    _write(tmp, "android/app/src/main/java/com/msa/lola/settings/LolaSettingsHubScreen.kt", HUB_KT)
     _write(tmp, "android/app/src/main/java/com/msa/lola/chat/LolaLiveChatScreen.kt", CHAT_KT)
     _write(tmp, "android/app/src/main/java/com/msa/lola/cloud/ProviderProbe.kt", PROBE_KT)
     tb = tmp / "android/app/src/test/java/com/msa/lola"
