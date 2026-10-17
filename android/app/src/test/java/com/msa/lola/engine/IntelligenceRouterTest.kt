@@ -135,10 +135,11 @@ class IntelligenceRouterTest {
             }
         }
         val router = IntelligenceRouter(FakeLocal(false), listOf(cancelledProvider, fallback))
-        assertThrows(java.util.concurrent.CancellationException::class.java) {
-            kotlinx.coroutines.runBlocking {
-                router.generate(GenerateRequest("hello"), RoutingMode.AUTO)
-            }
+        try {
+            router.generate(GenerateRequest("hello"), RoutingMode.AUTO)
+            fail("AUTO must propagate cancellation without trying another provider")
+        } catch (_: java.util.concurrent.CancellationException) {
+            // Expected: cancellation is not a recoverable provider failure.
         }
         assertEquals(0, fallbackCalls)
     }
@@ -153,10 +154,11 @@ class IntelligenceRouterTest {
             }
         }
         val router = IntelligenceRouter(FakeLocal(true), listOf(cancelledProvider))
-        assertThrows(java.util.concurrent.CancellationException::class.java) {
-            kotlinx.coroutines.runBlocking {
-                router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
-            }
+        try {
+            router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+            fail("HYBRID must not return a successful local response after cancellation")
+        } catch (_: java.util.concurrent.CancellationException) {
+            // Expected: cancellation must propagate.
         }
     }
 
