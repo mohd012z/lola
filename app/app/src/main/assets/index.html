@@ -327,6 +327,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div class="sheetBody">
     <div class="card">
       <h3>OpenAI-compatible providers — incl. remote GGUF servers</h3>
+      <div class="sub">🤖 OpenAI: paste your API key from the OpenAI Platform, not a ChatGPT subscription. The OpenAI preset uses the host root because LOLA appends <code>/v1/chat/completions</code>. Never share your secret key in chats or commit it to Git.</div>
       <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
       <div id="provList" style="margin-top:10px"></div>
       <div class="row" style="justify-content:space-between"><b>Add provider</b><button class="btn tiny ghost" onclick="toggleProvForm()">＋</button></div>
@@ -337,6 +338,7 @@ body.in-work #workManagerOpen{display:inline-flex}
         <button class="btn tiny ghost" onclick="presetProv('github')">🐙 GitHub Copilot API</button>
         <button class="btn tiny ghost" onclick="presetProv('huggingface')">🤗 HuggingFace (token)</button>
         <button class="btn tiny ghost" onclick="presetProv('groq')">⚡ Groq (mt4_ai)</button>
+        <button class="btn tiny ghost" onclick="presetProv('openai')">🤖 OpenAI (ChatGPT API)</button>
       </div>
       <div id="provForm" style="display:none">
         <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
@@ -912,7 +914,8 @@ function presetProv(kind){
     llama:{name:'llama-server',base:'http://192.168.1.50:8080/v1',model:'qwen2.5-coder',fmt:'openai'},
     github:{name:'github-copilot',base:'https://api.githubcopilot.com',model:'gpt-4o',fmt:'github'},
     huggingface:{name:'huggingface',base:'https://api-inference.huggingface.co',model:'meta-llama/Llama-3.1-8B-Instruct',fmt:'huggingface'},
-    groq:{name:'mt4_ai (groq)',base:'https://api.groq.com/openai',model:'llama-3.3-70b-versatile',fmt:'openai'}
+    groq:{name:'mt4_ai (groq)',base:'https://api.groq.com/openai',model:'llama-3.3-70b-versatile',fmt:'openai'},
+    openai:{name:'ChatGPT OpenAI',base:'https://api.openai.com',model:'gpt-4o-mini',fmt:'openai'}
   }[kind];
   $('pvName').value=P.name;$('pvBase').value=P.base;$('pvModel').value=P.model;$('pvKey').value='';$('pvFormat').value=P.fmt;
 }
