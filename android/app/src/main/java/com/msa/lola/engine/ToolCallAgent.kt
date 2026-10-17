@@ -84,6 +84,9 @@ class ToolCallAgent(private val maxRounds: Int = 8, private val maxToolCalls: In
             } catch (e: Cancelled) {
                 status = "CANCELLED"
                 break
+            } catch (e: java.util.concurrent.CancellationException) {
+                status = "CANCELLED"
+                break
             }
             if (cancellation.cancelled) { status = "CANCELLED"; break }
             rounds = round
