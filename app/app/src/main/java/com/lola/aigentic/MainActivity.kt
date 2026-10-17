@@ -1423,15 +1423,19 @@ class MainActivity : AppCompatActivity() {
         fun saveProvider(json: String): Boolean {
             return try {
                 val j = JSONObject(json)
-                val existing = j.optString("id", "").let { if (it.isBlank()) null else providerStore.get(it) }
-                val p = Provider(
+                val requestedId = j.optString("id", "")
+                val existing = requestedId.takeIf { it.isNotBlank() }?.let { providerStore.get(it) }
+                require(requestedId.isBlank() || existing != null) { "Provider no longer exists." }
+                val draft = Provider(
                     id = existing?.id ?: "p" + System.currentTimeMillis().toString(36),
                     name = j.optString("name", "provider"),
                     baseUrl = j.optString("base_url").trimEnd('/'),
                     apiKey = j.optString("api_key"),
                     model = j.optString("model"),
-                    enabled = j.optBoolean("enabled", false)
+                    enabled = j.optBoolean("enabled", false),
+                    format = j.optString("format", existing?.format ?: "openai"),
                 )
+                val p = ProviderEditPolicy.merge(existing, draft)
                 providerStore.save(p)
                 if (p.enabled) disableOtherProviders(p.id)
                 true
