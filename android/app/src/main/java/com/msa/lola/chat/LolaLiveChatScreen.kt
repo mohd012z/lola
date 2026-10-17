@@ -142,6 +142,9 @@ fun LolaLiveChatScreen(
     var agentMode by remember { mutableStateOf(false) }
     // Font scale for the conversation (Anam: editable font size). 0.8..1.5.
     var textScale by remember { mutableStateOf(1f) }
+    // Offline model download (Anam): the Models dialog (catalog download +
+    // SAF import) replaces the picker-only model row.
+    var showModels by remember { mutableStateOf(false) }
     // Attachments: picked files, read OFF-DEVICE into text (DocumentReader).
     // pendingDoc = (fileName, readableText); docStatus is ALWAYS shown when
     // non-blank (success OR failure) — the previous screen hid failures.
@@ -177,12 +180,6 @@ fun LolaLiveChatScreen(
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
-    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            val health = modelLoader.importAndLoad(uri)
-            modelStatus = health.detail
-        }
-    }
     // Resume: restore the persisted conversation on launch (Anam: resume).
     LaunchedEffect(Unit) {
         bridge.resume()
@@ -237,19 +234,21 @@ fun LolaLiveChatScreen(
             )
         },
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
+        // Offline model download: the Models dialog (catalog + import).
+        if (showModels) {
+            ModelDialog(modelLoader, modelStatus, onStatus = { modelStatus = it }, onDismiss = { showModels = false })
+        }
+
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // On-device model row (GGUF import + status).
+            // On-device model row (Models dialog: catalog download + import).
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
-                    onClick = { modelPicker.launch(arrayOf("application/octet-stream", "application/*")) },
-                ) { Text("Select GGUF") }
+                OutlinedButton(onClick = { showModels = true }) { Text("Models") }
                 Text(
                     modelStatus,
                     style = MaterialTheme.typography.bodySmall,

@@ -2,8 +2,11 @@ package com.msa.lola.model
 
 import android.content.Context
 import android.net.Uri
+import com.msa.lola.engine.Cancellation
 import com.msa.lola.engine.GgufLocalEngine
 import com.msa.lola.engine.ProviderHealth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class AndroidModelLoader(
     context: Context,
@@ -11,7 +14,39 @@ class AndroidModelLoader(
     private val onModelSwitch: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
-    private val store = GgufModelStore(java.io.File(appContext.filesDir, "models"))
+    private val _store = GgufModelStore(java.io.File(appContext.filesDir, "models"))
+
+    /** The on-device model store (exposed for the offline model downloader). */
+    val store: GgufModelStore get() = _store
+
+    /**
+     * Offline model download (Anam: "need to offline model download") — the
+     * curated [ModelCatalog] allow-list; an EXPLICIT user action (fetches the
+     * model, never the prompt — LOCAL_ONLY inference still holds after).
+     * Progress + cancellation (P45 [Cancellation]); the store validates the
+     * GGUF magic and activates the model; a mid-download switch cancels the
+     * session exactly as a SAF import does (onModelSwitch).
+     */
+    suspend fun downloadAndLoad(
+        item: ModelCatalogItem,
+        downloader: GgufModelDownloader,
+        cancellation: Cancellation,
+        onProgress: (Long, Long?) -> Unit,
+    ): ProviderHealth {
+        onModelSwitch()
+        // The blocking copy (1 MB chunks) + native load must NOT run on the
+        // main thread (ANR) — IO dispatcher; onProgress hops to Main in the UI.
+        return withContext(Dispatchers.IO) {
+            try {
+                val stored = downloader.download(item, _store, cancellation, onProgress)
+                engine.loadModel(stored.file.absolutePath)
+            } catch (t: DownloadCancelled) {
+                ProviderHealth(false, "Model download cancelled")
+            } catch (t: Throwable) {
+                ProviderHealth(false, "Model download failed: ${t.message ?: "unknown"}")
+            }
+        }
+    }
 
     suspend fun importAndLoad(uri: Uri): ProviderHealth {
         val resolver = appContext.contentResolver

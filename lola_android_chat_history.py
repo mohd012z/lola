@@ -39,7 +39,17 @@ recordTurn stamps the "Name (Capability)" label) + the UI (Agents button →
 LolaAgentsScreen create/select/delete; selected-agent indicator + clear; the
 answer bubble shows which agent produced the work).
 
-Deterministic, stdlib, no Android, no network, 0 model calls (36 checks).
+OFFLINE MODEL DOWNLOAD (Anam, 2026-10-17: "need to offline model download"):
+model/GgufModelDownloader (ModelCatalog — curated https HF allow-list;
+ModelTransport seam + HttpURLConnection impl; GgufModelDownloader — https-
+only, counting stream with P45 Cancellation (cancel -> DownloadCancelled ->
+store deletes the .part, nothing half-activated); store.import validates the
+GGUF magic) + AndroidModelLoader.downloadAndLoad (IO dispatcher, honest
+ProviderHealth on cancel/fail) + chat/ModelDialog (catalog download with
+live progress + Cancel, SAF import kept) wired into the chat model row
+("Models" button).
+
+Deterministic, stdlib, no Android, no network, 0 model calls (43 checks).
 Usage: python3 lola_android_chat_history.py
 """
 from __future__ import annotations
@@ -69,6 +79,10 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
     hist_t = _read(test / "chat/ChatHistoryTest.kt")
     bridge_t = _read(test / "chat/LolaChatBridgeHistoryTest.kt")
     ma_t = _read(test / "chat/MultiAgentTest.kt")
+    model_dn = _read(main / "model/GgufModelDownloader.kt")
+    model_dn_t = _read(test / "model/GgufModelDownloaderTest.kt")
+    model_ui = _read(main / "chat/ModelDialog.kt")
+    model_l = _read(main / "model/AndroidModelLoader.kt")
 
     checks: list[tuple[str, bool]] = []
 
@@ -169,6 +183,42 @@ def run_android_chat_history_smoke(root: Path | None = None) -> dict:
     # 6. composition root wires the store (LOCAL_ONLY, no token).
     checks.append(("main_wires_history_store",
                    "ChatHistoryStore(" in main_act and "bridge.historyStore" in main_act))
+
+    # 4f. Offline model download (Anam: "need to offline model download")
+    checks.append(("model_catalog_allow_list",
+                   "object ModelCatalog" in model_dn
+                   and "ALL: List<ModelCatalogItem>" in model_dn
+                   and "huggingface.co" in model_dn
+                   and "approxSizeLabel" in model_dn))
+    checks.append(("model_downloader_seam",
+                   "interface ModelTransport" in model_dn
+                   and "fun open(item: ModelCatalogItem): ModelHttpResult" in model_dn
+                   and "class HttpUrlModelTransport : ModelTransport" in model_dn
+                   and "fun download(" in model_dn
+                   and "startsWith(\"https://\")" in model_dn
+                   and "class DownloadCancelled" in model_dn))
+    checks.append(("model_download_cancellation",
+                   "cancellation.cancelled" in model_dn and "DownloadCancelled()" in model_dn
+                   and "DownloadStream(" in model_dn))
+    checks.append(("model_loader_download",
+                   "suspend fun downloadAndLoad(" in model_l
+                   and "withContext(Dispatchers.IO)" in model_l
+                   and "\"Model download cancelled\"" in model_l))
+    checks.append(("model_dialog_ui",
+                   "fun ModelDialog(" in model_ui
+                   and "ModelCatalog.ALL.forEach" in model_ui
+                   and "DownloadTokens.register" in model_ui and "DownloadTokens.cancel" in model_ui
+                   and "LinearProgressIndicator" in model_ui
+                   and '"Import a .gguf from this device"' in model_ui))
+    checks.append(("model_dialog_wired_in_chat",
+                   "ModelDialog(modelLoader" in screen and '"Models"' in screen
+                   and "showModels" in screen))
+    checks.append(("jvm_model_download_tests",
+                   "class GgufModelDownloaderTest" in model_dn_t
+                   and "downloads_stores_and_activates_a_valid_gguf" in model_dn_t
+                   and "cancel_mid_stream_deletes_part_and_activates_nothing" in model_dn_t
+                   and "non_https_url_is_rejected" in model_dn_t
+                   and "catalog_is_a_curated_https_allow_list" in model_dn_t))
 
     # 4b. Multi-agent — the roster + pure persona wrapper
     checks.append(("agent_capability_enum",

@@ -10,6 +10,8 @@ Two follow-ups folded in the same day (Anam, 2026-10-17):
 - **"add multi agents/chat, can create 10 agents to identify their work - can
   select the capability professional type"** → the multi-agent roster
   (below, §Multi-agent).
+- **"need to offline model download"** → the curated https model catalog +
+  cancellable downloader (below, §Offline model download).
 
 ## Recheck findings (each fixed)
 
@@ -111,6 +113,32 @@ surface id — the persistence layer is surface-ready now.
   under the model row with a **clear** (back to the plain prompt); every
   answer bubble labels the agent that produced the work.
 
+## Offline model download ("need to offline model download")
+
+A fresh install had no way to get a GGUF on the device except the SAF picker
+(the file had to already be there) — defeating offline-first. Now:
+- **`model/GgufModelDownloader.kt`** (new): `ModelCatalog` — a curated
+  https-only allow-list of 4 small/medium GGUFs (HuggingFace `resolve`
+  URLs: SmolLM2 135M/360M Q8_0, Qwen2.5 0.5B Q8_0, Qwen2.5 1.5B Q4_0).
+  `ModelTransport` seam (pure JVM; `HttpUrlModelTransport` =
+  HttpURLConnection GET + redirect-follow) → the download loop is unit-
+  testable with a fake stream. `GgufModelDownloader.download` — https-only
+  check, counting stream (progress callbacks), **P45 Cancellation**
+  (cancel → `DownloadCancelled` on the next read → the store's import catch
+  deletes the `.part` — no half-model is ever activated), then
+  `store.import` (existing: magic validation + atomic rename + setActive).
+- **`AndroidModelLoader.downloadAndLoad`**: runs on `Dispatchers.IO` (the
+  1 MB-chunk copy + native load must not ANR the main thread), fires
+  `onModelSwitch` (same P45 contract as a SAF import — cancels any
+  superseded session), returns honest `ProviderHealth` on cancel/failure.
+- **`chat/ModelDialog.kt`** (new): the **Models** dialog replacing the
+  picker-only row — catalog rows with Download (+ live progress + Cancel),
+  "Import a .gguf from this device" (the pre-existing SAF path, kept), and
+  the privacy note (the download fetches the MODEL only — prompts never
+  leave the device; LOCAL_ONLY inference still holds after).
+- **Privacy**: the download is an EXPLICIT user action, https-only, from a
+  hand-picked allow-list — it fetches the model file, never the prompt.
+
 ## Privacy invariants (unchanged)
 
 LOCAL_ONLY: history is DataStore on-device; the blob never carries a token
@@ -127,16 +155,16 @@ provider changes — this slice is UI + persistence only.
 ## Evidence
 
 - Gates: `chat_attachments` 22/22, `document_ocr` 21/21, **`chat_history`
-  36/36** (history + independence + multi-agent), `agent_ui` 21/21,
-  `lifecycle_cancellation` 25/25, `minda_defaults` 11/11,
+  43/43** (history + independence + multi-agent + offline model download),
+  `agent_ui` 21/21, `lifecycle_cancellation` 25/25, `minda_defaults` 11/11,
   `provider_factory` 20/20 — all GREEN; `py_compile` all `.py` OK; YAML OK;
-  `lola_stack_verify.py` passes with the new `android_chat_history` stage.
+  `lola_stack_verify.py` passes with the `android_chat_history` stage.
 - Full pytest: **1569 passed / 21 skipped**.
-- JVM: `ChatHistoryTest` (6 incl. surface independence + token absence),
-  `LolaChatBridgeHistoryTest` (6 incl. independent surfaces never share),
-  `MultiAgentTest` (10: roster cap/unique/honest errors/relaunch/corrupt,
-  persona purity, engine-sees-persona-but-history-stays-clean) — in the APK
-  job.
+- JVM: `ChatHistoryTest` (6), `LolaChatBridgeHistoryTest` (6),
+  `MultiAgentTest` (10), `GgufModelDownloaderTest` (6: valid-GGUF
+  store+activate+progress, cancel-mid-stream deletes .part + activates
+  nothing, bad magic honest, non-https rejected, curated allow-list,
+  cancel→honest health) — in the APK job.
 
 ## Registration
 
