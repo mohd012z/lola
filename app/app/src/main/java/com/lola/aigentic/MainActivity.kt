@@ -1150,7 +1150,23 @@ class MainActivity : AppCompatActivity() {
                 ?: assistantProviders.active
             assistantPending = true
             assistantError = null
-            assistantSessions.append(sid, ChatMessage("user", msg))
+            // Snapshot the originating thread BEFORE appending the current turn.
+            // The provider receives exactly one copy of the new user message.
+            val priorHistory = try {
+                assistantSessions.load(sid).takeLast(30)
+            } catch (e: Exception) {
+                assistantError = "history error: " + e.message
+                assistantPending = false
+                return false
+            }
+            try {
+                assistantSessions.append(sid, ChatMessage("user", msg))
+            } catch (e: Exception) {
+                assistantError = "save error: " + e.message
+                assistantPending = false
+                return false
+            }
+            try {
             Thread {
               try {
                 var reply: String
@@ -1160,10 +1176,10 @@ class MainActivity : AppCompatActivity() {
                         "this panel will use it for real AI replies."
                 } else {
                     try {
-                        val history = assistantSessions.load(sid).takeLast(31)
                         val messages = buildList {
                             add(ChatMessage("system", prefs.template))
-                            addAll(history)
+                            addAll(priorHistory)
+                            add(ChatMessage("user", msg))
                         }
                         reply = chatClient.complete(provider, messages)
                     } catch (e: Exception) {
@@ -1180,6 +1196,11 @@ class MainActivity : AppCompatActivity() {
                 assistantPending = false
               }
             }.start()
+            } catch (e: Exception) {
+                assistantError = "worker start error: " + e.message
+                assistantPending = false
+                return false
+            }
             return true
         }
 
