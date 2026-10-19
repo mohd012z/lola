@@ -28,3 +28,18 @@ The path-filtered **Codespaces configuration check** validates JSON, tool versio
 - A private repo's Actions runs may consume included CI minutes.
 - Never commit API keys, `.env` files, personal data or model weights. Use GitHub secrets as appropriate.
 - Do not merge this PR until the new check passes and a real Codespace boots successfully.
+
+## Offline verification and zero-step GitHub Actions failures
+
+Run these tests from the repository root in any Python 3.11+ terminal, including a Codespace, without downloading the Android SDK or a GGUF model:
+
+```bash
+python3 .devcontainer/verify.py
+python3 -m unittest discover -s .devcontainer -p 'test_verify.py' -v
+```
+
+The tests verify configuration safety and contract consistency only. The container's actual image download, startup and extension loading must be observed in a real Codespace.
+
+**If a GitHub Actions job fails immediately with zero recorded steps**, its Python test body has not executed. This is not a test assertion failure: open the GitHub Actions run, inspect its top-of-page failure annotations, check account Actions usage and budgets, and contact GitHub Support if the runner is still blocked. In particular, private repositories use account-provided GitHub-hosted runner allowances; repo-file changes cannot remove an account-level budget restriction. Do not make the repository public, put credentials into YAML, disable required checks, or claim CI is green to bypass the blockage.
+
+This guide provides an alternate local verification path while the runner is blocked; it does not turn a failed GitHub status check into a passing status check.
