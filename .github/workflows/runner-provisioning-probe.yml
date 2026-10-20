@@ -3,6 +3,11 @@ name: Runner provisioning probe
 # Isolated from Android builds: determines whether GitHub can start even a
 # minimal hosted job. A failure before the first step is NOT an Android failure.
 on:
+  push:
+    branches:
+      - fix/repair-audit-20261020
+    paths:
+      - .github/workflows/runner-provisioning-probe.yml
   workflow_dispatch:
 
 permissions:
