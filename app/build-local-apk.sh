@@ -25,16 +25,19 @@ TOOLS="$SDK/build-tools/34.0.0"
 [[ -x "$TOOLS/zipalign" ]] || die "Install Android SDK build-tools 34.0.0 (zipalign missing)."
 [[ -f "gradle/wrapper/gradle-wrapper.jar" ]] || die "Gradle wrapper JAR is missing."
 [[ -f "gradlew" ]] || die "Gradle wrapper script is missing."
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum missing; install coreutils before starting the build."
+if [[ "${LOLA_DEVICE_SMOKE:-0}" == "1" ]]; then
+  command -v adb >/dev/null 2>&1 || die "LOLA_DEVICE_SMOKE=1 but adb is unavailable."
+fi
 
-chmod +x "./gradlew"
 info "Running JVM unit tests..."
-./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+bash ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
 info "Running Android lint..."
-./gradlew :app:lintDebug --no-daemon --stacktrace
+bash ./gradlew :app:lintDebug --no-daemon --stacktrace
 
 info "Building debug APK..."
-./gradlew :app:assembleDebug --no-daemon --stacktrace
+bash ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 [[ -s "$APK" ]] || die "Gradle returned success but APK was not generated."
@@ -47,7 +50,6 @@ mkdir -p "$OUT_DIR"
 OUT="$OUT_DIR/lola-aigentic-debug.apk"
 cp "$APK" "$OUT"
 [[ -s "$OUT" ]] || die "Unable to copy verified APK."
-command -v sha256sum >/dev/null 2>&1 || die "sha256sum missing; cannot produce required checksum."
 (cd "$OUT_DIR" && sha256sum "$(basename "$OUT")" > lola-aigentic-debug.sha256)
 (cd "$OUT_DIR" && sha256sum -c lola-aigentic-debug.sha256) || die "APK checksum validation failed."
 
