@@ -30,6 +30,9 @@ chmod +x "./gradlew"
 info "Running JVM unit tests..."
 ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
+info "Running Android lint..."
+./gradlew :app:lintDebug --no-daemon --stacktrace
+
 info "Building debug APK..."
 ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
@@ -48,6 +51,8 @@ if command -v sha256sum >/dev/null 2>&1; then
   (cd "$OUT_DIR" && sha256sum "$(basename "$OUT")" > lola-aigentic-debug.sha256)
 fi
 
-info "VERIFIED APK: $OUT"
+info "BUILD_VERIFIED: $OUT"
+info "INSTALL_VERIFIED: NOT_RUN (requires connected Android device)"
+info "RUNTIME_VERIFIED: NOT_RUN (requires on-device smoke tests)"
 info "Android install: adb install -r \"$OUT\""
 info "This debug APK uses the default development signing key. Do not distribute it as a production release."
