@@ -52,7 +52,23 @@ command -v sha256sum >/dev/null 2>&1 || die "sha256sum missing; cannot produce r
 (cd "$OUT_DIR" && sha256sum -c lola-aigentic-debug.sha256) || die "APK checksum validation failed."
 
 info "BUILD_VERIFIED: $OUT (unit tests, lint, assemble, signature, alignment, checksum)"
-info "INSTALL_VERIFIED: NOT_RUN (requires connected Android device)"
-info "RUNTIME_VERIFIED: NOT_RUN (requires on-device smoke tests)"
+if [[ "${LOLA_DEVICE_SMOKE:-0}" == "1" ]]; then
+  command -v adb >/dev/null 2>&1 || die "LOLA_DEVICE_SMOKE=1 but adb is unavailable."
+  mapfile -t devices < <(adb devices | awk 'NR>1 && $2=="device" {print $1}')
+  (("${#devices[@]}" == 1)) || die "Device smoke test requires exactly one authorized device; found ${#devices[@]}."
+  serial="${devices[0]}"
+  info "Installing on Android device $serial..."
+  adb -s "$serial" install -r "$OUT" || die "Device installation failed."
+  info "INSTALL_VERIFIED: $serial"
+  info "Launching Android application..."
+  adb -s "$serial" shell am force-stop com.lola.aigentic || die "Unable to reset application."
+  launch="$(adb -s "$serial" shell monkey -p com.lola.aigentic -c android.intent.category.LAUNCHER 1 2>&1)" || die "Launcher smoke test failed: $launch"
+  [[ "$launch" == *"Events injected: 1"* ]] || die "Launcher did not confirm event injection: $launch"
+  info "LAUNCH_SMOKE: PASS (launcher event only; no inference or stability claim)"
+  info "RUNTIME_VERIFIED: NOT_RUN (requires behavioral tests)"
+else
+  info "INSTALL_VERIFIED: NOT_RUN (set LOLA_DEVICE_SMOKE=1 with one authorized device)"
+  info "RUNTIME_VERIFIED: NOT_RUN (requires on-device behavioral tests)"
+fi
 info "Android install: adb install -r \"$OUT\""
 info "This debug APK uses the default development signing key. Do not distribute it as a production release."
