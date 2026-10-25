@@ -59,7 +59,7 @@ jobs:
           test -s "$APK"
           BADGING="$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK")"
           printf '%s\n' "$BADGING" | sed -n '1,8p'
-          printf '%s\n' "$BADGING" | grep -q "^package: name='com.lola.aigentic'"
+          [[ "$BADGING" == *"package: name='com.lola.aigentic'"* ]] || { echo "Unexpected APK package identity" >&2; exit 1; }
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$APK"
           "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK"
           sha256sum "$APK" | tee apk-sha256.txt
