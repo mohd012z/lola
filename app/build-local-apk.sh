@@ -64,7 +64,12 @@ if [[ "${LOLA_DEVICE_SMOKE:-0}" == "1" ]]; then
   adb -s "$serial" shell am force-stop com.lola.aigentic || die "Unable to reset application."
   launch="$(adb -s "$serial" shell monkey -p com.lola.aigentic -c android.intent.category.LAUNCHER 1 2>&1)" || die "Launcher smoke test failed: $launch"
   [[ "$launch" == *"Events injected: 1"* ]] || die "Launcher did not confirm event injection: $launch"
-  info "LAUNCH_SMOKE: PASS (launcher event only; no inference or stability claim)"
+  # A launcher event alone does not establish that the app process survived startup.
+  sleep 3
+  pid="$(adb -s "$serial" shell pidof com.lola.aigentic 2>/dev/null | tr -d '\r' | xargs)" || true
+  [[ -n "$pid" ]] || die "Launcher event was delivered, but application process is not running after 3 seconds."
+  info "PROCESS_SMOKE: PASS (PID $pid observed after startup; not a stability or functional test)"
+  info "LAUNCH_SMOKE: PASS (launcher event and short-lived process observed)"
   info "RUNTIME_VERIFIED: NOT_RUN (requires behavioral tests)"
 else
   info "INSTALL_VERIFIED: NOT_RUN (set LOLA_DEVICE_SMOKE=1 with one authorized device)"
