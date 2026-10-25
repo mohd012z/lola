@@ -55,8 +55,9 @@ cp "$APK" "$OUT"
 
 info "BUILD_VERIFIED: $OUT (unit tests, lint, assemble, signature, alignment, checksum)"
 if [[ "${LOLA_DEVICE_SMOKE:-0}" == "1" ]]; then
-  command -v adb >/dev/null 2>&1 || die "LOLA_DEVICE_SMOKE=1 but adb is unavailable."
-  mapfile -t devices < <(adb devices | awk 'NR>1 && $2=="device" {print $1}')
+  # Capture adb's exit status explicitly: process substitution can hide adb failures.
+  adb_list="$(adb devices)" || die "Unable to enumerate Android devices."
+  mapfile -t devices < <(printf '%s\n' "$adb_list" | awk 'NR>1 && $2=="device" {print $1}')
   (("${#devices[@]}" == 1)) || die "Device smoke test requires exactly one authorized device; found ${#devices[@]}."
   serial="${devices[0]}"
   info "Installing on Android device $serial..."
