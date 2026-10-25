@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a verified, installable LOLA Aigentic debug APK without GitHub Actions.
+# Verify a LOLA Aigentic debug APK build without GitHub Actions.
 # No paid runner or API service is used by this script.
 set -Eeuo pipefail
 
@@ -47,11 +47,11 @@ mkdir -p "$OUT_DIR"
 OUT="$OUT_DIR/lola-aigentic-debug.apk"
 cp "$APK" "$OUT"
 [[ -s "$OUT" ]] || die "Unable to copy verified APK."
-if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$OUT_DIR" && sha256sum "$(basename "$OUT")" > lola-aigentic-debug.sha256)
-fi
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum missing; cannot produce required checksum."
+(cd "$OUT_DIR" && sha256sum "$(basename "$OUT")" > lola-aigentic-debug.sha256)
+(cd "$OUT_DIR" && sha256sum -c lola-aigentic-debug.sha256) || die "APK checksum validation failed."
 
-info "BUILD_VERIFIED: $OUT"
+info "BUILD_VERIFIED: $OUT (unit tests, lint, assemble, signature, alignment, checksum)"
 info "INSTALL_VERIFIED: NOT_RUN (requires connected Android device)"
 info "RUNTIME_VERIFIED: NOT_RUN (requires on-device smoke tests)"
 info "Android install: adb install -r \"$OUT\""
