@@ -70,7 +70,7 @@ if [[ "${LOLA_DEVICE_SMOKE:-0}" == "1" ]]; then
   # A launcher event alone does not establish that the app process survived startup.
   sleep 3
   pid_output="$(adb -s "$serial" shell pidof com.lola.aigentic 2>/dev/null)" || die "Unable to confirm application process after launch (pidof failed)."
-  pid="$(printf '%s' "$pid_output" | tr -d '\r\n' | xargs)"
+  pid="$(printf '%s' "$pid_output" | tr '\r\n' '  ' | xargs)"
   [[ "$pid" =~ ^[0-9]+([[:space:]][0-9]+)*$ ]] || die "Invalid or missing application PID after launch: $pid"
   info "PROCESS_SMOKE: PASS (PID $pid observed after startup; not a stability or functional test)"
   info "LAUNCH_SMOKE: PASS (launcher event and short-lived process observed)"
