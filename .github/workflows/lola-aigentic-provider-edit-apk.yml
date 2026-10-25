@@ -1,4 +1,4 @@
-name: LOLA Aigentic Provider Edit APK
+Name: LOLA Aigentic Provider Edit APK
 
 on:
   pull_request:
@@ -55,7 +55,7 @@ jobs:
       - name: Verify Android package and debug signature
         run: |
           set -euo pipefail
-          APK=app/app/build/outputs/apk/debug/app-debug.apk
+          APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           BADGING="$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK")"
           printf '%s\n' "$BADGING" | sed -n '1,8p'
