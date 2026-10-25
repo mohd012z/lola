@@ -10,7 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
 command -v java >/dev/null 2>&1 || die "Java missing. Install JDK 17 or newer."
-java_major="$(java -version 2>&1 | sed -n '1s/.*version "\([0-9][0-9]*\).*/\1/p')"
+java_major="$(java -version 2>&1 | awk 'NR==1 { for (i=1; i<=NF; i++) { token=$i; gsub(/"/, "", token); if (token ~ /^[0-9]+([._+][0-9A-Za-z._+-]*)?$/) { split(token, parts, /[._+]/); print parts[1]; exit } } }')"
 [[ "$java_major" =~ ^[0-9]+$ ]] || die "Unable to identify Java version."
 (( java_major >= 17 )) || die "JDK 17+ required; detected Java $java_major."
 
