@@ -44,6 +44,10 @@ jobs:
         working-directory: app
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Run Android lint
+        working-directory: app
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
+
       - name: Build installable debug APK
         working-directory: app
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
