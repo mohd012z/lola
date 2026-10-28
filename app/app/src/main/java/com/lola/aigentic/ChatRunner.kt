@@ -21,7 +21,8 @@ class ChatRunner(
     val workContext: () -> String,
     val statusLine: () -> String,
     val onReply: (String) -> Unit = {},
-    val hybrid: HybridChatAdapter = HybridChatAdapter(client)
+    val hybrid: HybridChatAdapter = HybridChatAdapter(client),
+    val hybridSettings: HybridSettingsStore? = null
 ) {
     class ChatError(msg: String) : Exception(msg)
 
@@ -42,6 +43,12 @@ class ChatRunner(
         val msg = text.trim()
         if (msg.isEmpty()) return
         val sid = ensureSession()
+        hybridSettings?.load(sid)?.let { settings ->
+            hybrid.mode = settings.mode
+            hybrid.localOnly = settings.localOnly
+            hybrid.cloudConsent = settings.cloudConsent
+            hybrid.preferLocal = settings.preferLocal
+        }
         busy = true
         lastError = null
         lastChat = System.currentTimeMillis()
