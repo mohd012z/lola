@@ -8,7 +8,7 @@ import java.util.Properties
  * Caller must provide an app-private directory and use the same session ID
  * as ChatSessions. This store contains no provider credentials.
  */
-internal class HybridSettingsStore(private val root: File) {
+class HybridSettingsStore(private val root: File) {
     data class Settings(
         val mode: HybridInferencePolicy.Mode = HybridInferencePolicy.Mode.HYBRID,
         val localOnly: Boolean = false,
