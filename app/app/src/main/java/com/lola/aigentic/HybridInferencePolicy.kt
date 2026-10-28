@@ -7,7 +7,7 @@ package com.lola.aigentic
  * A missing or disabled session-bound provider cannot be replaced silently.
  * Local inference is selectable only when a runtime is actually available.
  */
-internal object HybridInferencePolicy {
+object HybridInferencePolicy {
     enum class Mode { OFFLINE, CLOUD, HYBRID }
     enum class Route { LOCAL, CLOUD, UNAVAILABLE }
     data class Decision(val route: Route, val reason: String)
