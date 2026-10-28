@@ -51,10 +51,14 @@ class ChatRunner(
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
             if (useAgent) {
+                val agentDecision = HybridInferencePolicy.choose(
+                    hybrid.mode, hybrid.localOnly, false, provider, hybrid.cloudConsent, hybrid.preferLocal
+                )
+                val agentProvider = if (agentDecision.route == HybridInferencePolicy.Route.CLOUD) provider else null
                 sessions.append(sid, ChatMessage(
-                    "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
+                    "agent", "agent run started (${if (agentProvider == null) "L0 local" else "L7 " + agentProvider.id})"))
                 try {
-                    val res = agentFactory().run(msg, workContext(), provider)
+                    val res = agentFactory().run(msg, workContext(), agentProvider)
                     res.plan.forEach { s ->
                         sessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }
@@ -68,7 +72,7 @@ class ChatRunner(
                     lastError = "agent error: " + e.message
                     reply = "[agent failed] " + e.message
                 }
-            } else if (provider == null && hybrid.mode == HybridInferencePolicy.Mode.HYBRID && !hybrid.localOnly) {
+            } else if (provider == null && hybrid.mode == HybridInferencePolicy.Mode.HYBRID && !hybrid.localOnly && hybrid.cloudConsent) {
                 reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no " +
                     "local GGUF inference engine (deferred). Add one in the drawer → Plugins: Ollama " +
                     "(http://<host>:11434/v1), a llama.cpp server (http://<host>:8080/v1), GitHub Copilot " +
