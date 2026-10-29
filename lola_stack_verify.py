@@ -61,6 +61,7 @@ _MODULES = (
     "lola_android_credentials",
     "lola_android_provider_factory",
     "lola_android_minda_defaults",
+    "lola_android_adaptive_free_tier",
     "lola_android_multi_turn",
     "lola_android_tool_calls",
     "lola_android_tool_agent",
@@ -331,6 +332,14 @@ def _android_minda_defaults_ok() -> bool:
         return False
 
 
+def _android_adaptive_free_tier_ok() -> bool:
+    try:
+        from lola_android_adaptive_free_tier import run_android_adaptive_free_tier_smoke
+        return bool(run_android_adaptive_free_tier_smoke()["passed"])
+    except Exception:
+        return False
+
+
 def _android_multi_turn_ok() -> bool:
     try:
         from lola_android_multi_turn import run_android_multi_turn_smoke
@@ -468,6 +477,7 @@ def verify_merged_stack() -> dict:
         "android_credentials": _android_credentials_ok(),
         "android_provider_factory": _android_provider_factory_ok(),
         "android_minda_defaults": _android_minda_defaults_ok(),
+        "android_adaptive_free_tier": _android_adaptive_free_tier_ok(),
         "android_multi_turn": _android_multi_turn_ok(),
         "android_tool_calls": _android_tool_calls_ok(),
         "android_tool_agent": _android_tool_agent_ok(),

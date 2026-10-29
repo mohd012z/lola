@@ -347,6 +347,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the Minda default cloud-provider gate (follow-up to P42; spec docs/superpowers/specs/minda-provider-default-v1.md). Source-level gate proving the settings prefill defaults to the team's self-hosted OpenAI-compatible endpoint (cloud/MindaProviderDefaults: https://minda.cyberaman.my/v1, model llm_model_fp8) instead of the paid api.openai.com default, while the explicit-Save injection invariant is intact (a provider is only injected after the user saves an enabled config + non-blank token). Deterministic, stdlib-only, zero model calls.",
     )
     p.add_argument(
+        "--android-adaptive-free-tier-smoke",
+        action="store_true",
+        help="Run the P49 adaptive free-tier routing gate (M2; spec docs/superpowers/specs/android-adaptive-free-tier-routing-v1.md). Source-level gate proving the IntelligenceRouter cloud fallback is ADAPTIVE (429 penalty + cooldown skip + time decay + 4-window quota pacing pre-network + success erosion), the free-tier presets (Groq/Cerebras/Mistral/OpenRouter-free/NVIDIA-NIM) are the settings prefills + quota table, the controller seeds quotas on registerProviders and forgets removed ids, and the LOCAL-first privacy invariant + P43/P45 contract lines are preserved. The Kotlin behavior is proven by AdaptiveRoutingPolicyTest + FreeLlmPresetsTest in the Android APK job. Deterministic, stdlib-only, zero model calls.",
+    )
+    p.add_argument(
         "--android-multi-turn-smoke",
         action="store_true",
         help="Run the Minda multi-turn gate (follow-up to P42; spec docs/superpowers/specs/multi-turn-messages-v1.md). Source-level gate proving the provider sends a REAL messages[] array (system + each retained user/assistant turn as its own entry + the current prompt as the final user message) instead of collapsing history into one string, that the brain seam (ConversationMemory.historyFor -> BrainOrchestrator -> ExternalBrainRequest.history -> EngineProviderAdapter -> GenerateRequest.history) is wired, and that when history is present the legacy system=context is suppressed (no double-send). Backward compatible: empty history emits the exact pre-multi-turn shape. Deterministic, stdlib-only, zero model calls.",
@@ -822,6 +827,15 @@ def main() -> int:
         from lola_android_minda_defaults import run_android_minda_defaults_smoke
 
         result = run_android_minda_defaults_smoke()
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
+        return 0 if result.get("passed") else 1
+
+    if args.android_adaptive_free_tier_smoke:
+        if args.target_option or args.target_positional:
+            parser.error("--android-adaptive-free-tier-smoke must run without target inputs.")
+        from lola_android_adaptive_free_tier import run_android_adaptive_free_tier_smoke
+
+        result = run_android_adaptive_free_tier_smoke()
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
         return 0 if result.get("passed") else 1
 
