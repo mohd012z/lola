@@ -52,7 +52,13 @@ if [[ "${LOLA_VERIFY_INSTALL:-0}" == "1" ]]; then
   command -v adb >/dev/null 2>&1 || die "LOLA_VERIFY_INSTALL=1 requires adb."
   adb get-state | grep -qx device || die "No authorized Android device connected."
   adb install -r "$OUT" || die "APK installation failed."
+  adb shell pm path com.lola.aigentic | grep -q '^package:' ||
+    die "Device package manager cannot locate installed LOLA."
   info "DEVICE INSTALL VERIFIED"
+  # Basic activity launch smoke; rendering and interaction still require UI tests.
+  adb shell am start -W -n com.lola.aigentic/.MainActivity ||
+    die "Installed APK cannot launch MainActivity."
+  info "DEVICE ACTIVITY LAUNCH VERIFIED (UI functionality not yet verified)"
 else
   info "DEVICE INSTALL NOT VERIFIED: set LOLA_VERIFY_INSTALL=1 with an authorized adb device."
 fi
