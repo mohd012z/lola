@@ -1004,8 +1004,20 @@ class MainActivity : AppCompatActivity() {
         @Volatile private var assistantSession: String? = null
         @Volatile private var assistantPending = false
         @Volatile private var assistantError: String? = null
+        private val assistantGate = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val assistantRunner: ChatRunner by lazy {
+            ChatRunner(
+                store = assistantProviders,
+                sessions = assistantSessions,
+                client = chatClient,
+                agentFactory = { chatAgent },
+                template = { prefs.template },
+                workContext = { "assistant panel" },
+                statusLine = { "" },
+            )
+        }
 
-        private fun assistantEnsure(): String {
+        @Synchronized private fun assistantEnsure(): String {
             assistantSession?.let { if (assistantSessions.get(it) != null) return it }
             val sid = assistantSessions.create("AI assistant", null)
             assistantSession = sid
@@ -1031,36 +1043,24 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun assistantChat(text: String) {
             val msg = text.trim()
-            if (msg.isEmpty() || assistantPending) return
-            val sid = assistantEnsure()
-            val provider = ProviderRoutingPolicy.resolve(
-                assistantProviders.list(),
-                assistantSessions.get(sid)?.providerId,
-            )
+            if (msg.isEmpty() || !assistantGate.compareAndSet(false, true)) return
             assistantPending = true
             assistantError = null
-            assistantSessions.append(sid, ChatMessage("user", msg))
             Thread {
-                var reply: String
-                if (provider == null) {
-                    reply = "[L0 · no model bound] This assistant has no enabled provider. " +
-                        "Open Plugins and enable one (Ollama / llama.cpp / GitHub Copilot API); " +
-                        "this panel will use it for real AI replies."
-                } else {
-                    try {
-                        val history = assistantSessions.load(sid).takeLast(31)
-                        val messages = buildList {
-                            add(ChatMessage("system", prefs.template))
-                            addAll(history)
-                        }
-                        reply = chatClient.complete(provider, messages)
-                    } catch (e: Exception) {
-                        assistantError = "provider error: " + e.message
-                        reply = "[L7 attempt failed] " + e.message
-                    }
+                try {
+                    val sid = assistantEnsure()
+                    val runner = assistantRunner
+                    runner.activeSession = sid
+                    // One shared pipeline captures history BEFORE appending the
+                    // current user message; no duplicated prompt.
+                    runner.run(msg, false)
+                    assistantError = runner.lastError
+                } catch (e: Exception) {
+                    assistantError = "assistant failed (${e.javaClass.simpleName})"
+                } finally {
+                    assistantPending = false
+                    assistantGate.set(false)
                 }
-                assistantSessions.append(sid, ChatMessage("assistant", reply))
-                assistantPending = false
             }.start()
         }
 
@@ -1076,6 +1076,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun assistantClear() {
+            if (assistantGate.get()) return // never delete an in-flight log
             assistantSession?.let { assistantSessions.delete(it) }
             assistantSession = null
             assistantPending = false
