@@ -66,6 +66,19 @@ class MainActivity : AppCompatActivity() {
         ChatAgent(chatClient, tools)
     }
 
+    /** Main WebView and voice share the audited JVM ChatRunner pipeline. */
+    private val chatRunner: ChatRunner by lazy {
+        ChatRunner(
+            store = providerStore,
+            sessions = chatSessions,
+            client = chatClient,
+            agentFactory = { chatAgent },
+            template = { prefs.template },
+            workContext = { workContext() },
+            statusLine = { "" },
+        )
+    }
+
     /** Auto CPU throttling: one heavy job at a time; yield while the SoC
      *  reports thermal pressure or the device is idle. */
     private val powerManager by lazy { getSystemService(Context.POWER_SERVICE) as PowerManager }
@@ -81,6 +94,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var importState: String? = null   // null=done, else phase text
     @Volatile private var importPct = -1
     @Volatile private var chatPending = false
+    private val chatDispatchGate = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // -- HuggingFace recommended GGUF catalog + download ----------------------
     data class RecModel(val id: String, val name: String, val repo: String,
@@ -613,59 +627,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runChat(text: String, useAgent: Boolean) {
-        if (chatPending) return
         val msg = text.trim()
         if (msg.isEmpty()) return
-        val sid = ensureSession()
+        // Atomic admission: two JS/voice callbacks cannot enter simultaneously.
+        if (!chatDispatchGate.compareAndSet(false, true)) return
         chatPending = true
         chatError = null
         lastChat = System.currentTimeMillis()
         Thread {
-            // An explicitly bound, now-disabled provider MUST NOT be used or
-            // silently replaced with another billable endpoint.
-            val provider = ProviderRoutingPolicy.resolve(
-                providerStore.list(),
-                chatSessions.get(sid)?.providerId,
-            )
-            val history = chatSessions.load(sid).takeLast(31)
-            chatSessions.append(sid, ChatMessage("user", msg))
-            var reply: String
-            if (useAgent) {
-                chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
-                try {
-                    val res = chatAgent.run(msg, workContext(), provider)
-                    res.plan.forEach { s ->
-                        chatSessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
-                    }
-                    res.rejected.forEach { chatSessions.append(sid, ChatMessage("tool", "rejected: $it")) }
-                    res.observations.forEach { chatSessions.append(sid, ChatMessage("tool", it)) }
-                    reply = "(${res.source}) " + res.answer
-                    if (res.rejected.isNotEmpty())
-                        reply += "\n\n[agent: " + res.rejected.size + " step(s) rejected: " +
-                            res.rejected.joinToString("; ") + "]"
-                } catch (e: Exception) {
-                    chatError = "agent error: " + e.message
-                    reply = "[agent failed] " + e.message
-                }
-            } else if (provider == null) {
-                reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no local GGUF inference engine (deferred). " +
-                    "Add an OpenAI-compatible provider in the Plugins tab (L7-external) for model replies. " +
-                    "Your message is stored in this session and used as context once a provider is enabled."
-            } else {
-                val messages = buildList {
-                    add(ChatMessage("system", prefs.template))
-                    addAll(history)
-                    add(ChatMessage("user", msg))
-                }
-                try {
-                    reply = chatClient.complete(provider, messages)
-                } catch (e: Exception) {
-                    chatError = "provider error: " + e.message
-                    reply = "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
-                }
+            try {
+                val sid = ensureSession()
+                val runner = chatRunner
+                runner.activeSession = sid
+                runner.run(msg, useAgent)
+                chatError = runner.lastError
+            } catch (e: Exception) {
+                // Never return provider/agent exception payloads to the UI.
+                chatError = "chat failed (${e.javaClass.simpleName})"
+            } finally {
+                chatPending = false
+                chatDispatchGate.set(false)
             }
-            chatSessions.append(sid, ChatMessage("assistant", reply))
-            chatPending = false
         }.start()
     }
 
