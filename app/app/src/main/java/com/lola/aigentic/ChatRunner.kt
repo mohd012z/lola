@@ -22,6 +22,13 @@ class ChatRunner(
     val statusLine: () -> String,
     val onReply: (String) -> Unit = {}
 ) {
+    companion object {
+        // Main activity, assistant panel and overlay are separate runners
+        // sharing process-local stores. Serialize actual chat execution so
+        // their history reads and appends do not overlap.
+        private val processRunLock = java.util.concurrent.locks.ReentrantLock(true)
+    }
+
     class ChatError(msg: String) : Exception(msg)
 
     @Volatile var activeSession: String? = null
@@ -45,9 +52,10 @@ class ChatRunner(
             if (busy) return
             busy = true
         }
-        lastError = null
-        lastChat = System.currentTimeMillis()
+        processRunLock.lock()
         try {
+            lastError = null
+            lastChat = System.currentTimeMillis()
             val sid = ensureSession()
             val provider = resolveProvider()
             val history = sessions.load(sid).takeLast(31)
@@ -95,6 +103,7 @@ class ChatRunner(
             onReply(reply)
         } finally {
             synchronized(runLock) { busy = false }
+            processRunLock.unlock()
         }
     }
 
