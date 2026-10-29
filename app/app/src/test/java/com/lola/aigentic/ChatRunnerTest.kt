@@ -171,6 +171,43 @@ class ChatRunnerTest {
         assertEquals(4, log.size)
     }
 
+
+    @Test
+    fun `concurrent run attempts cannot enter client twice`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                calls.incrementAndGet()
+                entered.countDown()
+                check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                return "ok"
+            }
+        }
+        val runner = ChatRunner(store, sessions, client, { ChatAgent(client, tools()) },
+            { "tpl" }, { "" }, { "" })
+        val first = Thread { runner.run("first", false) }
+        first.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val second = Thread { runner.run("second", false) }
+            second.start()
+            second.join(2000)
+            assertFalse("second request must return while first is busy", second.isAlive)
+            assertEquals(1, calls.get())
+        } finally {
+            release.countDown()
+            first.join(5000)
+        }
+        assertFalse(runner.busy)
+        assertEquals(2, sessions.load(runner.activeSession!!).size)
+    }
+
     @Test
     fun `github format selects chat completions endpoint and copilot auth`() {
         // endpoint selection is the pure JVM part of the GitHub provider path;
