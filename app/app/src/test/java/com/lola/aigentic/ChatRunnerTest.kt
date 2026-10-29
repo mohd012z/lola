@@ -340,6 +340,41 @@ class ChatRunnerTest {
         }
     }
 
+
+    @Test
+    fun `provider redirects cannot silently forward authorization`() {
+        val server = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val redirected = java.util.concurrent.atomic.AtomicInteger(0)
+        server.createContext("/v1/chat/completions") { exchange ->
+            exchange.responseHeaders.add("Location",
+                "http://127.0.0.1:${server.address.port}/unexpected")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        server.createContext("/unexpected") { exchange ->
+            redirected.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val provider = Provider("local-test", "test",
+                "http://127.0.0.1:${server.address.port}", "local-secret", "test-model", true)
+            val error = try {
+                ChatClient().complete(provider, listOf(ChatMessage("user", "hello")))
+                fail("redirect should not be followed")
+                ""
+            } catch (e: ChatClient.ChatError) {
+                e.message.orEmpty()
+            }
+            assertTrue(error.contains("HTTP 302"))
+            assertEquals(0, redirected.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test
     fun `github format selects chat completions endpoint and copilot auth`() {
         // endpoint selection is the pure JVM part of the GitHub provider path;
