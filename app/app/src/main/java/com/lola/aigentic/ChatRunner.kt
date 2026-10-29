@@ -68,8 +68,8 @@ class ChatRunner(
                         reply += "\n\n[agent: " + res.rejected.size + " step(s) rejected: " +
                             res.rejected.joinToString("; ") + "]"
                 } catch (e: Exception) {
-                    lastError = "agent error: " + e.message
-                    reply = "[agent failed] " + e.message
+                    lastError = "agent failed (${e.javaClass.simpleName})"
+                    reply = "[agent failed] The agent encountered an error. Check the configured provider and retry."
                 }
             } else if (provider == null) {
                 reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no " +
