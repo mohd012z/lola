@@ -155,6 +155,8 @@ open class ChatClient {
         val url = URL(base + endpointPath(p))
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            // Do not forward bearer credentials or prompts to redirected hosts.
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 120_000
             setRequestProperty("Content-Type", "application/json")
