@@ -233,6 +233,27 @@ class ChatRunnerTest {
         assertFalse(runner.busy)
     }
 
+
+    @Test
+    fun `agent exception text is never persisted or returned`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val client = CapturingClient()
+        val secret = "agent-internal-sensitive-value"
+        var callback = ""
+        val runner = ChatRunner(store, sessions, client,
+            { throw IllegalStateException("agent leaked $secret") },
+            { "tpl" }, { "" }, { "" }, { callback = it })
+        runner.run("hello", true)
+        val log = sessions.load(runner.activeSession!!)
+        assertFalse(log.last().content.contains(secret))
+        assertFalse(callback.contains(secret))
+        assertFalse((runner.lastError ?: "").contains(secret))
+        assertTrue(log.last().content.contains("[agent failed]"))
+        assertFalse(runner.busy)
+    }
+
     @Test
     fun `github format selects chat completions endpoint and copilot auth`() {
         // endpoint selection is the pure JVM part of the GitHub provider path;
