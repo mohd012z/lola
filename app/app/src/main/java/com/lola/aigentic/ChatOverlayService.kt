@@ -295,6 +295,14 @@ class ChatOverlayService : Service() {
             while (panelShown) {
                 try {
                     val r = runner
+                    val mainSession = MainActivity.state()
+                    // Follow the main app's selected session when idle.
+                    // Avoid switching the overlay while it is sending a message.
+                    if (r != null && !r.busy && mainSession != null &&
+                        mainSession != r.activeSession && r.sessions.get(mainSession) != null) {
+                        r.activeSession = mainSession
+                        lastRendered = -1
+                    }
                     val sid = r?.activeSession
                     if (r != null && sid != null) {
                         val log = r.sessions.load(sid)
