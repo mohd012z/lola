@@ -60,6 +60,7 @@ class ChatOverlayService : Service() {
     @Volatile private var msgsView: TextView? = null
     @Volatile private var input: EditText? = null
     private var runner: ChatRunner? = null
+    private val sendGate = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var pollJob: Thread? = null
     @Volatile var panelShown = false
         private set
@@ -274,14 +275,17 @@ class ChatOverlayService : Service() {
     private fun sendInput() {
         val text = input?.text?.toString()?.trim() ?: return
         if (text.isEmpty()) return
-        input?.setText("")
         val r = runner ?: return
-        val sid = r.activeSession ?: r.ensureSession()
-        r.activeSession = sid
+        // Do not clear the input when a previous submission is still running.
+        if (r.busy || !sendGate.compareAndSet(false, true)) return
+        input?.setText("")
         thread(name = "lola-mini-send") {
-            // append the user line directly so it shows even if run() is busy-guarded
-            r.sessions.append(sid, ChatMessage("user", text))
-            r.run(text, false)
+            try {
+                // ChatRunner owns user-message persistence; never pre-append.
+                r.run(text, false)
+            } finally {
+                sendGate.set(false)
+            }
         }
     }
 
