@@ -189,16 +189,16 @@ open class ChatClient {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             resp = stream?.bufferedReader()?.use { it.readText() }
             if (code !in 200..299)
-                throw ChatError("HTTP $code: " + (resp ?: "").take(300))
+                throw ChatError("HTTP $code (provider request failed)")
         } catch (e: ChatError) {
             throw e
         } catch (e: Exception) {
-            throw ChatError("request failed: " + e.message)
+            throw ChatError("request failed (${e.javaClass.simpleName})")
         } finally {
             conn.disconnect()
         }
         val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
-            ?: throw ChatError("no content in response: " + (resp ?: "").take(300))
+            ?: throw ChatError("no content in provider response")
         return unescJson(m.groupValues[1])
     }
 }
