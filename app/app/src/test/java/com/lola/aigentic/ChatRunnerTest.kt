@@ -254,6 +254,35 @@ class ChatRunnerTest {
         assertFalse(runner.busy)
     }
 
+
+    @Test
+    fun `provider HTTP errors never echo upstream response body`() {
+        val server = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val secret = "upstream-sensitive-response-token"
+        server.createContext("/v1/chat/completions") { exchange ->
+            val body = "provider diagnostic: $secret".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(401, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val provider = Provider("local-test", "test",
+                "http://127.0.0.1:${server.address.port}", "", "test-model", true)
+            val error = try {
+                ChatClient().complete(provider, listOf(ChatMessage("user", "hello")))
+                fail("HTTP 401 must fail")
+                ""
+            } catch (e: ChatClient.ChatError) {
+                e.message.orEmpty()
+            }
+            assertTrue(error.contains("HTTP 401"))
+            assertFalse(error.contains(secret))
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test
     fun `github format selects chat completions endpoint and copilot auth`() {
         // endpoint selection is the pure JVM part of the GitHub provider path;
