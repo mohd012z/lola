@@ -209,6 +209,63 @@ class ChatRunnerTest {
     }
 
 
+
+    @Test
+    fun `two surface runners serialize a shared conversation`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val sid = sessions.create("Shared", null)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val running = java.util.concurrent.atomic.AtomicInteger(0)
+        val maxRunning = java.util.concurrent.atomic.AtomicInteger(0)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                val n = running.incrementAndGet()
+                maxRunning.updateAndGet { old -> maxOf(old, n) }
+                val call = calls.incrementAndGet()
+                try {
+                    if (call == 1) {
+                        entered.countDown()
+                        check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                    return "reply-$call"
+                } finally {
+                    running.decrementAndGet()
+                }
+            }
+        }
+        fun runner() = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "tpl" }, { "" }, { "" }).apply {
+            activeSession = sid
+        }
+        val web = runner()
+        val overlay = runner()
+        val first = Thread { web.run("web", false) }
+        val second = Thread { overlay.run("overlay", false) }
+        first.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            second.start()
+            Thread.sleep(100)
+            assertEquals("overlay must not call provider during web request", 1, calls.get())
+        } finally {
+            release.countDown()
+            first.join(5000)
+            if (second.state != Thread.State.NEW) second.join(5000)
+        }
+        assertFalse(first.isAlive)
+        assertFalse(second.isAlive)
+        assertEquals(2, calls.get())
+        assertEquals(1, maxRunning.get())
+        val log = sessions.load(sid)
+        assertEquals(4, log.size)
+        assertEquals(listOf("user", "assistant", "user", "assistant"), log.map { it.role })
+    }
+
     @Test
     fun `provider exception text is never stored or shown to UI`() {
         val dir = tmp()
