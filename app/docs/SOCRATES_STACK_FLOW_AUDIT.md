@@ -14,7 +14,7 @@ This is a project-specific **S**cope → **O**bservations → **C**ounterexample
 - Devices: Android API 24+; target/compile SDK 34; Java target 17; Kotlin 1.9.24; AGP 8.5.2 and Gradle 8.7; JUnit 4.13.2.
 - Native: overlay foreground service; Storage Access Framework file/folder references; TTS, voice recognition, ML Kit OCR features.
 - Network: `ChatClient` uses configured HTTP endpoints and OpenAI-like JSON chat completions. API credentials are stored in app-private provider files, with OS owner-only file mode and `allowBackup=false` in the manifest.
-- Packaging: Gradle debug APK, apksigner, zipalign, SHA-256; optional actual ADB install. GitHub-hosted runner has historically failed before steps.
+- Packaging: Gradle debug APK, apksigner, zipalign, SHA-256; optional actual ADB install and basic MainActivity launch. GitHub-hosted runner has historically failed before steps.
 
 ### O — Observed flow
 ```text
@@ -37,9 +37,9 @@ The separate entry points use **distinct ChatRunner instances** with a process-l
 2. Overlay originally appended a user line before ChatRunner appended it again. **Removed pre-append**.
 3. Assistant originally appended a user message and then sent that same message twice in provider prompt history. **Now uses ChatRunner with history captured before append**.
 4. Agent/provider exceptions could echo sensitive upstream details. **Sanitized in ChatRunner**.
-5. HTTP errors could expose provider response bodies. **Sanitized in ChatClient**.
+5. HTTP errors could expose provider response bodies or redirect prompts to another host. **Sanitized in ChatClient; automatic redirects disabled**.
 6. Two independently constructed runners could overlap work on a shared log. **Process-wide fair lock added**.
-7. Build script could skip SHA-256 validation if tool missing, and confused compiled APK with device-installed APK. **Made checksum mandatory; optional ADB install gate added**.
+7. Build script could skip SHA-256 validation if tool missing, and confused compiled APK with device-installed APK. **Made checksum mandatory; optional ADB install + package-manager + activity-launch smoke gates added**.
 
 **Caveats:** source code is committed but Android Gradle tests and physical APK install remain unverified. Busy main-chat submissions may still be rejected rather than queued. If app process is killed while responding, a partial session may remain.
 
