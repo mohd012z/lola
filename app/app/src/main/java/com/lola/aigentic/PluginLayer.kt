@@ -2,6 +2,7 @@ package com.lola.aigentic
 
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.util.Locale
 
@@ -148,11 +149,49 @@ open class ChatClient {
         else -> "/v1/chat/completions"
     }
 
-    /** Blocking call. [baseUrl] must be the host root (e.g.
-     *  https://api.openai.com) — the client appends /v1/chat/completions. */
+    /**
+     * Validate the destination BEFORE opening a socket or attaching credentials.
+     * HTTPS is mandatory for public endpoints. Plain HTTP is restricted to
+     * literal private-network IPs or localhost, and NEVER carries a bearer key.
+     *
+     * Accept both base host URLs and already versioned /v1 base URLs.
+     * No DNS lookup is performed during transport-policy evaluation.
+     */
+    open fun endpointUrl(p: Provider): URL {
+        val raw = p.baseUrl.trim().trimEnd('/')
+        val uri = try { URI(raw) } catch (_: Exception) {
+            throw ChatError("invalid provider base URL")
+        }
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        val host = uri.host?.lowercase(Locale.ROOT)
+            ?: throw ChatError("provider base URL requires a hostname")
+        if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null)
+            throw ChatError("provider base URL cannot contain credentials, query or fragment")
+        if (scheme != "https" && scheme != "http")
+            throw ChatError("provider URL must use http or https")
+        if (scheme == "http") {
+            val ipv4 = host.split('.').map { it.toIntOrNull() }
+            val validIpv4 = ipv4.size == 4 && ipv4.all { it != null && it in 0..255 }
+            val privateIpv4 = validIpv4 && (
+                ipv4[0] == 10 || ipv4[0] == 127 ||
+                (ipv4[0] == 192 && ipv4[1] == 168) ||
+                (ipv4[0] == 172 && ipv4[1] in 16..31) ||
+                (ipv4[0] == 169 && ipv4[1] == 254)
+            )
+            val privateHost = host == "localhost" || host.trim('[', ']') == "::1" || privateIpv4
+            if (!privateHost) throw ChatError("unencrypted remote provider URL rejected")
+            if (p.apiKey.isNotBlank())
+                throw ChatError("HTTPS required when provider uses an API key")
+        }
+        val endpoint = endpointPath(p)
+        val suffix = if (raw.endsWith("/v1") && endpoint.startsWith("/v1/"))
+            endpoint.removePrefix("/v1") else endpoint
+        return URL(raw + suffix)
+    }
+
+    /** Blocking call; destination is validated before request creation. */
     open fun complete(p: Provider, messages: List<ChatMessage>): String {
-        val base = p.baseUrl.trimEnd('/')
-        val url = URL(base + endpointPath(p))
+        val url = endpointUrl(p)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             // Do not forward bearer credentials or prompts to redirected hosts.
