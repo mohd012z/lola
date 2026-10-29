@@ -640,10 +640,10 @@ function bindSession(s){
   Lola.bindProviderForSession(pid||'');
   refreshSessions();
 }
-function doNewChat(){Lola.newChat('Chat');agentMode=false;syncAgent();goHome();tickImport()}
+function doNewChat(){const id=Lola.newChat('Chat');if(!id){$('statusLine').textContent='Finish the current reply before opening a new chat.';return}agentMode=false;syncAgent();goHome();tickImport()}
 function workChat(workId){
   const sid=Lola.workChat(workId);
-  if(!sid){alert('Work chat: no works found');return}
+  if(!sid){alert('Work chat unavailable: finish the current reply, or select an existing Work.');return}
   agentMode=true;syncAgent();
   goHome();tickImport();
   $('statusLine').textContent='📁 Work chat started — this session is bound to the work';
