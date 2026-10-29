@@ -44,9 +44,8 @@ mkdir -p "$OUT_DIR"
 OUT="$OUT_DIR/lola-aigentic-debug.apk"
 cp "$APK" "$OUT"
 [[ -s "$OUT" ]] || die "Unable to copy verified APK."
-if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$OUT_DIR" && sha256sum "$(basename "$OUT")" > lola-aigentic-debug.sha256)
-fi
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum required for the checksum verification gate."
+(cd "$OUT_DIR" && sha256sum "$(basename "$OUT")" > lola-aigentic-debug.sha256 && sha256sum -c lola-aigentic-debug.sha256) || die "APK checksum verification failed."
 
 info "BUILD/SIGNATURE/ALIGNMENT VERIFIED APK: $OUT"
 if [[ "${LOLA_VERIFY_INSTALL:-0}" == "1" ]]; then
