@@ -195,6 +195,7 @@ class ChatRunnerTest {
         first.start()
         try {
             assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue("session changes must be blocked while runner active", ChatRunner.isAnyRequestRunning())
             val second = Thread { runner.run("second", false) }
             second.start()
             second.join(2000)
@@ -205,6 +206,7 @@ class ChatRunnerTest {
             first.join(5000)
         }
         assertFalse(runner.busy)
+        assertFalse("request activity must clear after completion", ChatRunner.isAnyRequestRunning())
         assertEquals(2, sessions.load(runner.activeSession!!).size)
     }
 
