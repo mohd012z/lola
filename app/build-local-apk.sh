@@ -48,6 +48,13 @@ if command -v sha256sum >/dev/null 2>&1; then
   (cd "$OUT_DIR" && sha256sum "$(basename "$OUT")" > lola-aigentic-debug.sha256)
 fi
 
-info "VERIFIED APK: $OUT"
-info "Android install: adb install -r \"$OUT\""
+info "BUILD/SIGNATURE/ALIGNMENT VERIFIED APK: $OUT"
+if [[ "${LOLA_VERIFY_INSTALL:-0}" == "1" ]]; then
+  command -v adb >/dev/null 2>&1 || die "LOLA_VERIFY_INSTALL=1 requires adb."
+  adb get-state | grep -qx device || die "No authorized Android device connected."
+  adb install -r "$OUT" || die "APK installation failed."
+  info "DEVICE INSTALL VERIFIED"
+else
+  info "DEVICE INSTALL NOT VERIFIED: set LOLA_VERIFY_INSTALL=1 with an authorized adb device."
+fi
 info "This debug APK uses the default development signing key. Do not distribute it as a production release."
