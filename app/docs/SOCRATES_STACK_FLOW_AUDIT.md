@@ -78,3 +78,18 @@ The separate entry points use **distinct ChatRunner instances** with a process-l
 
 ### S — Release/ship decision
 **HOLD** until all P0 tests execute, real APK signature/alignment/checksum pass, Android installation and smoke pass. Keep PR #230 draft and unmerged. Do not change GitHub billing, run paid builders, or activate paid API calls. Follow up with a tested cherry-pick or reviewed PR only after evidence is available.
+
+## 2026-10-29 continuation — source changes and observed execution
+- Main/UI/assistant/overlay session-mutation guards: commits 56d1d492, 477de304, 1cf32065, eb08bc5a. These guard known UI transitions when chat is active. They are not a fully transactional process-wide session store; a narrow race may remain at scheduling boundaries. A durable bounded dispatcher with atomic session transactions is still recommended.
+- Transport fix: commit 86b21a84. Client now handles existing /v1 base paths correctly and restricts unencrypted HTTP to literal local/private hosts without bearer keys. Public HTTP and local HTTP with credentials are rejected before socket open. This may require users with token-protected local HTTP servers to migrate to HTTPS.
+- New in-repository URL/transport regression tests: commit 3a44451e. Process-wide request activity checks: commit acd35881.
+- Standalone JVM **copied-logic** smoke tests executed under JDK 21/Kotlin 1.9.0 with lightweight stubs: ChatRunner 7/7 PASS, transport policy 11/11 PASS. These tests are NOT the Gradle/JUnit suite and do NOT prove Android source integration or runtime behavior. An isolated Kotlin build can miss Android-specific type/import/config errors.
+- GitHub PR #230 inspected on 2026-10-29: open, draft, unmerged. No billing or runner settings changed.
+- Verified environment blocker remains: no Android SDK, Gradle, apksigner, zipalign or adb; no APK and no on-device smoke verified. Keep HOLD.
+
+### Next P0 sequence
+1. Run `./gradlew :app:testDebugUnitTest --no-daemon` on an SDK-enabled environment; capture JUnit XML and exit code. Repair any newly discovered Kotlin or Android compatibility failures.
+2. Run `bash app/build-local-apk.sh` from repository root (or `cd app && bash build-local-apk.sh`) with `ANDROID_HOME` installed; capture apksigner, zipalign, checksum evidence.
+3. Verify debug APK install + launch on authorized Android phone, then test WebView, overlay, assistant, provider disable, session changes, and background/resume transitions.
+4. Reconcile repair branch into PR #230 for review without merging or changing billing.
+
