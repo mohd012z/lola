@@ -344,7 +344,7 @@ class ChatRunnerTest {
 
 
     @Test
-    fun `provider redirects cannot silently forward authorization`() {
+    fun `local provider redirects are never followed`() {
         val server = com.sun.net.httpserver.HttpServer.create(
             java.net.InetSocketAddress("127.0.0.1", 0), 0)
         val redirected = java.util.concurrent.atomic.AtomicInteger(0)
@@ -362,7 +362,7 @@ class ChatRunnerTest {
         server.start()
         try {
             val provider = Provider("local-test", "test",
-                "http://127.0.0.1:${server.address.port}", "local-secret", "test-model", true)
+                "http://127.0.0.1:${server.address.port}", "", "test-model", true)
             val error = try {
                 ChatClient().complete(provider, listOf(ChatMessage("user", "hello")))
                 fail("redirect should not be followed")
@@ -375,6 +375,47 @@ class ChatRunnerTest {
         } finally {
             server.stop(0)
         }
+    }
+
+
+    @Test
+    fun `versioned provider base URLs do not duplicate v1`() {
+        val client = ChatClient()
+        val hf = Provider("hf", "HF", "https://router.huggingface.co/v1",
+            "hf_token", "model", true, "huggingface")
+        assertEquals("https://router.huggingface.co/v1/chat/completions",
+            client.endpointUrl(hf).toString())
+        val groq = Provider("groq", "Groq", "https://api.groq.com/openai/v1",
+            "token", "model", true)
+        assertEquals("https://api.groq.com/openai/v1/chat/completions",
+            client.endpointUrl(groq).toString())
+        val root = Provider("root", "root", "https://api.openai.com",
+            "token", "model", true)
+        assertEquals("https://api.openai.com/v1/chat/completions",
+            client.endpointUrl(root).toString())
+    }
+
+    @Test
+    fun `remote plain HTTP and local HTTP bearer credentials are rejected`() {
+        val client = ChatClient()
+        val remote = Provider("remote", "remote", "http://example.com",
+            "", "m", true)
+        val local = Provider("local", "local", "http://127.0.0.1:11434",
+            "should-never-be-sent", "m", true)
+        for (p in listOf(remote, local)) {
+            try {
+                client.complete(p, listOf(ChatMessage("user", "hello")))
+                fail("insecure provider should fail before network access")
+            } catch (e: ChatClient.ChatError) {
+                assertTrue(e.message.orEmpty().contains("rejected") ||
+                    e.message.orEmpty().contains("HTTPS"))
+                assertFalse(e.message.orEmpty().contains("should-never-be-sent"))
+            }
+        }
+        val allowed = Provider("lan", "lan", "http://192.168.1.8:8080/v1",
+            "", "local", true)
+        assertEquals("http://192.168.1.8:8080/v1/chat/completions",
+            client.endpointUrl(allowed).toString())
     }
 
     @Test
