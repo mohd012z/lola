@@ -86,9 +86,9 @@ class ChatRunner(
                 try {
                     reply = client.complete(provider, messages)
                 } catch (e: Exception) {
-                    lastError = "provider error: " + e.message
-                    reply = "[L7 attempt failed] " + e.message + " — check the provider base URL / key / " +
-                        "model in the drawer → Plugins. The message was stored; retry when fixed."
+                    lastError = "provider request failed (${e.javaClass.simpleName})"
+                    reply = "[L7 attempt failed] Provider request failed. Check the provider base URL, " +
+                        "credentials and model in Plugins. The message was stored; retry when fixed."
                 }
             }
             sessions.append(sid, ChatMessage("assistant", reply))
