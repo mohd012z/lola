@@ -27,6 +27,9 @@ class ChatRunner(
         // sharing process-local stores. Serialize actual chat execution so
         // their history reads and appends do not overlap.
         private val processRunLock = java.util.concurrent.locks.ReentrantLock(true)
+        /** Session-changing UI actions must not mutate a log in use by any surface. */
+        fun isAnyRequestRunning(): Boolean = processRunLock.isLocked
+
     }
 
     class ChatError(msg: String) : Exception(msg)
