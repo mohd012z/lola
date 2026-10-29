@@ -26,6 +26,8 @@ class ChatRunner(
 
     @Volatile var activeSession: String? = null
     @Volatile var busy = false
+        private set
+    private val runLock = Any()
     @Volatile var lastError: String? = null
     @Volatile var lastChat = 0L
 
@@ -37,14 +39,16 @@ class ChatRunner(
 
     /** Blocking chat. Call from a worker thread (never the UI thread). */
     fun run(text: String, useAgent: Boolean) {
-        if (busy) return
         val msg = text.trim()
         if (msg.isEmpty()) return
-        val sid = ensureSession()
-        busy = true
+        synchronized(runLock) {
+            if (busy) return
+            busy = true
+        }
         lastError = null
         lastChat = System.currentTimeMillis()
         try {
+            val sid = ensureSession()
             val provider = resolveProvider()
             val history = sessions.load(sid).takeLast(31)
             sessions.append(sid, ChatMessage("user", msg))
@@ -90,7 +94,7 @@ class ChatRunner(
             sessions.append(sid, ChatMessage("assistant", reply))
             onReply(reply)
         } finally {
-            busy = false
+            synchronized(runLock) { busy = false }
         }
     }
 
