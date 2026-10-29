@@ -990,6 +990,7 @@ class MainActivity : AppCompatActivity() {
         /** New chat session bound to a work (Work chat). */
         @android.webkit.JavascriptInterface
         fun workChat(workId: String): String {
+            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return ""
             val w = worksStore.works().firstOrNull { it["id"] == workId } ?: return ""
             activeWork = workId
             saveActiveWork(workId)
@@ -1066,6 +1067,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun assistantBindProvider(pid: String) {
+            if (assistantGate.get() || ChatRunner.isAnyRequestRunning()) return
             val sid = assistantEnsure()
             val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
             assistantSessions.bindProvider(sid, id)
@@ -1199,6 +1201,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun newChat(title: String): String {
+            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return ""
             val sid = chatSessions.create(title.ifBlank { "Chat " + (chatSessions.list().size + 1) }, activeWork)
             activeSession = sid
             return sid
@@ -1206,6 +1209,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun openSession(id: String): Boolean {
+            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return false
             if (chatSessions.get(id) != null) { activeSession = id; return true }
             return false
         }
@@ -1218,6 +1222,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun deleteSession(id: String): Boolean {
+            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return false
             val ok = chatSessions.delete(id)
             if (ok) {
                 activeSession = if (activeSession == id) chatSessions.list().firstOrNull()?.id else activeSession
@@ -1227,6 +1232,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun clearChat() {
+            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return
             val sid = activeSession
             if (sid != null) {
                 chatSessions.clear(sid)
@@ -1240,6 +1246,7 @@ class MainActivity : AppCompatActivity() {
          *  globally active provider). Feature: per-chat model. */
         @android.webkit.JavascriptInterface
         fun bindProviderForSession(providerId: String): Boolean {
+            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return false
             val sid = activeSession ?: return false
             return runCatching {
                 chatSessions.bindProvider(sid, providerId.ifBlank { null })
