@@ -208,6 +208,31 @@ class ChatRunnerTest {
         assertEquals(2, sessions.load(runner.activeSession!!).size)
     }
 
+
+    @Test
+    fun `provider exception text is never stored or shown to UI`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val secret = "sensitive-token-from-upstream"
+        var callback = ""
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                throw IllegalStateException("upstream echoed $secret")
+            }
+        }
+        val runner = ChatRunner(store, sessions, client, { ChatAgent(client, tools()) },
+            { "tpl" }, { "" }, { "" }, { callback = it })
+        runner.run("hello", false)
+        val log = sessions.load(runner.activeSession!!)
+        assertFalse(log.last().content.contains(secret))
+        assertFalse(callback.contains(secret))
+        assertFalse((runner.lastError ?: "").contains(secret))
+        assertTrue(log.last().content.contains("attempt failed"))
+        assertFalse(runner.busy)
+    }
+
     @Test
     fun `github format selects chat completions endpoint and copilot auth`() {
         // endpoint selection is the pure JVM part of the GitHub provider path;
