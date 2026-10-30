@@ -271,6 +271,77 @@ class ChatRunnerTest {
         assertEquals(listOf("user", "assistant", "user", "assistant"), log.map { it.role })
     }
 
+
+    @Test
+    fun `interrupted queued runner releases admission and preserves session`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val sid = sessions.create("Shared", null)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                if (messages.last().content == "first") {
+                    entered.countDown()
+                    check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                return "ok"
+            }
+        }
+        fun newRunner() = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "tpl" }, { "" }, { "" }).apply {
+            activeSession = sid
+        }
+        val first = newRunner()
+        val waiting = newRunner()
+        val threadA = Thread { first.run("first", false) }
+        val threadB = Thread { waiting.run("cancelled", false) }
+        threadA.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            threadB.start()
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (!waiting.busy && System.nanoTime() < deadline) Thread.yield()
+            assertTrue("waiting runner should be admitted", waiting.busy)
+            threadB.interrupt()
+            threadB.join(5000)
+            assertFalse("interrupted waiter must finish", threadB.isAlive)
+            assertFalse(waiting.busy)
+            assertTrue("first request still running", ChatRunner.isAnyRequestRunning())
+            assertTrue(waiting.lastError.orEmpty().contains("cancelled"))
+        } finally {
+            release.countDown()
+            threadA.join(5000)
+            if (threadB.isAlive) {
+                threadB.interrupt()
+                threadB.join(5000)
+            }
+        }
+        assertFalse(threadA.isAlive)
+        assertFalse(ChatRunner.isAnyRequestRunning())
+        assertEquals(listOf("first", "ok"), sessions.load(sid).map { it.content })
+    }
+
+    @Test
+    fun `reply observer failure cannot erase persisted answer`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val runner = ChatRunner(store, sessions, CapturingClient(),
+            { ChatAgent(CapturingClient(), tools()) }, { "" }, { "" }, { "" },
+            onReply = { throw IllegalStateException("observer failure") })
+        runner.run("hello", false)
+        val log = sessions.load(runner.activeSession!!)
+        assertEquals(2, log.size)
+        assertEquals("user", log.first().role)
+        assertEquals("assistant", log.last().role)
+        assertEquals("reply observer failed", runner.lastError)
+        assertFalse(runner.busy)
+        assertFalse(ChatRunner.isAnyRequestRunning())
+    }
+
     @Test
     fun `provider exception text is never stored or shown to UI`() {
         val dir = tmp()
