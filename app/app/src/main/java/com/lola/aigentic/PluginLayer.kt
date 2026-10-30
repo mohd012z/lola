@@ -583,7 +583,9 @@ class ChatSessions(private val dir: File) {
 
     fun append(id: String, msg: ChatMessage) {
         validateId(id)
-        dirOf(id).mkdirs()
+        // Never recreate a deleted session as an orphan log directory.
+        // Missing metadata is a real consistency error, not a new session.
+        if (!metaOf(id).isFile) throw SessionsError("unknown session: $id")
         logOf(id).appendText(msg.role + "\t" + msg.content.replace("\r", " ").replace("\n", " ") + "\n")
     }
 
