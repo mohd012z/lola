@@ -27,8 +27,11 @@ class ChatRunner(
         // sharing process-local stores. Serialize actual chat execution so
         // their history reads and appends do not overlap.
         private val processRunLock = java.util.concurrent.locks.ReentrantLock(true)
+        // Count admitted requests, including those waiting for processRunLock.
+        // A lock-only check misses the interval between admission and lock().
+        private val admittedRequests = java.util.concurrent.atomic.AtomicInteger(0)
         /** Session-changing UI actions must not mutate a log in use by any surface. */
-        fun isAnyRequestRunning(): Boolean = processRunLock.isLocked
+        fun isAnyRequestRunning(): Boolean = admittedRequests.get() > 0
 
     }
 
@@ -54,6 +57,7 @@ class ChatRunner(
         synchronized(runLock) {
             if (busy) return
             busy = true
+            admittedRequests.incrementAndGet()
         }
         processRunLock.lock()
         try {
@@ -105,7 +109,12 @@ class ChatRunner(
             sessions.append(sid, ChatMessage("assistant", reply))
             onReply(reply)
         } finally {
-            synchronized(runLock) { busy = false }
+            // Clear the admission count before releasing the process lock;
+            // the next queued request remains counted throughout handoff.
+            synchronized(runLock) {
+                busy = false
+                admittedRequests.decrementAndGet()
+            }
             processRunLock.unlock()
         }
     }
