@@ -59,7 +59,19 @@ class ChatRunner(
             busy = true
             admittedRequests.incrementAndGet()
         }
-        processRunLock.lock()
+        // Acquire interruptibly: cancellation while queued must not leave the
+        // runner permanently busy or its process admission count inflated.
+        try {
+            processRunLock.lockInterruptibly()
+        } catch (_: InterruptedException) {
+            synchronized(runLock) {
+                busy = false
+                admittedRequests.decrementAndGet()
+            }
+            Thread.currentThread().interrupt()
+            lastError = "request cancelled while waiting"
+            return
+        }
         try {
             lastError = null
             lastChat = System.currentTimeMillis()
@@ -107,7 +119,13 @@ class ChatRunner(
                 }
             }
             sessions.append(sid, ChatMessage("assistant", reply))
-            onReply(reply)
+            // UI callbacks are observers, not part of persistence. A broken
+            // callback must not turn a successful reply into a failed request.
+            try {
+                onReply(reply)
+            } catch (_: Exception) {
+                lastError = "reply observer failed"
+            }
         } finally {
             // Clear the admission count before releasing the process lock;
             // the next queued request remains counted throughout handoff.
