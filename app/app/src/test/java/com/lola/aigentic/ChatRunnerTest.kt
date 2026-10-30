@@ -273,6 +273,54 @@ class ChatRunnerTest {
 
 
     @Test
+    fun `queued runner keeps admitted session when UI selection changes`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("p1", "enabled", true))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val original = sessions.create("original", null)
+        val other = sessions.create("other", null)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                if (messages.last().content == "first") {
+                    entered.countDown()
+                    check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                return "answer"
+            }
+        }
+        fun newRunner() = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "policy" }, { "" }, { "" }).apply {
+            activeSession = original
+        }
+        val firstRunner = newRunner()
+        val queuedRunner = newRunner()
+        val first = Thread { firstRunner.run("first", false) }
+        val queued = Thread { queuedRunner.run("second", false) }
+        first.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            queued.start()
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (!queuedRunner.busy && System.nanoTime() < deadline) Thread.yield()
+            assertTrue(queuedRunner.busy)
+            queuedRunner.activeSession = other
+        } finally {
+            release.countDown()
+            first.join(5000)
+            if (queued.state != Thread.State.NEW) queued.join(5000)
+        }
+        assertFalse(first.isAlive)
+        assertFalse(queued.isAlive)
+        assertEquals(listOf("first", "answer", "second", "answer"),
+            sessions.load(original).map { it.content })
+        assertTrue(sessions.load(other).isEmpty())
+        assertEquals(other, queuedRunner.activeSession)
+    }
+
+    @Test
     fun `interrupted queued runner releases admission and preserves session`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "providers"))
