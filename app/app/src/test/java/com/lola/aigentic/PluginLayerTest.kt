@@ -212,6 +212,31 @@ class PluginLayerTest {
         assertEquals("m/odd", got.model)
     }
 
+    @Test
+    fun `wire messages exclude internal agent audit roles without dropping chat context`() {
+        val messages = listOf(
+            ChatMessage("system", "policy"),
+            ChatMessage("user", "question"),
+            ChatMessage("agent", "internal plan"),
+            ChatMessage("tool", "internal observation"),
+            ChatMessage("assistant", "answer"),
+            ChatMessage("user", "follow-up"),
+        )
+        val result = ChatClient().wireMessages(messages)
+        assertEquals(listOf("system", "user", "assistant", "user"), result.map { it.role })
+        assertFalse(result.any { it.content.contains("internal") })
+    }
+
+    @Test
+    fun `wire messages cap applies after filtering invalid roles`() {
+        val messages = (1..40).map { ChatMessage("user", "msg$it") } +
+            listOf(ChatMessage("tool", "secret audit"), ChatMessage("agent", "plan"))
+        val result = ChatClient().wireMessages(messages)
+        assertEquals(32, result.size)
+        assertEquals("msg9", result.first().content)
+        assertEquals("msg40", result.last().content)
+    }
+
     // -- ChatClient JSON framing (no network: malformed/edge content) -------
 
     @Test
