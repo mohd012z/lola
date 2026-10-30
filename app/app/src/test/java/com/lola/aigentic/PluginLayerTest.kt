@@ -220,6 +220,20 @@ class PluginLayerTest {
     }
 
     @Test
+    fun `provider and session JSON strings round-trip Unicode and control escapes`() {
+        val root = tempDir("json_roundtrip")
+        val secret = "key\r\n\t\b\u000C\u0000\\\"☺"
+        val store = ProviderStore(File(root, "providers"))
+        store.save(Provider("control", "name☺", "https://api.openai.com",
+            secret, "model", false))
+        assertEquals(secret, ProviderStore(File(root, "providers")).get("control")?.apiKey)
+        val chats = ChatSessions(File(root, "chat"))
+        val title = "Chat\r\n\t\b\u000C\u0000\\\"☺"
+        val id = chats.create(title, null)
+        assertEquals(title, ChatSessions(File(root, "chat")).get(id)?.title)
+    }
+
+    @Test
     fun `provider with special chars round-trips`() {
         val d = tempDir("prov2")
         val ps = ProviderStore(d)
