@@ -44,6 +44,24 @@ class PluginLayerTest {
     }
 
     @Test
+    fun `append rejects missing or deleted session without creating orphan log`() {
+        val dir = tempDir("missing_session")
+        val sessions = ChatSessions(dir)
+        val id = sessions.create("temporary", null)
+        assertTrue(sessions.delete(id))
+        try {
+            sessions.append(id, ChatMessage("user", "should not resurrect"))
+            fail("deleted session append must fail")
+        } catch (_: ChatSessions.SessionsError) { }
+        assertFalse(File(dir, id).exists())
+        try {
+            sessions.append("unknown", ChatMessage("user", "orphan"))
+            fail("unknown session append must fail")
+        } catch (_: ChatSessions.SessionsError) { }
+        assertFalse(File(dir, "unknown").exists())
+    }
+
+    @Test
     fun `session ids are path-safe`() {
         val d = tempDir("chat2")
         val s = ChatSessions(d)
