@@ -253,6 +253,9 @@ class ChatRunnerTest {
             assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
             second.start()
             Thread.sleep(100)
+            assertTrue("queued runner must count as an active request",
+                ChatRunner.isAnyRequestRunning())
+            assertTrue("second runner must remain admitted while waiting", overlay.busy)
             assertEquals("overlay must not call provider during web request", 1, calls.get())
         } finally {
             release.countDown()
