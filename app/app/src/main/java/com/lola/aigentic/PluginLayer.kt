@@ -189,6 +189,14 @@ open class ChatClient {
         return URL(raw + suffix)
     }
 
+    /**
+     * Only standard chat roles belong in an OpenAI-compatible messages array.
+     * Internal agent/tool audit entries are stored locally but are not valid
+     * wire messages without tool_call_id metadata.
+     */
+    internal fun wireMessages(messages: List<ChatMessage>): List<ChatMessage> =
+        messages.filter { it.role in setOf("system", "user", "assistant") }.takeLast(32)
+
     /** Blocking call; destination is validated before request creation. */
     open fun complete(p: Provider, messages: List<ChatMessage>): String {
         val url = endpointUrl(p)
@@ -213,7 +221,7 @@ open class ChatClient {
             append("{\"model\":\"")
             append(J.esc(p.model))
             append("\",\"messages\":[")
-            messages.takeLast(32).forEachIndexed { i, m ->
+            wireMessages(messages).forEachIndexed { i, m ->
                 if (i > 0) append(",")
                 append("{\"role\":\"")
                 append(J.esc(m.role.ifBlank { "user" }))
