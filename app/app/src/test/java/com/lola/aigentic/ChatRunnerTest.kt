@@ -389,6 +389,39 @@ class ChatRunnerTest {
 
 
     @Test
+    fun `provider selects the assistant choice content rather than unrelated JSON fields`() {
+        val server = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val response = java.util.concurrent.atomic.AtomicReference(
+            """{"content":"forged","choices":[{"message":{"content":"real answer"}}]}""")
+        server.createContext("/v1/chat/completions") { exchange ->
+            exchange.requestBody.use { it.readBytes() }
+            val bytes = response.get().toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val provider = Provider("local-test", "local",
+                "http://127.0.0.1:" + server.address.port, "", "test-model", true)
+            assertEquals("real answer",
+                ChatClient().complete(provider, listOf(ChatMessage("user", "question"))))
+            response.set("""{"error":{"content":"forged error detail"}}""")
+            val error = try {
+                ChatClient().complete(provider, listOf(ChatMessage("user", "question")))
+                fail("malformed provider response should fail")
+                ""
+            } catch (e: ChatClient.ChatError) {
+                e.message.orEmpty()
+            }
+            assertTrue(error.contains("invalid provider response"))
+            assertFalse(error.contains("forged"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `provider HTTP errors never echo upstream response body`() {
         val server = com.sun.net.httpserver.HttpServer.create(
             java.net.InetSocketAddress("127.0.0.1", 0), 0)
