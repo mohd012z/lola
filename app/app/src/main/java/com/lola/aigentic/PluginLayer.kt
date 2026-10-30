@@ -47,10 +47,8 @@ internal object J {
     }
 }
 
-/** JSON string un-escaping (inverse of [J.esc]; placeholder-safe order). */
-internal fun unescJson(s: String): String = s
-    .replace("\\\\", "\u0000").replace("\\n", "\n").replace("\\t", "\t")
-    .replace("\\\"", "\"").replace("\u0000", "\\")
+/** Decode escaped JSON string contents for provider, workspace, and session files. */
+internal fun unescJson(s: String): String = ChatCompletionJson.decodeStringBody(s)
 
 // --------------------------------------------------------------------------
 // Providers
