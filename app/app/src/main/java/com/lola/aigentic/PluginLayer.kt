@@ -265,7 +265,7 @@ open class ChatClient {
         } catch (e: ChatError) {
             throw e
         } catch (e: Exception) {
-            throw ChatError("request failed (${e.javaClass.simpleName})
+            throw ChatError("request failed (${e.javaClass.simpleName})")
         } finally {
             conn.disconnect()
         }
