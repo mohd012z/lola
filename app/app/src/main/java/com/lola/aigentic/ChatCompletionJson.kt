@@ -4,6 +4,13 @@ package com.lola.aigentic
 internal object ChatCompletionJson {
     const val MAX_RESPONSE_BYTES = 1_048_576
 
+    /** Decode the contents of a JSON string captured without its quotes. */
+    fun decodeStringBody(body: String): String {
+        require(body.toByteArray(Charsets.UTF_8).size <= MAX_RESPONSE_BYTES) { "JSON string too large" }
+        return Reader("\"" + body + "\"").parse() as? String
+            ?: throw IllegalArgumentException("expected JSON string")
+    }
+
     fun extract(response: String): String {
         require(response.toByteArray(Charsets.UTF_8).size <= MAX_RESPONSE_BYTES) { "response too large" }
         val root = Reader(response).parse() as? Map<*, *>
