@@ -1078,7 +1078,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun assistantClear() {
-            if (assistantGate.get()) return // never delete an in-flight log
+            if (assistantGate.get() || ChatRunner.isAnyRequestRunning()) return // never delete an in-flight log
             assistantSession?.let { assistantSessions.delete(it) }
             assistantSession = null
             assistantPending = false
@@ -1216,8 +1216,8 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun renameSession(id: String, title: String): Boolean {
-            runCatching { chatSessions.rename(id, title) }
-            return true
+            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return false
+            return runCatching { chatSessions.rename(id, title) }.isSuccess
         }
 
         @android.webkit.JavascriptInterface
