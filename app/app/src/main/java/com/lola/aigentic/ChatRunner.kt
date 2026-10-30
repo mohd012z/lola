@@ -45,19 +45,25 @@ class ChatRunner(
     @Volatile var lastChat = 0L
 
     /** The provider this runner would use right now (session-bound or global). */
-    fun resolveProvider(): Provider? = ProviderRoutingPolicy.resolve(
-        store.list(),
-        activeSession?.let { sid -> sessions.get(sid)?.providerId },
-    )
+    fun resolveProvider(): Provider? = resolveProviderForSession(activeSession)
+
+    private fun resolveProviderForSession(sessionId: String?): Provider? =
+        ProviderRoutingPolicy.resolve(
+            store.list(),
+            sessionId?.let { sid -> sessions.get(sid)?.providerId },
+        )
 
     /** Blocking chat. Call from a worker thread (never the UI thread). */
     fun run(text: String, useAgent: Boolean) {
         val msg = text.trim()
         if (msg.isEmpty()) return
-        synchronized(runLock) {
+        // Snapshot the selected session at admission. A later UI/overlay
+        // selection change must not redirect this queued request's history.
+        val requestedSession = synchronized(runLock) {
             if (busy) return
             busy = true
             admittedRequests.incrementAndGet()
+            activeSession
         }
         // Acquire interruptibly: cancellation while queued must not leave the
         // runner permanently busy or its process admission count inflated.
@@ -75,8 +81,8 @@ class ChatRunner(
         try {
             lastError = null
             lastChat = System.currentTimeMillis()
-            val sid = ensureSession()
-            val provider = resolveProvider()
+            val sid = ensureSessionForRequest(requestedSession)
+            val provider = resolveProviderForSession(sid)
             val history = sessions.load(sid).takeLast(31)
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
@@ -137,10 +143,13 @@ class ChatRunner(
         }
     }
 
-    fun ensureSession(): String {
-        activeSession?.let { sid -> if (sessions.get(sid) != null) return sid }
+    fun ensureSession(): String = ensureSessionForRequest(activeSession)
+
+    private fun ensureSessionForRequest(requested: String?): String {
+        requested?.let { sid -> if (sessions.get(sid) != null) return sid }
         val sid = sessions.create("Chat", null)
-        activeSession = sid
+        // Don't steal UI selection if it was changed while waiting.
+        if (activeSession == requested) activeSession = sid
         return sid
     }
 }
