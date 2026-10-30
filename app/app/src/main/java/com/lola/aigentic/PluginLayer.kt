@@ -30,8 +30,21 @@ import java.util.Locale
 
 /** JSON string escaping (backslashes first — order matters). */
 internal object J {
-    fun esc(s: String): String = s.replace("\\", "\\\\")
-        .replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    fun esc(s: String): String = buildString(s.length) {
+        for (ch in s) when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\b' -> append("\\b")
+            '\u000C' -> append("\\f")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch.code < 0x20) {
+                append("\\u")
+                append(ch.code.toString(16).padStart(4, '0'))
+            } else append(ch)
+        }
+    }
 }
 
 /** JSON string un-escaping (inverse of [J.esc]; placeholder-safe order). */
