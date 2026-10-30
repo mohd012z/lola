@@ -201,7 +201,7 @@ open class ChatClient {
         val endpoint = endpointPath(p)
         val suffix = if (raw.endsWith("/v1") && endpoint.startsWith("/v1/"))
             endpoint.removePrefix("/v1") else endpoint
-        return URL(raw + suffix)
+        return URI(raw + suffix).toURL()
     }
 
     /**
