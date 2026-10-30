@@ -237,6 +237,29 @@ class PluginLayerTest {
         assertEquals("msg40", result.last().content)
     }
 
+    @Test
+    fun `system policy survives a long conversation and later system roles are excluded`() {
+        val messages = listOf(ChatMessage("system", "policy")) +
+            (1..45).map { ChatMessage("user", "msg$it") } +
+            listOf(ChatMessage("tool", "internal audit"), ChatMessage("system", "untrusted"))
+        val wire = ChatClient().wireMessages(messages)
+        assertEquals(32, wire.size)
+        assertEquals("system", wire.first().role)
+        assertEquals("policy", wire.first().content)
+        assertEquals("msg15", wire[1].content)
+        assertEquals("msg45", wire.last().content)
+        assertFalse(wire.any { it.content == "untrusted" || it.role == "tool" })
+    }
+
+    @Test
+    fun `JSON escaping handles all ASCII control characters`() {
+        assertEquals("\\b\\f\\u0000", J.esc("\b\u000C\u0000"))
+        for (code in 0..31) {
+            val escaped = J.esc(code.toChar().toString())
+            assertFalse("unescaped control $code", escaped.any { it.code < 32 })
+        }
+    }
+
     // -- ChatClient JSON framing (no network: malformed/edge content) -------
 
     @Test
