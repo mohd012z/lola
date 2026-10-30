@@ -1,6 +1,8 @@
 package com.lola.aigentic
 
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -194,8 +196,30 @@ open class ChatClient {
      * Internal agent/tool audit entries are stored locally but are not valid
      * wire messages without tool_call_id metadata.
      */
-    internal fun wireMessages(messages: List<ChatMessage>): List<ChatMessage> =
-        messages.filter { it.role in setOf("system", "user", "assistant") }.takeLast(32)
+    internal fun wireMessages(messages: List<ChatMessage>): List<ChatMessage> {
+        // Reserve the first slot for the trusted system policy even when the
+        // conversation exceeds the API context window. Ignore later system
+        // records and local-only agent/tool audit entries.
+        val system = messages.firstOrNull()?.takeIf { it.role == "system" }
+        val context = messages.drop(if (system == null) 0 else 1)
+            .filter { it.role == "user" || it.role == "assistant" }
+        return if (system == null) context.takeLast(32)
+            else listOf(system) + context.takeLast(31)
+    }
+
+    private fun boundedResponse(stream: InputStream): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = stream.read(buffer)
+            if (count == -1) break
+            if (count == 0) continue
+            if (count > ChatCompletionJson.MAX_RESPONSE_BYTES - out.size())
+                throw ChatError("provider response exceeded size limit")
+            out.write(buffer, 0, count)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
 
     /** Blocking call; destination is validated before request creation. */
     open fun complete(p: Provider, messages: List<ChatMessage>): String {
@@ -231,24 +255,25 @@ open class ChatClient {
             }
             append("]}")
         }
-        var resp: String? = null
+        val resp: String
         try {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            resp = stream?.bufferedReader()?.use { it.readText() }
             if (code !in 200..299)
                 throw ChatError("HTTP $code (provider request failed)")
+            resp = conn.inputStream.use { boundedResponse(it) }
         } catch (e: ChatError) {
             throw e
         } catch (e: Exception) {
-            throw ChatError("request failed (${e.javaClass.simpleName})")
+            throw ChatError("request failed (${e.javaClass.simpleName})
         } finally {
             conn.disconnect()
         }
-        val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
-            ?: throw ChatError("no content in provider response")
-        return unescJson(m.groupValues[1])
+        return try {
+            ChatCompletionJson.extract(resp)
+        } catch (_: IllegalArgumentException) {
+            throw ChatError("invalid provider response")
+        }
     }
 }
 
