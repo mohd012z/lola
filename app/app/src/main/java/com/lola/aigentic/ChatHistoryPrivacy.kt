@@ -41,11 +41,11 @@ internal object ChatHistoryPrivacy {
             "Local Work metadata withheld until explicit file-sharing approval."
         else localContext()
 
-    /** Local tool results may reveal Work names, document filenames and
-     * session details. Only a pure status query is cloud-safe by default.
-     * Any other observation requires this request's explicit approval. */
+    /** Every local tool may reveal identifiers: even status contains Work,
+     * session, model and provider metadata. Require request-scoped approval
+     * before remote summarization of ANY local-tool observation. */
     fun maySummarizeRemotely(toolNames: List<String>, approved: Boolean): Boolean =
-        approved || toolNames.all { it == "status" }
+        approved && toolNames.isNotEmpty()
 
     fun maySend(role: String, content: String): Boolean {
         if (role == "user") return true
