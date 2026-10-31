@@ -52,15 +52,20 @@ function withFixture(versions, options, check) {
         'exit 0', ''
       ].join('\n'), true);
     }
+    if (options.fixedDate) {
+      const mockDate = path.join(root, 'mock-bin', 'date');
+      put(mockDate, '#!/usr/bin/env bash\\nprintf "%s\\\\n" "' + options.fixedDate + '"\\n', true);
+    }
     const env = { ...process.env, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk,
       MOCK_LOG: log, MOCK_FAIL_TASK: options.failTask || '',
       MOCK_FAIL_TOOL: options.failTool || '', LOLA_VERIFY_INSTALL: '0' };
+    if (options.fixedDate) env.PATH = path.join(root, 'mock-bin') + path.delimiter + env.PATH;
     const run = spawnSync('bash', [path.join(root, 'build-local-apk.sh')], {
       cwd: root, env, encoding: 'utf8', timeout: 15000
     });
     assert.equal(run.error, undefined, run.error?.message);
     const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
-    check({ run, root, calls });
+    check({ run, root, calls, env });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -130,4 +135,23 @@ test('successful rebuild archives prior output and publishes a verified new arti
     assert.equal(fs.readFileSync(path.join(root, 'out/archive', archives[0], 'lola-aigentic-debug.apk'), 'utf8'), 'previous APK, not this build');
     assert.equal(fs.readdirSync(path.join(root, 'out')).filter(n => n.startsWith('.lola-aigentic-debug.')).length, 0);
   });
+});
+
+
+test('two rebuilds with the same timestamp preserve distinct archived APK generations', () => {
+  withFixture(['34.0.0'], { staleOutputs: true, fixedDate: '20261031T120000Z' },
+    ({ run, root, env }) => {
+      assert.equal(run.status, 0, run.stdout + run.stderr);
+      const second = spawnSync('bash', [path.join(root, 'build-local-apk.sh')], {
+        cwd: root, env, encoding: 'utf8', timeout: 15000
+      });
+      assert.equal(second.status, 0, second.stdout + second.stderr);
+      const archiveDir = path.join(root, 'out', 'archive');
+      const archives = fs.readdirSync(archiveDir);
+      assert.equal(archives.length, 2, 'each build must get a unique archive');
+      const contents = archives.map(name =>
+        fs.readFileSync(path.join(archiveDir, name, 'lola-aigentic-debug.apk'), 'utf8'));
+      assert.ok(contents.includes('previous APK, not this build'));
+      assert.ok(contents.some(value => value.includes('mock output, not a real APK')));
+    });
 });
