@@ -35,9 +35,9 @@ if command -v node >/dev/null 2>&1; then
     gate "Mock Android build script" PASS "5 of 5 controlled tests"
   else gate "Mock Android build script" FAIL "Node tests failed"; cat "$work/node.log"; fi
   if node --test tests/privacy-consent-ui.test.js > "$work/consent.log" 2>&1 &&
-     grep -Eq '^# pass 7$' "$work/consent.log" &&
+     grep -Eq '^# pass 9$' "$work/consent.log" &&
      grep -Eq '^# fail 0$' "$work/consent.log"; then
-    gate "Native-consent source regression" PASS "7 of 7 static checks (device UI unverified)"
+    gate "Native-consent source regression" PASS "9 of 9 static checks (device UI unverified)"
   else
     gate "Native-consent source regression" FAIL "Consent source tests failed"
     cat "$work/consent.log" 2>/dev/null || true
