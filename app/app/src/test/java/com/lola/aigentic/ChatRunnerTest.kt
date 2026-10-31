@@ -213,8 +213,40 @@ class ChatRunnerTest {
 
 
 
+
     @Test
-    fun \`cross surface session mutation is rejected during admitted requests\`() {
+    fun `new chat created under runner keeps dispatched work association`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val client = CapturingClient()
+        val runner = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "policy" }, { "" }, { "" },
+            newSessionWorkId = { "work-latest" })
+        runner.run("hello", false, selectedSession = null, newWorkId = "work-at-dispatch")
+        val sid = runner.activeSession!!
+        assertEquals("work-at-dispatch", sessions.get(sid)?.workId)
+        assertEquals("hello", sessions.load(sid).first().content)
+    }
+
+    @Test
+    fun `explicitly dispatched session wins over later runner selection`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val first = sessions.create("first", null)
+        val later = sessions.create("later", null)
+        val runner = makeRunner(dir, store, sessions, CapturingClient()).apply {
+            activeSession = later
+        }
+        runner.run("dispatched", false, selectedSession = first, newWorkId = null)
+        assertEquals("later", runner.activeSession)
+        assertEquals("dispatched", sessions.load(first).first().content)
+        assertTrue(sessions.load(later).isEmpty())
+    }
+
+    @Test
+    fun `cross surface session mutation is rejected during admitted requests`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "providers"))
         store.save(prov("p1", "one", enabled = true))
@@ -258,7 +290,7 @@ class ChatRunnerTest {
     }
 
     @Test
-    fun \`mutation completes before a concurrently admitted request begins\`() {
+    fun `mutation completes before a concurrently admitted request begins`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "providers"))
         val sessions = ChatSessions(File(dir, "sessions"))
