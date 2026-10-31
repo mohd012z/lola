@@ -513,4 +513,39 @@ class PluginLayerTest {
         } catch (_: IllegalArgumentException) {}
         assertTrue(candidate.exists())
     }
+
+    @Test
+    fun `concurrent chat append and overlay history reads never see torn messages`() {
+        val root = tempDir("chat_concurrency")
+        val store = ChatSessions(root)
+        val id = store.create("shared", null)
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val observer = Thread {
+            while (!finished.get()) {
+                try {
+                    val entries = store.load(id)
+                    if (entries.any { it.role != "user_cloud" ||
+                        !it.content.matches(Regex("message-[0-9]+")) }) {
+                        errors.add("torn or unexpected overlay message")
+                        return@Thread
+                    }
+                } catch (e: Exception) {
+                    errors.add("concurrent history read failed: " + e.javaClass.simpleName)
+                    return@Thread
+                }
+            }
+        }
+        observer.start()
+        try {
+            repeat(250) { store.append(id, ChatMessage("user_cloud", "message-$it")) }
+        } finally {
+            finished.set(true)
+            observer.join(5000)
+        }
+        assertFalse("overlay poll must stop", observer.isAlive)
+        assertTrue(errors.joinToString("; "), errors.isEmpty())
+        assertEquals(250, store.load(id).size)
+        assertEquals(250, store.load(id).map { it.content }.toSet().size)
+    }
 }
