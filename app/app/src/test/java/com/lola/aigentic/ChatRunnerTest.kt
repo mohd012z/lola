@@ -497,10 +497,9 @@ class ChatRunnerTest {
         val store = ProviderStore(File(dir, "providers"))
         val sessions = ChatSessions(File(dir, "sessions"))
         val runner = ChatRunner(store, sessions, CapturingClient(),
-            { ChatAgent(CapturingClient(), tools()) }, { "" }, { "" }, { "" },
-            newSessionWorkId = { throw IllegalStateException("session setup failed") })
-        // The dispatch-time work association is evaluated before admission;
-        // an explicit work ID tests exceptions from within the admitted run.
+            { ChatAgent(CapturingClient(), tools()) }, { "" }, { "" }, { "" })
+        // A conflicting filesystem entry forces session initialization to fail
+        // after the request has been admitted.
         val sessionDir = File(dir, "sessions")
         sessionDir.writeText("not a directory")
         try {
