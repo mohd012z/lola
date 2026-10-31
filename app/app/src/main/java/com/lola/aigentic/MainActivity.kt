@@ -685,7 +685,8 @@ class MainActivity : AppCompatActivity() {
         return "work \"${w["name"]}\" with files: ${files.ifEmpty { "(none)" }}"
     }
 
-    private fun runChat(text: String, useAgent: Boolean, allowFileContentEgress: Boolean = false) {
+    private fun runChat(text: String, useAgent: Boolean, allowFileContentEgress: Boolean = false,
+        allowLegacyHistoryEgress: Boolean = false) {
         val msg = text.trim()
         if (msg.isEmpty()) return
         // Atomic admission: two JS/voice callbacks cannot enter simultaneously.
@@ -701,7 +702,8 @@ class MainActivity : AppCompatActivity() {
             try {
                 val runner = chatRunner
                 runner.activeSession = selectedSession
-                runner.run(msg, useAgent, selectedSession, selectedWork, allowFileContentEgress)
+                runner.run(msg, useAgent, selectedSession, selectedWork,
+                    allowFileContentEgress, allowLegacyHistoryEgress)
                 // Newly created session becomes selected only if the UI has
                 // not moved elsewhere since the request was dispatched.
                 if (activeSession == selectedSession) activeSession = runner.activeSession
@@ -1299,6 +1301,25 @@ class MainActivity : AppCompatActivity() {
         }
 
         // -- chat (multi-session) --------------------------------------------------
+
+        /** Count legacy untagged messages before obtaining explicit one-turn permission. */
+        @android.webkit.JavascriptInterface
+        fun legacyHistoryStatsJson(): String = ChatRunner.mutateIfIdle("""{"count":0,"busy":true}""") {
+            val id = activeSession
+            val log = if (id == null) emptyList() else runCatching { chatSessions.load(id) }.getOrDefault(emptyList())
+            JSONObject().put("count", log.count { it.role == "user" || it.role == "assistant" })
+                .put("busy", false).toString()
+        }
+
+        /** Explicit, one-request permission to include historical untagged entries. */
+        @android.webkit.JavascriptInterface
+        fun sendChatWithLegacyHistoryConsent(text: String, useAgent: Boolean,
+            allowFileContentEgress: Boolean, allowLegacyHistoryEgress: Boolean) {
+            // A valid UI approval is required each time. No stateful global override.
+            runChat(text, useAgent, useAgent && allowFileContentEgress,
+                allowLegacyHistoryEgress)
+        }
+
 
         @android.webkit.JavascriptInterface
         fun sendChat(text: String, useAgent: Boolean) { runChat(text, useAgent) }
