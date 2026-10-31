@@ -690,7 +690,7 @@ class ChatSessions(private val dir: File) {
         return d.delete()
     }
 
-    fun load(id: String): List<ChatMessage> {
+    @Synchronized fun load(id: String): List<ChatMessage> {
         validateId(id)
         val f = logOf(id)
         if (!f.isFile) return emptyList()
@@ -701,7 +701,7 @@ class ChatSessions(private val dir: File) {
         }
     }
 
-    fun append(id: String, msg: ChatMessage) {
+    @Synchronized fun append(id: String, msg: ChatMessage) {
         validateId(id)
         // Never recreate a deleted session as an orphan log directory.
         // Missing metadata is a real consistency error, not a new session.
