@@ -54,7 +54,7 @@ function withFixture(versions, options, check) {
     }
     if (options.fixedDate) {
       const mockDate = path.join(root, 'mock-bin', 'date');
-      put(mockDate, '#!/usr/bin/env bash\\nprintf "%s\\\\n" "' + options.fixedDate + '"\\n', true);
+      put(mockDate, '#!/usr/bin/env bash\nprintf "%s\\n" "' + options.fixedDate + '"\n', true);
     }
     const env = { ...process.env, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk,
       MOCK_LOG: log, MOCK_FAIL_TASK: options.failTask || '',
