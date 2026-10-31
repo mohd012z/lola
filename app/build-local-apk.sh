@@ -20,15 +20,28 @@ if [[ -n "${ANDROID_HOME:-}" && -n "${ANDROID_SDK_ROOT:-}" && "$ANDROID_HOME" !=
   die "ANDROID_HOME and ANDROID_SDK_ROOT disagree."
 fi
 [[ -f "$SDK/platforms/android-34/android.jar" ]] || die "Install Android SDK platform 34."
-TOOLS="$SDK/build-tools/34.0.0"
-[[ -x "$TOOLS/apksigner" ]] || die "Install Android SDK build-tools 34.0.0 (apksigner missing)."
-[[ -x "$TOOLS/zipalign" ]] || die "Install Android SDK build-tools 34.0.0 (zipalign missing)."
+# Prefer the project's API-34 tools, but accept compatible newer installed
+# SDK tool pairs. Mobile IDEs may install only a newer build-tools package.
+TOOLS=""
+for candidate in "$SDK/build-tools/34.0.0" "$SDK"/build-tools/*; do
+  [[ -x "$candidate/apksigner" && -x "$candidate/zipalign" ]] || continue
+  version="${candidate##*/}"
+  [[ "$version" =~ ^([0-9]+)\.[0-9]+\.[0-9]+$ ]] || continue
+  (( ${BASH_REMATCH[1]} >= 34 )) || continue
+  TOOLS="$candidate"
+  break
+done
+[[ -n "$TOOLS" ]] || die "Install Android SDK build-tools 34.0.0 or newer with apksigner and zipalign."
+info "APK verification tools: $TOOLS"
 [[ -f "gradle/wrapper/gradle-wrapper.jar" ]] || die "Gradle wrapper JAR is missing."
 [[ -f "gradlew" ]] || die "Gradle wrapper script is missing."
 
 chmod +x "./gradlew"
 info "Running JVM unit tests..."
 ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+info "Running Android lint gate..."
+./gradlew :app:lintDebug --no-daemon --stacktrace
 
 info "Building debug APK..."
 ./gradlew :app:assembleDebug --no-daemon --stacktrace
