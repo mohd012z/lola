@@ -20,7 +20,9 @@ class ChatRunner(
     val template: () -> String,
     val workContext: () -> String,
     val statusLine: () -> String,
-    val onReply: (String) -> Unit = {}
+    val onReply: (String) -> Unit = {},
+    /** Work binding for a newly created chat, evaluated under the run lock. */
+    val newSessionWorkId: () -> String? = { null }
 ) {
     companion object {
         // Main activity, assistant panel and overlay are separate runners
@@ -164,7 +166,7 @@ class ChatRunner(
 
     private fun ensureSessionForRequest(requested: String?): String {
         requested?.let { sid -> if (sessions.get(sid) != null) return sid }
-        val sid = sessions.create("Chat", null)
+        val sid = sessions.create("Chat", newSessionWorkId())
         // Don't steal UI selection if it was changed while waiting.
         if (activeSession == requested) activeSession = sid
         return sid
