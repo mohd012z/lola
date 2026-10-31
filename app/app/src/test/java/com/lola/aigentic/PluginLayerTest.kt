@@ -472,4 +472,45 @@ class PluginLayerTest {
         assertTrue(wire.any { it.content == "regular remote assistant answer" })
         assertFalse(wire.any { it.content.contains(sentinel) })
     }
+
+    @Test
+    fun `stale interrupted Work imports are recovered without deleting active files`() {
+        val root = tempDir("recover_imports")
+        val ws = WorksStore(root)
+        val work = ws.createWork("manuals")
+        val actual = File(root, "ready.txt").apply { writeText("valid bytes") }
+        val good = ws.addFile(work, actual, "ready.txt")
+        val wd = File(root, work)
+        val staleId = "fabcdef12"
+        val stalePart = File(wd, ".$staleId.part").apply { writeText("partial") }
+        val orphanLabel = File(wd, "$staleId.name").apply { writeText("orphan") }
+        val fresh = File(wd, ".f12345678.part").apply { writeText("in progress") }
+        val old = System.currentTimeMillis() - 172_800_000L
+        assertTrue(stalePart.setLastModified(old))
+        assertTrue(orphanLabel.setLastModified(old))
+
+        assertEquals(2, ws.recoverInterruptedImports())
+        assertFalse(stalePart.exists())
+        assertFalse(orphanLabel.exists())
+        assertTrue("fresh import must survive", fresh.exists())
+        assertTrue("committed document must survive", File(wd, good.fileId).isFile)
+        assertTrue("valid label must survive", File(wd, "${good.fileId}.name").exists())
+        assertEquals(1, ws.files(work).size)
+        assertEquals(0, ws.recoverInterruptedImports())
+        assertEquals("ready.txt", WorksStore(root).files(work).single().filename)
+    }
+
+    @Test
+    fun `Work import recovery refuses negative age and leaves files unchanged`() {
+        val root = tempDir("invalid_recovery_age")
+        val ws = WorksStore(root)
+        val work = ws.createWork("sensitive")
+        val candidate = File(root, work).resolve(".fabc456.part")
+            .apply { writeText("incomplete") }
+        try {
+            ws.recoverInterruptedImports(-1)
+            fail("negative recovery age should be rejected")
+        } catch (_: IllegalArgumentException) {}
+        assertTrue(candidate.exists())
+    }
 }
