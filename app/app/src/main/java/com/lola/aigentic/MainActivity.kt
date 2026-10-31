@@ -1318,9 +1318,40 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun sendChatWithLegacyHistoryConsent(text: String, useAgent: Boolean,
             allowFileContentEgress: Boolean, allowLegacyHistoryEgress: Boolean) {
-            // A valid UI approval is required each time. No stateful global override.
-            runChat(text, useAgent, useAgent && allowFileContentEgress,
-                allowLegacyHistoryEgress)
+            if (!allowLegacyHistoryEgress) {
+                runChat(text, useAgent, useAgent && allowFileContentEgress)
+                return
+            }
+            // WebView booleans are NOT consent. Native confirmation is mandatory,
+            // and binds approval to the session selected when it was requested.
+            val selectedSessionId = activeSession
+            val legacyCount = selectedSessionId?.let { sid ->
+                runCatching { chatSessions.load(sid).count {
+                    it.role == "user" || it.role == "assistant"
+                } }.getOrDefault(0)
+            } ?: 0
+            if (legacyCount <= 0) return
+            ui {
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Share older chat history once?")
+                    .setMessage("This will send up to $legacyCount older, untagged messages " +
+                        "from this chat to the enabled AI provider for ONE request. " +
+                        "Older messages may include private offline prompts or document excerpts. " +
+                        "Cancel keeps these messages local.")
+                    .setNegativeButton("Keep local", null)
+                    .setPositiveButton("Share once") { _, _ ->
+                        if (activeSession != selectedSessionId) {
+                            toast("Chat changed. Review sharing permission again.")
+                        } else {
+                            runChat(text, useAgent, useAgent && allowFileContentEgress, true)
+                            if (::webView.isInitialized) webView.evaluateJavascript(
+                                "document.getElementById('chatInput').value='';" +
+                                    "document.getElementById('chatInput').style.height='auto';tickImport();",
+                                null)
+                        }
+                    }
+                    .show()
+            }
         }
 
 
