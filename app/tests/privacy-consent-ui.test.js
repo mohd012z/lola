@@ -28,6 +28,15 @@ test("legacy approval is pinned to a complete provider snapshot", () => {
   assert.match(legacy, /currentProviderSnapshot != selectedProviderSnapshot/);
   assert.match(legacy, /runChat\(text,\s*useAgent,\s*useAgent && allowFileContentEgress,\s*true,\s*selectedProviderSnapshot\)/);
 });
+test("combined legacy consent cannot bypass native approval for file egress", () => {
+  const denied = section(legacy, "if (!allowLegacyHistoryEgress)", "val selectedSessionId");
+  assert.match(denied, /runChat\(text,\s*useAgent\)/);
+  assert.doesNotMatch(denied, /runChat\(text,\s*useAgent,\s*useAgent\s*&&\s*allowFileContentEgress\)/);
+});
+test("combined legacy and file consent is bound to selected Work", () => {
+  assert.match(legacy, /val selectedWorkId = activeWork/);
+  assert.match(legacy, /useAgent && allowFileContentEgress && activeWork != selectedWorkId/);
+});
 test("Work excerpt egress needs a separate Android-native confirmation", () => {
   assert.match(fileConsent, /AlertDialog\.Builder\(this@MainActivity\)/);
   assert.match(fileConsent, /setPositiveButton\("Share once"\)/);
