@@ -131,7 +131,10 @@ class ChatRunner(
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
-                    val res = agentFactory().run(msg, workContext(), provider, allowFileContentEgress)
+                    val planningContext = ChatHistoryPrivacy.agentPlanningContext(
+                        workContext, provider != null, allowFileContentEgress)
+                    val res = agentFactory().run(
+                        msg, planningContext, provider, allowFileContentEgress)
                     val accessedLocalContent = res.plan.any {
                         it.tool == "read_work_file" || it.tool == "read_folder_file"
                     }
