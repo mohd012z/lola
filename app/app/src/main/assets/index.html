@@ -900,11 +900,11 @@ function sendLegacyHistory(){
     let configured=false;
     try{configured=(JSON.parse(Lola.providersJson()).providers||[]).some(p=>p.enabled)}catch(_){}
     if(!configured){$('statusLine').textContent='Enable a provider before sharing old history.';return;}
-    const ok=confirm('Share '+stats.count+' older, untagged chat messages with the enabled cloud AI provider for THIS REQUEST ONLY?\\n\\nOlder messages may contain private offline prompts, file excerpts or sensitive data. All eligible older messages could leave your device. Cancel keeps them local.');
-    if(!ok)return;
+    // Only a native Android dialog can approve legacy history egress.
+    // Keep composer text intact if the user cancels the dialog.
     const fileApproval=confirmAgentFileSharing();
     Lola.sendChatWithLegacyHistoryConsent(t,agentMode,fileApproval,true);
-    $('chatInput').value='';$('chatInput').style.height='auto';tickImport();
+    $('statusLine').textContent='Review the Android sharing confirmation.';
   }catch(e){$('statusLine').textContent='⚠ legacy sharing failed: '+(e&&e.message?e.message:e)}
 }
 function send(){
