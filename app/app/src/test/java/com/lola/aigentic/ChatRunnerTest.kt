@@ -492,6 +492,29 @@ class ChatRunnerTest {
     }
 
     @Test
+    fun `request failure during session initialization releases global admission`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val runner = ChatRunner(store, sessions, CapturingClient(),
+            { ChatAgent(CapturingClient(), tools()) }, { "" }, { "" }, { "" },
+            newSessionWorkId = { throw IllegalStateException("session setup failed") })
+        // The dispatch-time work association is evaluated before admission;
+        // an explicit work ID tests exceptions from within the admitted run.
+        val sessionDir = File(dir, "sessions")
+        sessionDir.writeText("not a directory")
+        try {
+            runner.run("hello", false, selectedSession = null, newWorkId = null)
+            fail("session creation should fail when its root is a file")
+        } catch (_: Exception) {
+            // Session storage failure must not strand the shared run lock.
+        }
+        assertFalse(runner.busy)
+        assertFalse(ChatRunner.isAnyRequestRunning())
+        assertTrue(ChatRunner.mutateIfIdle(false) { true })
+    }
+
+    @Test
     fun `reply observer failure cannot erase persisted answer`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "providers"))
