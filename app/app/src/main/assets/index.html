@@ -886,7 +886,7 @@ function confirmAgentFileSharing(){
   try{hasEnabledProvider=(JSON.parse(Lola.providersJson()).providers||[]).some(p=>p.enabled)}catch(e){}
   if(!activeWork||!hasEnabledProvider)return false;
   return confirm(
-    'Allow this agent request to send excerpts of local Work files to the enabled AI provider?\n\n' +
+    'Allow this agent request to share local tool observations (Work names, file excerpts, session and provider status) with the AI provider?\n\n' +
     'OK = allow document excerpts in this request only.\n' +
     'Cancel = keep document observations local (the request still runs).'
   );
