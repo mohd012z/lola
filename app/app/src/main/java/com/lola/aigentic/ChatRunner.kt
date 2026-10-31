@@ -160,14 +160,9 @@ class ChatRunner(
                     // Legacy entries can contain offline-only data. Exclude
                     // them unless this ONE request was explicitly approved.
                     history.forEach { prior ->
-                        val migrated = when (prior.role) {
-                            "user_cloud" -> ChatMessage("user", prior.content)
-                            "assistant_cloud" -> ChatMessage("assistant", prior.content)
-                            "user", "assistant" -> if (allowLegacyHistoryEgress &&
-                                ChatHistoryPrivacy.maySend(prior.role, prior.content)) prior else null
-                            else -> null
-                        }
-                        if (migrated != null) add(migrated)
+                        val wireRole = ChatHistoryPrivacy.cloudRole(
+                            prior.role, prior.content, allowLegacyHistoryEgress)
+                        if (wireRole != null) add(ChatMessage(wireRole, prior.content))
                     }
                     add(ChatMessage("user", msg))
                 }
