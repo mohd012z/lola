@@ -989,14 +989,15 @@ class MainActivity : AppCompatActivity() {
 
         /** New chat session bound to a work (Work chat). */
         @android.webkit.JavascriptInterface
-        fun workChat(workId: String): String {
-            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return ""
-            val w = worksStore.works().firstOrNull { it["id"] == workId } ?: return ""
+        fun workChat(workId: String): String = ChatRunner.mutateIfIdle("") {
+            if (chatDispatchGate.get()) return@mutateIfIdle ""
+            val w = worksStore.works().firstOrNull { it["id"] == workId }
+                ?: return@mutateIfIdle ""
             activeWork = workId
             saveActiveWork(workId)
             val sid = chatSessions.create("Work chat · ${w["name"]}", workId)
             activeSession = sid
-            return sid
+            sid
         }
 
         // -- AI assistant panel (separate session + provider binding) ------------
@@ -1067,21 +1068,23 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun assistantBindProvider(pid: String) {
-            if (assistantGate.get() || ChatRunner.isAnyRequestRunning()) return
-            val sid = assistantEnsure()
-            val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
-            assistantSessions.bindProvider(sid, id)
-            // Binding a provider in this panel must not toggle its global
-            // enabled state. Enable/Disable in Plugins is the only consent
-            // control for starting new cloud requests.
+            ChatRunner.mutateIfIdle(Unit) {
+                if (assistantGate.get()) return@mutateIfIdle
+                val sid = assistantEnsure()
+                val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
+                assistantSessions.bindProvider(sid, id)
+                // Provider binding must not silently enable a cloud provider.
+            }
         }
 
         @android.webkit.JavascriptInterface
         fun assistantClear() {
-            if (assistantGate.get() || ChatRunner.isAnyRequestRunning()) return // never delete an in-flight log
-            assistantSession?.let { assistantSessions.delete(it) }
-            assistantSession = null
-            assistantPending = false
+            ChatRunner.mutateIfIdle(Unit) {
+                if (assistantGate.get()) return@mutateIfIdle
+                assistantSession?.let { assistantSessions.delete(it) }
+                assistantSession = null
+                assistantPending = false
+            }
         }
 
         @android.webkit.JavascriptInterface
@@ -1200,58 +1203,63 @@ class MainActivity : AppCompatActivity() {
         fun sendChat(text: String, useAgent: Boolean) { runChat(text, useAgent) }
 
         @android.webkit.JavascriptInterface
-        fun newChat(title: String): String {
-            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return ""
+        fun newChat(title: String): String = ChatRunner.mutateIfIdle("") {
+            if (chatDispatchGate.get()) return@mutateIfIdle ""
             val sid = chatSessions.create(title.ifBlank { "Chat " + (chatSessions.list().size + 1) }, activeWork)
             activeSession = sid
-            return sid
+            sid
         }
 
         @android.webkit.JavascriptInterface
-        fun openSession(id: String): Boolean {
-            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return false
-            if (chatSessions.get(id) != null) { activeSession = id; return true }
-            return false
+        fun openSession(id: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            if (chatDispatchGate.get()) return@mutateIfIdle false
+            if (chatSessions.get(id) != null) {
+                activeSession = id
+                true
+            } else false
         }
 
         @android.webkit.JavascriptInterface
-        fun renameSession(id: String, title: String): Boolean {
-            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return false
-            return runCatching { chatSessions.rename(id, title) }.isSuccess
+        fun renameSession(id: String, title: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            if (chatDispatchGate.get()) return@mutateIfIdle false
+            runCatching { chatSessions.rename(id, title) }.isSuccess
         }
 
         @android.webkit.JavascriptInterface
-        fun deleteSession(id: String): Boolean {
-            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return false
+        fun deleteSession(id: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            if (chatDispatchGate.get()) return@mutateIfIdle false
             val ok = chatSessions.delete(id)
-            if (ok) {
-                activeSession = if (activeSession == id) chatSessions.list().firstOrNull()?.id else activeSession
+            if (ok && activeSession == id) {
+                activeSession = chatSessions.list().firstOrNull()?.id
             }
-            return ok
+            ok
         }
 
         @android.webkit.JavascriptInterface
         fun clearChat() {
-            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return
-            val sid = activeSession
-            if (sid != null) {
-                chatSessions.clear(sid)
-                val fresh = chatSessions.create("Chat", activeWork)
-                activeSession = fresh
+            ChatRunner.mutateIfIdle(Unit) {
+                if (chatDispatchGate.get()) return@mutateIfIdle
+                val sid = activeSession
+                if (sid != null) {
+                    chatSessions.clear(sid)
+                    val fresh = chatSessions.create("Chat", activeWork)
+                    activeSession = fresh
+                }
+                chatError = null
             }
-            chatError = null
         }
 
         /** Bind the active session to a provider ("" or null = follow the
          *  globally active provider). Feature: per-chat model. */
         @android.webkit.JavascriptInterface
-        fun bindProviderForSession(providerId: String): Boolean {
-            if (chatDispatchGate.get() || ChatRunner.isAnyRequestRunning()) return false
-            val sid = activeSession ?: return false
-            return runCatching {
-                chatSessions.bindProvider(sid, providerId.ifBlank { null })
-            }.isSuccess
-        }
+        fun bindProviderForSession(providerId: String): Boolean =
+            ChatRunner.mutateIfIdle(false) {
+                if (chatDispatchGate.get()) return@mutateIfIdle false
+                val sid = activeSession ?: return@mutateIfIdle false
+                runCatching {
+                    chatSessions.bindProvider(sid, providerId.ifBlank { null })
+                }.isSuccess
+            }
 
         /** Feature: voice chat — on-device speech recognition; the transcript
          *  is sent as a normal (L0/L7) message. Requires RECORD_AUDIO. */
