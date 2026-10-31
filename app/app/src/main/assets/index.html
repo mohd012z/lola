@@ -912,8 +912,12 @@ function send(){
   try{
     const approved=confirmAgentFileSharing();
     Lola.sendChatWithFileConsent(t,agentMode,approved);
-    $('chatInput').value='';$('chatInput').style.height='auto';
-    tickImport();
+    if(!agentMode||!approved){
+      $('chatInput').value='';$('chatInput').style.height='auto';tickImport();
+    }else{
+      // Android clears the composer only after native approval.
+      $('statusLine').textContent='Review the Android file-sharing confirmation.';
+    }
   }catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
 $('chatInput').addEventListener('input',function(){this.style.height='auto';this.style.height=Math.min(this.scrollHeight,120)+'px'});
