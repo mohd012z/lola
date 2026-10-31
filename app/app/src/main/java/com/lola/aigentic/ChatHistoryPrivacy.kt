@@ -27,6 +27,26 @@ internal object ChatHistoryPrivacy {
             else -> null
         }
 
+    /**
+     * Work name, SAF folder paths and filenames are local document metadata.
+     * The cloud planner must not receive them before per-request approval.
+     * Lazily evaluate localContext so denied requests do not even read it.
+     */
+    fun agentPlanningContext(
+        localContext: () -> String,
+        externalProvider: Boolean,
+        allowFileContentEgress: Boolean
+    ): String =
+        if (externalProvider && !allowFileContentEgress)
+            "Local Work metadata withheld until explicit file-sharing approval."
+        else localContext()
+
+    /** Every local tool may reveal identifiers: even status contains Work,
+     * session, model and provider metadata. Require request-scoped approval
+     * before remote summarization of ANY local-tool observation. */
+    fun maySummarizeRemotely(toolNames: List<String>, approved: Boolean): Boolean =
+        approved && toolNames.isNotEmpty()
+
     fun maySend(role: String, content: String): Boolean {
         if (role == "user") return true
         if (role != "assistant") return false
