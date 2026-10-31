@@ -1,0 +1,23 @@
+package com.lola.aigentic
+
+/** Zero-Android-dependency regression for cloud history filtering. */
+fun main() {
+    val secret = "PRIVATE_SOURCE_8471"
+    val cases = listOf(
+        Triple("assistant_local", "device observation $secret", false),
+        Triple("tool", "tool observation $secret", false),
+        Triple("agent", "agent observation $secret", false),
+        Triple("assistant", "(L0:local) $secret", false),
+        Triple("assistant", "  (L0:local) $secret", false),
+        Triple("assistant", "[L0 · no provider enabled] offline", false),
+        Triple("assistant", "(L7:cloud) [Local-only observations — document contents NOT sent to the AI provider.] $secret", false),
+        Triple("assistant", "ordinary remote response", true),
+        Triple("user", "ordinary user prompt", true),
+        Triple("system", "trusted system", false)
+    )
+    cases.forEachIndexed { index, (role, content, expected) ->
+        val actual = ChatHistoryPrivacy.maySend(role, content)
+        check(actual == expected) { "case ${index+1}: $role expected=$expected actual=$actual" }
+        println("PASS ${index+1} / ${cases.size} : $role")
+    }
+}
