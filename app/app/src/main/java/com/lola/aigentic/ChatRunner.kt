@@ -76,7 +76,8 @@ class ChatRunner(
         useAgent: Boolean,
         selectedSession: String? = activeSession,
         newWorkId: String? = newSessionWorkId(),
-        allowFileContentEgress: Boolean = false
+        allowFileContentEgress: Boolean = false,
+        allowLegacyHistoryEgress: Boolean = false
     ) {
         val msg = text.trim()
         if (msg.isEmpty()) return
@@ -112,12 +113,14 @@ class ChatRunner(
             // cloud-approved history and could be replayed after enabling
             // a provider. Keep newly offline-origin prompts local-only.
             sessions.append(sid, ChatMessage(
-                if (provider == null) "user_local" else "user", msg))
+                if (provider == null) "user_local" else "user_cloud", msg))
             var reply: String
             // Persist local-only agent observations with a non-cloud history
             // role. Otherwise a later ordinary chat can replay denied file
             // excerpts as "assistant" context to an enabled provider.
-            var replyRole = "assistant"
+            // Only verified new cloud responses become eligible for cloud
+            // history. Old assistant entries have unknown provenance.
+            var replyRole = "assistant_local"
             if (useAgent) {
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
@@ -129,8 +132,8 @@ class ChatRunner(
                     // File-sharing approval is scoped to this request only.
                     // Even a consented model summary can reproduce sensitive
                     // excerpts; it must not be silently replayed next turn.
-                    if (provider == null || accessedLocalContent) {
-                        replyRole = "assistant_local"
+                    if (provider != null && !accessedLocalContent) {
+                        replyRole = "assistant_cloud"
                     }
                     res.plan.forEach { s ->
                         sessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
@@ -154,11 +157,23 @@ class ChatRunner(
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", template()))
-                    addAll(history)
+                    // Legacy entries can contain offline-only data. Exclude
+                    // them unless this ONE request was explicitly approved.
+                    history.forEach { prior ->
+                        val migrated = when (prior.role) {
+                            "user_cloud" -> ChatMessage("user", prior.content)
+                            "assistant_cloud" -> ChatMessage("assistant", prior.content)
+                            "user", "assistant" -> if (allowLegacyHistoryEgress &&
+                                ChatHistoryPrivacy.maySend(prior.role, prior.content)) prior else null
+                            else -> null
+                        }
+                        if (migrated != null) add(migrated)
+                    }
                     add(ChatMessage("user", msg))
                 }
                 try {
                     reply = client.complete(provider, messages)
+                    replyRole = "assistant_cloud"
                 } catch (e: Exception) {
                     lastError = "provider request failed (${e.javaClass.simpleName})"
                     reply = "[L7 attempt failed] Provider request failed. Check the provider base URL, " +
