@@ -638,8 +638,10 @@ class ChatSessions(private val dir: File) {
             val who = when (m.role) {
                 "user" -> "**You**"
                 "user_local" -> "**You (local-only)**"
+                "user_cloud" -> "**You**"
                 "assistant" -> "**LOLA**"
                 "assistant_local" -> "**LOLA (local-only)**"
+                "assistant_cloud" -> "**LOLA**"
                 "agent" -> "**LOLA agent**"
                 "tool" -> "> _tool_"
                 else -> "**${m.role}**"
