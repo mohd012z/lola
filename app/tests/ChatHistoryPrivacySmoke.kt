@@ -21,4 +21,26 @@ fun main() {
         check(actual == expected) { "case ${index+1}: $role expected=$expected actual=$actual" }
         println("PASS ${index+1} / ${cases.size} : $role")
     }
+
+    val legacyMarker = "[Local-only observations — document contents NOT sent to the AI provider.]"
+    data class CloudCase(val role: String, val text: String, val consent: Boolean, val expected: String?)
+    val migration = listOf(
+        CloudCase("user", "legacy private user", false, null),
+        CloudCase("assistant", "legacy private assistant", false, null),
+        CloudCase("user", "legacy private user", true, "user"),
+        CloudCase("assistant", "ordinary legacy assistant", true, "assistant"),
+        CloudCase("assistant", legacyMarker + secret, true, null),
+        CloudCase("user_cloud", "new online prompt", false, "user"),
+        CloudCase("assistant_cloud", "new provider reply", false, "assistant"),
+        CloudCase("user_local", "offline-only prompt" + secret, true, null),
+        CloudCase("assistant_local", "local document" + secret, true, null),
+        CloudCase("tool", "local plan", true, null)
+    )
+    migration.forEachIndexed { index, case ->
+        val actual = ChatHistoryPrivacy.cloudRole(case.role, case.text, case.consent)
+        check(actual == case.expected) {
+            "migration case ${index + 1}: ${case.role}, consent=${case.consent}; expected=${case.expected}, actual=$actual"
+        }
+        println("PASS migration ${index + 1} / ${migration.size}: ${case.role}")
+    }
 }
