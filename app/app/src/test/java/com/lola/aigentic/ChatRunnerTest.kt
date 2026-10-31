@@ -153,7 +153,7 @@ class ChatRunnerTest {
         assertTrue(log.any { it.role == "agent" && it.content.contains("L0 local") })
         assertTrue(log.any { it.role == "tool" && it.content.contains("list_models") })
         val answer = log.last()
-        assertEquals("assistant", answer.role)
+        assertEquals("assistant_local", answer.role)
         assertTrue(answer.content.contains("(L0:local)"))
     }
 
