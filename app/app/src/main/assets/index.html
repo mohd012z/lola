@@ -229,6 +229,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <button class="cbtn" title="Attach a work file" onclick="attachWork()">＋</button>
       <textarea id="chatInput" rows="1" placeholder="Message LOLA"></textarea>
       <button class="cbtn" id="micBtn" title="Voice" onclick="toggleVoice()">🎤</button>
+      <button class="cbtn" title="Share old chat history for ONE cloud request (requires confirmation)" aria-label="Send including old history" onclick="sendLegacyHistory()">🔓</button>
       <button class="cbtn" id="sendBtn" title="Send" onclick="send()">➤</button>
     </div>
     <div id="statusLine"></div>
@@ -786,6 +787,22 @@ function confirmAgentFileSharing(){
     'OK = allow document excerpts in this request only.\n' +
     'Cancel = keep document observations local (the request still runs).'
   );
+}
+function sendLegacyHistory(){
+  const t=$('chatInput').value.trim();if(!t)return;
+  try{
+    const stats=JSON.parse(Lola.legacyHistoryStatsJson());
+    if(stats.busy){$('statusLine').textContent='Finish the current request first.';return;}
+    if(!stats.count){$('statusLine').textContent='No old, untagged messages in this session.';return;}
+    let configured=false;
+    try{configured=(JSON.parse(Lola.providersJson()).providers||[]).some(p=>p.enabled)}catch(_){}
+    if(!configured){$('statusLine').textContent='Enable a provider before sharing old history.';return;}
+    const ok=confirm('Share '+stats.count+' older, untagged chat messages with the enabled cloud AI provider for THIS REQUEST ONLY?\\n\\nOlder messages may contain private offline prompts, file excerpts or sensitive data. All eligible older messages could leave your device. Cancel keeps them local.');
+    if(!ok)return;
+    const fileApproval=confirmAgentFileSharing();
+    Lola.sendChatWithLegacyHistoryConsent(t,agentMode,fileApproval,true);
+    $('chatInput').value='';$('chatInput').style.height='auto';tickImport();
+  }catch(e){$('statusLine').textContent='⚠ legacy sharing failed: '+(e&&e.message?e.message:e)}
 }
 function send(){
   const t=$('chatInput').value.trim();if(!t)return;
