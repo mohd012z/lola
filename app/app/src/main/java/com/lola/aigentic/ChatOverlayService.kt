@@ -278,11 +278,14 @@ class ChatOverlayService : Service() {
         val r = runner ?: return
         // Do not clear the input when a previous submission is still running.
         if (r.busy || !sendGate.compareAndSet(false, true)) return
+        // Capture the conversation before a worker is scheduled. Polling must
+        // not redirect a pending send to another chat.
+        val selectedSession = r.activeSession
         input?.setText("")
         thread(name = "lola-mini-send") {
             try {
                 // ChatRunner owns user-message persistence; never pre-append.
-                r.run(text, false)
+                r.run(text, false, selectedSession = selectedSession)
             } finally {
                 sendGate.set(false)
             }
@@ -298,7 +301,7 @@ class ChatOverlayService : Service() {
                     val mainSession = MainActivity.state()
                     // Follow the main app's selected session when idle.
                     // Avoid switching the overlay while it is sending a message.
-                    if (r != null && !r.busy && mainSession != null &&
+                    if (r != null && !r.busy && !sendGate.get() && mainSession != null &&
                         mainSession != r.activeSession && r.sessions.get(mainSession) != null) {
                         r.activeSession = mainSession
                         lastRendered = -1
