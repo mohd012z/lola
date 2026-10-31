@@ -119,6 +119,12 @@ class ChatRunner(
                     "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
                     val res = agentFactory().run(msg, workContext(), provider, allowFileContentEgress)
+                    val accessedLocalContent = res.plan.any {
+                        it.tool == "read_work_file" || it.tool == "read_folder_file"
+                    }
+                    if (provider == null || (accessedLocalContent && !allowFileContentEgress)) {
+                        replyRole = "assistant_local"
+                    }
                     res.plan.forEach { s ->
                         sessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }
