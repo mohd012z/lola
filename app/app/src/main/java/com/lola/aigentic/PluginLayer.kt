@@ -377,6 +377,35 @@ class WorksStore(private val root: File) {
     }
 
     /**
+     * Delete incomplete/stale Work import artifacts from a previous crash.
+     * Call at Activity startup, before starting the next import. A 24-hour
+     * minimum age avoids erasing a legitimate ongoing SAF copy even when
+     * another Activity instance remains alive in the same process.
+     *
+     * Never touch committed file IDs, their name sidecars or folder metadata.
+     * An orphan .name is removed only if its matching data file is absent.
+     */
+    fun recoverInterruptedImports(
+        minAgeMillis: Long = 86_400_000L,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int {
+        require(minAgeMillis >= 0L) { "minimum import recovery age must not be negative" }
+        val cutoff = nowMillis - minAgeMillis
+        var cleaned = 0
+        root.listFiles { f -> f.isDirectory }?.forEach { wd ->
+            wd.listFiles { f -> f.isFile }?.forEach { candidate ->
+                val name = candidate.name
+                val partId = Regex("^\\.(f[a-z0-9]{2,64})\\.part$").matchEntire(name)?.groupValues?.get(1)
+                val labelId = Regex("^(f[a-z0-9]{2,64})\\.name$").matchEntire(name)?.groupValues?.get(1)
+                val stale = candidate.lastModified() > 0L && candidate.lastModified() <= cutoff
+                val orphanLabel = labelId != null && !File(wd, labelId).exists()
+                if (stale && (partId != null || orphanLabel) && candidate.delete()) cleaned++
+            }
+        }
+        return cleaned
+    }
+
+    /**
      * Import directly from a SAF/file stream; do not buffer the entire input
      * in RAM or create a second copy in Android's cache directory.
      * A hidden staging file prevents partially copied content appearing in
