@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
             template = { prefs.template },
             workContext = { workContext() },
             statusLine = { "" },
+            newSessionWorkId = { activeWork },
         )
     }
 
@@ -566,12 +567,7 @@ class MainActivity : AppCompatActivity() {
 
     // -- chat (multi-session + agent) ------------------------------------------------------------
 
-    private fun ensureSession(): String {
-        activeSession?.let { sid -> if (chatSessions.get(sid) != null) return sid }
-        val sid = chatSessions.create("Chat", activeWork)
-        activeSession = sid
-        return sid
-    }
+    // New sessions are created inside ChatRunner under its shared process lock.
 
     // -- voice chat (on-device STT; transcript is sent as a normal message) ---
 
@@ -631,15 +627,20 @@ class MainActivity : AppCompatActivity() {
         if (msg.isEmpty()) return
         // Atomic admission: two JS/voice callbacks cannot enter simultaneously.
         if (!chatDispatchGate.compareAndSet(false, true)) return
+        // Capture both at dispatch, before the worker or overlay can queue.
+        val selectedSession = activeSession
+        val selectedWork = activeWork
         chatPending = true
         chatError = null
         lastChat = System.currentTimeMillis()
         Thread {
             try {
-                val sid = ensureSession()
                 val runner = chatRunner
-                runner.activeSession = sid
-                runner.run(msg, useAgent)
+                runner.activeSession = selectedSession
+                runner.run(msg, useAgent, selectedSession, selectedWork)
+                // Newly created session becomes selected only if the UI has
+                // not moved elsewhere since the request was dispatched.
+                if (activeSession == selectedSession) activeSession = runner.activeSession
                 chatError = runner.lastError
             } catch (e: Exception) {
                 // Never return provider/agent exception payloads to the UI.
