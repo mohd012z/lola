@@ -155,3 +155,19 @@ test('two rebuilds with the same timestamp preserve distinct archived APK genera
       assert.ok(contents.some(value => value.includes('mock output, not a real APK')));
     });
 });
+
+test('build script has one executable build sequence and valid Bash syntax', () => {
+  const parsed = spawnSync('bash', ['-n', scriptSource], { encoding: 'utf8' });
+  assert.equal(parsed.status, 0, parsed.stderr);
+  const source = fs.readFileSync(scriptSource, 'utf8');
+  for (const command of [
+    './gradlew :app:testDebugUnitTest',
+    './gradlew :app:lintDebug',
+    './gradlew :app:assembleDebug',
+    'command -v java',
+    'mktemp -d "$OUT_DIR/archive/'
+  ]) {
+    assert.equal(source.split(command).length - 1, 1, 'unexpected duplicate/missing: ' + command);
+  }
+  assert.doesNotMatch(source, /^ would silently overwrite prior artifacts\./m);
+});
