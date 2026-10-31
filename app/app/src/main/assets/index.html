@@ -698,13 +698,13 @@ function renderMsgs(j){
   const msgs=j.messages||[];
   $('empty').classList.toggle('on',msgs.length===0);
   msgs.forEach(m=>{
-    const d=document.createElement('div');d.className='m '+(m.role||'assistant');
+    const d=document.createElement('div');d.className='m '+(m.role==='assistant_local'?'assistant':(m.role||'assistant'));
     if(m.role==='user'){
       const bub=document.createElement('div');bub.className='bub';bub.textContent=m.content;
       d.appendChild(bub);
     }else{
       const lab=document.createElement('div');lab.className='lab';
-      lab.textContent=m.role==='tool'?'step':(m.role==='agent'?'lola · agent':'lola');
+      lab.textContent=m.role==='tool'?'step':(m.role==='agent'?'lola · agent':(m.role==='assistant_local'?'lola · local-only':'lola'));
       const cb=copyBtn(m.content);
       lab.appendChild(cb);
       const txt=document.createElement('div');txt.className='txt';txt.textContent=m.content;
@@ -716,7 +716,7 @@ function renderMsgs(j){
   /* mini mirror */
   const mm=$('miniMsgs');mm.innerHTML='';
   msgs.slice(-12).forEach(m=>{
-    const d=document.createElement('div');d.className='m '+(m.role||'assistant');
+    const d=document.createElement('div');d.className='m '+(m.role==='assistant_local'?'assistant':(m.role||'assistant'));
     if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
     else{const x=document.createElement('div');x.className='txt';x.textContent=(m.role==='tool'?'· ':'')+m.content;d.appendChild(x)}
     mm.appendChild(d);
