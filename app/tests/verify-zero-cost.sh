@@ -35,67 +35,60 @@ if command -v node >/dev/null 2>&1; then
     gate "Mock Android build script" PASS "5 of 5 controlled tests"
   else gate "Mock Android build script" FAIL "Node tests failed"; cat "$work/node.log"; fi
   if node --test tests/privacy-consent-ui.test.js > "$work/consent.log" 2>&1 &&
-     grep -Eq '^# pass 5
-    if node tests/research-hub-ui.test.js > "$work/ui.log" 2>&1 &&
-       grep -q '^TOTAL 7/7 PASS$' "$work/ui.log"; then
-      gate "Research UI mock" PASS "7 of 7 deterministic checks"
-    else gate "Research UI mock" FAIL "Research HTML/DOM smoke failed"; cat "$work/ui.log"; fi
-  else gate "Research UI mock" BLOCKED "Research Hub absent from this branch"; fi
-else gate "Node smoke tests" BLOCKED "Requires Node.js"; fi
-if bash -n build-local-apk.sh; then gate "Build-script Bash syntax" PASS "bash -n"; else gate "Build-script Bash syntax" FAIL "Bash syntax error"; fi
-if [ -n "${ANDROID_HOME:-}" ] && [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ]; then
-  gate "Android SDK 34" PASS "android.jar exists; real Gradle execution still required"
-else
-  gate "Android SDK 34" BLOCKED "ANDROID_HOME/platforms/android-34/android.jar not found"
-fi
-printf '\nGit source SHA-256:\n\n```\n' >> "$report"
-sha256sum app/src/main/java/com/lola/aigentic/ChatHistoryPrivacy.kt tests/ChatHistoryPrivacySmoke.kt build-local-apk.sh >> "$report" 2>/dev/null || true
-printf '```\n\n' >> "$report"
-printf '**Important:** isolated mock and pure-JVM checks are NOT proof of Android Gradle, app signing, installation or cloud-provider behavior. No paid CI run or provider request was invoked.\n\n' >> "$report"
-printf 'Summary: PASS=%s FAIL=%s BLOCKED=%s. Release must remain HOLD until all actual Android gates pass.\n' "$pass" "$fail" "$blocked" | tee -a "$report"
-if [ "$fail" -gt 0 ]; then exit 1; fi
-exit 0
- "$work/consent.log" &&
-     grep -Eq '^# fail 0
-    if node tests/research-hub-ui.test.js > "$work/ui.log" 2>&1 &&
-       grep -q '^TOTAL 7/7 PASS$' "$work/ui.log"; then
-      gate "Research UI mock" PASS "7 of 7 deterministic checks"
-    else gate "Research UI mock" FAIL "Research HTML/DOM smoke failed"; cat "$work/ui.log"; fi
-  else gate "Research UI mock" BLOCKED "Research Hub absent from this branch"; fi
-else gate "Node smoke tests" BLOCKED "Requires Node.js"; fi
-if bash -n build-local-apk.sh; then gate "Build-script Bash syntax" PASS "bash -n"; else gate "Build-script Bash syntax" FAIL "Bash syntax error"; fi
-if [ -n "${ANDROID_HOME:-}" ] && [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ]; then
-  gate "Android SDK 34" PASS "android.jar exists; real Gradle execution still required"
-else
-  gate "Android SDK 34" BLOCKED "ANDROID_HOME/platforms/android-34/android.jar not found"
-fi
-printf '\nGit source SHA-256:\n\n```\n' >> "$report"
-sha256sum app/src/main/java/com/lola/aigentic/ChatHistoryPrivacy.kt tests/ChatHistoryPrivacySmoke.kt build-local-apk.sh >> "$report" 2>/dev/null || true
-printf '```\n\n' >> "$report"
-printf '**Important:** isolated mock and pure-JVM checks are NOT proof of Android Gradle, app signing, installation or cloud-provider behavior. No paid CI run or provider request was invoked.\n\n' >> "$report"
-printf 'Summary: PASS=%s FAIL=%s BLOCKED=%s. Release must remain HOLD until all actual Android gates pass.\n' "$pass" "$fail" "$blocked" | tee -a "$report"
-if [ "$fail" -gt 0 ]; then exit 1; fi
-exit 0
- "$work/consent.log"; then
-    gate "Native-consent source regression" PASS "5 of 5 static checks (device UI unverified)"
-  else gate "Native-consent source regression" FAIL "Consent source tests failed"; cat "$work/consent.log"; fi
+     grep -Eq '^# pass 7$' "$work/consent.log" &&
+     grep -Eq '^# fail 0$' "$work/consent.log"; then
+    gate "Native-consent source regression" PASS "7 of 7 static checks (device UI unverified)"
+  else
+    gate "Native-consent source regression" FAIL "Consent source tests failed"
+    cat "$work/consent.log" 2>/dev/null || true
+  fi
   if [ -f tests/research-hub-ui.test.js ]; then
     if node tests/research-hub-ui.test.js > "$work/ui.log" 2>&1 &&
-       grep -q '^TOTAL 7/7 PASS$' "$work/ui.log"; then
-      gate "Research UI mock" PASS "7 of 7 deterministic checks"
-    else gate "Research UI mock" FAIL "Research HTML/DOM smoke failed"; cat "$work/ui.log"; fi
-  else gate "Research UI mock" BLOCKED "Research Hub absent from this branch"; fi
-else gate "Node smoke tests" BLOCKED "Requires Node.js"; fi
-if bash -n build-local-apk.sh; then gate "Build-script Bash syntax" PASS "bash -n"; else gate "Build-script Bash syntax" FAIL "Bash syntax error"; fi
-if [ -n "${ANDROID_HOME:-}" ] && [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ]; then
-  gate "Android SDK 34" PASS "android.jar exists; real Gradle execution still required"
+       grep -qx 'TOTAL 7/7 PASS' "$work/ui.log"; then
+      gate "Research UI mock" PASS "7 of 7 simulated DOM checks"
+    else
+      gate "Research UI mock" FAIL "Research HTML/DOM smoke failed"
+      cat "$work/ui.log" 2>/dev/null || true
+    fi
+  else
+    gate "Research UI mock" BLOCKED "Research Hub absent from this branch"
+  fi
 else
-  gate "Android SDK 34" BLOCKED "ANDROID_HOME/platforms/android-34/android.jar not found"
+  gate "Node smoke tests" BLOCKED "Requires Node.js"
 fi
+
+if bash -n build-local-apk.sh; then
+  gate "Build-script Bash syntax" PASS "bash -n"
+else
+  gate "Build-script Bash syntax" FAIL "Bash syntax error"
+fi
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -n "$SDK" ] && [ -f "$SDK/platforms/android-34/android.jar" ]; then
+  gate "Android SDK 34" PASS "platform 34 android.jar exists; tools still require verification"
+else
+  gate "Android SDK 34" BLOCKED "ANDROID_HOME or ANDROID_SDK_ROOT lacks platform 34"
+fi
+
+if [ "${LOLA_RUN_ANDROID:-0}" = "1" ]; then
+  if [ -z "$SDK" ] || [ ! -f "$SDK/platforms/android-34/android.jar" ]; then
+    gate "Full Android APK verification" BLOCKED "SDK 34 unavailable"
+  elif bash build-local-apk.sh > "$work/android-build.log" 2>&1; then
+    gate "Full Android APK verification" PASS "Gradle tests, lint, build, signature, alignment and checksum"
+  else
+    gate "Full Android APK verification" FAIL "Build failed, see local Android build log"
+    tail -100 "$work/android-build.log" 2>/dev/null || true
+  fi
+else
+  gate "Full Android APK verification" BLOCKED "Not run; set LOLA_RUN_ANDROID=1 to opt in"
+fi
+
 printf '\nGit source SHA-256:\n\n```\n' >> "$report"
-sha256sum app/src/main/java/com/lola/aigentic/ChatHistoryPrivacy.kt tests/ChatHistoryPrivacySmoke.kt build-local-apk.sh >> "$report" 2>/dev/null || true
+for source in app/src/main/java/com/lola/aigentic/ChatHistoryPrivacy.kt tests/ChatHistoryPrivacySmoke.kt build-local-apk.sh; do
+  [ ! -f "$source" ] || sha256sum "$source" >> "$report"
+done
 printf '```\n\n' >> "$report"
-printf '**Important:** isolated mock and pure-JVM checks are NOT proof of Android Gradle, app signing, installation or cloud-provider behavior. No paid CI run or provider request was invoked.\n\n' >> "$report"
-printf 'Summary: PASS=%s FAIL=%s BLOCKED=%s. Release must remain HOLD until all actual Android gates pass.\n' "$pass" "$fail" "$blocked" | tee -a "$report"
+printf '**Important:** mocked/standalone checks are NOT proof of Android Gradle, APK signing, installation, or real cloud-provider behavior. No paid Actions or model requests are invoked by this script.\n\n' >> "$report"
+printf 'PASS=%s FAIL=%s BLOCKED=%s\n' "$pass" "$fail" "$blocked" | tee -a "$report"
 if [ "$fail" -gt 0 ]; then exit 1; fi
+if [ "$blocked" -gt 0 ]; then exit 2; fi
 exit 0
