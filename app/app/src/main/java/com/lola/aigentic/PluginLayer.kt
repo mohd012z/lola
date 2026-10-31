@@ -1,7 +1,10 @@
 package com.lola.aigentic
 
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.util.Locale
 
@@ -25,16 +28,52 @@ import java.util.Locale
  * is enabled, the UI says so and falls back to a labeled L0 status reply.
  */
 
-/** JSON string escaping (backslashes first — order matters). */
-internal object J {
-    fun esc(s: String): String = s.replace("\\", "\\\\")
-        .replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+/**
+ * Replace a small app-private metadata file with a fully staged version.
+ * Atomic rename prevents readers seeing partially written JSON on Android's
+ * local filesystem. fsync covers staging bytes; directory durability after
+ * sudden power loss is still a distinct Android/database concern.
+ */
+internal object AtomicLocalText {
+    fun write(target: File, content: String) {
+        val parent = target.parentFile
+            ?: throw java.io.IOException("metadata target has no parent")
+        if (!parent.isDirectory) throw java.io.IOException("metadata directory missing")
+        val staged = File.createTempFile(".lola-meta-", ".tmp", parent)
+        try {
+            java.io.FileOutputStream(staged).use { output ->
+                output.write(content.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            if (!staged.renameTo(target))
+                throw java.io.IOException("could not replace metadata atomically")
+        } finally {
+            staged.delete()
+        }
+    }
 }
 
-/** JSON string un-escaping (inverse of [J.esc]; placeholder-safe order). */
-internal fun unescJson(s: String): String = s
-    .replace("\\\\", "\u0000").replace("\\n", "\n").replace("\\t", "\t")
-    .replace("\\\"", "\"").replace("\u0000", "\\")
+/** JSON string escaping (backslashes first — order matters). */
+internal object J {
+    fun esc(s: String): String = buildString(s.length) {
+        for (ch in s) when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\b' -> append("\\b")
+            '\u000C' -> append("\\f")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch.code < 0x20) {
+                append("\\u")
+                append(ch.code.toString(16).padStart(4, '0'))
+            } else append(ch)
+        }
+    }
+}
+
+/** Decode escaped JSON string contents for provider, workspace, and session files. */
+internal fun unescJson(s: String): String = ChatCompletionJson.decodeStringBody(s)
 
 // --------------------------------------------------------------------------
 // Providers
@@ -77,9 +116,17 @@ class ProviderStore(private val dir: File) {
         require(p.baseUrl.isNotBlank()) { "base_url required" }
         require(p.model.isNotBlank()) { "model required" }
         val norm = p.copy(baseUrl = p.baseUrl.trimEnd('/').ifBlank { p.baseUrl })
-        val f = file(p.id)
-        f.writeText(
-            """
+        val target = file(p.id)
+        val staged = File.createTempFile("provider-", ".tmp", dir)
+        try {
+            // Restrict the staging file BEFORE writing any credential bytes.
+            // A failed write must not truncate the previous provider config.
+            if (!staged.setReadable(false, false) ||
+                !staged.setWritable(false, false) ||
+                !staged.setReadable(true, true) ||
+                !staged.setWritable(true, true))
+                throw ProviderError("cannot secure provider file")
+            val json = """
             {
               "id": "${J.esc(norm.id)}",
               "name": "${J.esc(norm.name)}",
@@ -90,9 +137,15 @@ class ProviderStore(private val dir: File) {
               "format": "${J.esc(if (norm.format.isBlank()) "openai" else norm.format)}"
             }
             """.trimIndent()
-        )
-        runCatching { f.setReadable(false, false); f.setWritable(false, false) }
-        f.setReadable(true, false); f.setWritable(true, false)
+            staged.writeText(json)
+            // Android app-private storage is on a local filesystem. renameTo
+            // replaces the target on Android/Linux; if that fails, preserve
+            // the original and report the error instead of deleting it.
+            if (!staged.renameTo(target))
+                throw ProviderError("could not commit provider settings")
+        } finally {
+            staged.delete()
+        }
         return p
     }
 
@@ -141,13 +194,83 @@ open class ChatClient {
         else -> "/v1/chat/completions"
     }
 
-    /** Blocking call. [baseUrl] must be the host root (e.g.
-     *  https://api.openai.com) — the client appends /v1/chat/completions. */
+    /**
+     * Validate the destination BEFORE opening a socket or attaching credentials.
+     * HTTPS is mandatory for public endpoints. Plain HTTP is restricted to
+     * literal private-network IPs or localhost, and NEVER carries a bearer key.
+     *
+     * Accept both base host URLs and already versioned /v1 base URLs.
+     * No DNS lookup is performed during transport-policy evaluation.
+     */
+    open fun endpointUrl(p: Provider): URL {
+        val raw = p.baseUrl.trim().trimEnd('/')
+        val uri = try { URI(raw) } catch (_: Exception) {
+            throw ChatError("invalid provider base URL")
+        }
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        val host = uri.host?.lowercase(Locale.ROOT)
+            ?: throw ChatError("provider base URL requires a hostname")
+        if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null)
+            throw ChatError("provider base URL cannot contain credentials, query or fragment")
+        if (scheme != "https" && scheme != "http")
+            throw ChatError("provider URL must use http or https")
+        if (scheme == "http") {
+            val ipv4 = host.split('.').map { it.toIntOrNull() }
+            val validIpv4 = ipv4.size == 4 && ipv4.all { it != null && it in 0..255 }
+            val privateIpv4 = validIpv4 && (
+                ipv4[0] == 10 || ipv4[0] == 127 ||
+                (ipv4[0] == 192 && ipv4[1] == 168) ||
+                (ipv4[0] == 172 && ipv4[1] in 16..31) ||
+                (ipv4[0] == 169 && ipv4[1] == 254)
+            )
+            val privateHost = host == "localhost" || host.trim('[', ']') == "::1" || privateIpv4
+            if (!privateHost) throw ChatError("unencrypted remote provider URL rejected")
+            if (p.apiKey.isNotBlank())
+                throw ChatError("HTTPS required when provider uses an API key")
+        }
+        val endpoint = endpointPath(p)
+        val suffix = if (raw.endsWith("/v1") && endpoint.startsWith("/v1/"))
+            endpoint.removePrefix("/v1") else endpoint
+        return URI(raw + suffix).toURL()
+    }
+
+    /**
+     * Only standard chat roles belong in an OpenAI-compatible messages array.
+     * Internal agent/tool audit entries are stored locally but are not valid
+     * wire messages without tool_call_id metadata.
+     */
+    internal fun wireMessages(messages: List<ChatMessage>): List<ChatMessage> {
+        // Reserve the first slot for the trusted system policy even when the
+        // conversation exceeds the API context window. Ignore later system
+        // records and local-only agent/tool audit entries.
+        val system = messages.firstOrNull()?.takeIf { it.role == "system" }
+        val context = messages.drop(if (system == null) 0 else 1)
+            .filter { it.role == "user" || it.role == "assistant" }
+        return if (system == null) context.takeLast(32)
+            else listOf(system) + context.takeLast(31)
+    }
+
+    private fun boundedResponse(stream: InputStream): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = stream.read(buffer)
+            if (count == -1) break
+            if (count == 0) continue
+            if (count > ChatCompletionJson.MAX_RESPONSE_BYTES - out.size())
+                throw ChatError("provider response exceeded size limit")
+            out.write(buffer, 0, count)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    /** Blocking call; destination is validated before request creation. */
     open fun complete(p: Provider, messages: List<ChatMessage>): String {
-        val base = p.baseUrl.trimEnd('/')
-        val url = URL(base + endpointPath(p))
+        val url = endpointUrl(p)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            // Do not forward bearer credentials or prompts to redirected hosts.
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 120_000
             setRequestProperty("Content-Type", "application/json")
@@ -165,7 +288,7 @@ open class ChatClient {
             append("{\"model\":\"")
             append(J.esc(p.model))
             append("\",\"messages\":[")
-            messages.takeLast(32).forEachIndexed { i, m ->
+            wireMessages(messages).forEachIndexed { i, m ->
                 if (i > 0) append(",")
                 append("{\"role\":\"")
                 append(J.esc(m.role.ifBlank { "user" }))
@@ -175,24 +298,25 @@ open class ChatClient {
             }
             append("]}")
         }
-        var resp: String? = null
+        val resp: String
         try {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            resp = stream?.bufferedReader()?.use { it.readText() }
             if (code !in 200..299)
-                throw ChatError("HTTP $code: " + (resp ?: "").take(300))
+                throw ChatError("HTTP $code (provider request failed)")
+            resp = conn.inputStream.use { boundedResponse(it) }
         } catch (e: ChatError) {
             throw e
         } catch (e: Exception) {
-            throw ChatError("request failed: " + e.message)
+            throw ChatError("request failed (${e.javaClass.simpleName})")
         } finally {
             conn.disconnect()
         }
-        val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
-            ?: throw ChatError("no content in response: " + (resp ?: "").take(300))
-        return unescJson(m.groupValues[1])
+        return try {
+            ChatCompletionJson.extract(resp)
+        } catch (_: IllegalArgumentException) {
+            throw ChatError("invalid provider response")
+        }
     }
 }
 
@@ -240,41 +364,95 @@ class WorksStore(private val root: File) {
         var i = 2
         while (workDir(id).exists()) { id = "$slug-$i"; i++ }
         workDir(id).mkdirs()
-        meta(id).writeText(name.trim().ifEmpty { id })
+        AtomicLocalText.write(meta(id), name.trim().ifEmpty { id })
         return id
     }
 
-    fun addFile(workId: String, src: File, filename: String): WorkFile {
+    private fun validateFileId(fileId: String) {
+        // Only generated file-copy IDs are deletable. The old check permitted
+        // names such as "meta.txt" or "folders.json" to delete Work metadata.
+        if (!fileId.matches(Regex("f[a-z0-9]{2,64}")))
+            throw WorksError("invalid work file id")
+    }
+
+    /**
+     * Import directly from a SAF/file stream; do not buffer the entire input
+     * in RAM or create a second copy in Android's cache directory.
+     * A hidden staging file prevents partially copied content appearing in
+     * the Work list. Any error removes the staging file and name sidecar.
+     */
+    fun addStreamFile(workId: String, input: java.io.InputStream, filename: String): WorkFile {
         validateId(workId)
-        if (!src.isFile) throw WorksError("file not found: " + src.path)
         val wd = workDir(workId)
         if (!wd.isDirectory) throw WorksError("unknown work: $workId")
-        val fileId = "f" + System.currentTimeMillis().toString(36) +
-            (src.name.hashCode() and 0xffff).toString(36)
+        val fileId = "f" + java.util.UUID.randomUUID().toString().replace("-", "")
         val dest = File(wd, fileId)
-        src.inputStream().use { fin -> dest.outputStream().use { fin.copyTo(it) } }
-        return WorkFile(workId, fileId, filename.ifBlank { src.name }, dest.length(), dest.absolutePath)
+        val partial = File(wd, ".$fileId.part")
+        val displayFile = File(wd, "$fileId.name")
+        val displayName = filename.trim().ifBlank { "document" }.take(255)
+        try {
+            var copied = 0L
+            partial.outputStream().buffered().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count == 0) continue
+                    // Maintain breathing room for the app's database, logs and
+                    // OS. Check during copy; SAF providers may report unknown
+                    // lengths and usable space changes during an import.
+                    val free = wd.usableSpace
+                    if (free > 0 && free < count.toLong() + 1_048_576L)
+                        throw WorksError("insufficient free storage to import document")
+                    output.write(buffer, 0, count)
+                    copied += count
+                }
+            }
+            // Persist the file label before making the data file visible.
+            displayFile.writeText(displayName)
+            if (!partial.renameTo(dest)) throw WorksError("could not commit imported document")
+            return WorkFile(workId, fileId, displayName, copied, dest.absolutePath)
+        } catch (e: Exception) {
+            partial.delete()
+            displayFile.delete()
+            dest.delete()
+            throw e
+        }
+    }
+
+    fun addFile(workId: String, src: File, filename: String): WorkFile {
+        if (!src.isFile) throw WorksError("file not found: " + src.path)
+        return src.inputStream().use { addStreamFile(workId, it, filename.ifBlank { src.name }) }
     }
 
     fun removeFile(workId: String, fileId: String): Boolean {
         validateId(workId)
-        if (fileId.contains('/') || fileId.contains('\\')) throw WorksError("invalid file id")
-        return File(workDir(workId), fileId).delete()
+        validateFileId(fileId)
+        val wd = workDir(workId)
+        val removed = File(wd, fileId).delete()
+        if (removed) File(wd, "$fileId.name").delete()
+        return removed
     }
 
     fun files(workId: String): List<WorkFile> {
         validateId(workId)
         val wd = workDir(workId)
-        val files = wd.listFiles { f -> f.isFile && f.name.startsWith("f") && !f.name.contains('.') } ?: return emptyList()
-        return files.map { WorkFile(workId, it.name, it.name, it.length(), it.absolutePath) }
-            .sortedBy { it.path }
+        val candidates = wd.listFiles { f ->
+            f.isFile && f.name.matches(Regex("f[a-z0-9]{2,64}"))
+        } ?: return emptyList()
+        return candidates.map { stored ->
+            val name = File(wd, "${stored.name}.name").takeIf { it.isFile }
+                ?.let { runCatching { it.readText().trim() }.getOrNull() }
+                ?.takeIf { it.isNotBlank() } ?: stored.name
+            WorkFile(workId, stored.name, name, stored.length(), stored.absolutePath)
+        }.sortedBy { it.path }
     }
 
     private fun meta(id: String) = File(workDir(id), "meta.txt")
     private fun foldersFile(id: String) = File(workDir(id), "folders.json")
 
     private fun writeFolders(workId: String, list: List<WorkFolder>) {
-        foldersFile(workId).writeText(
+        AtomicLocalText.write(foldersFile(workId),
             list.joinToString(",", "[", "]") {
                 "{\"folder_id\": \"${J.esc(it.folderId)}\", \"name\": \"${J.esc(it.name)}\", \"uri\": \"${J.esc(it.uri)}\"}"
             }
@@ -285,18 +463,20 @@ class WorksStore(private val root: File) {
         validateId(workId)
         val f = foldersFile(workId)
         if (!f.isFile) return emptyList()
+        // Split-on-'}' corrupts user-provided folder names/URIs containing
+        // braces. Use the bounded structural JSON parser shared by the chat API.
         return try {
-            val j = f.readText()
-            val out = mutableListOf<WorkFolder>()
-            for (obj in j.substringAfter('[').substringBeforeLast(']').split('}')) {
-                if (!obj.contains('{')) continue
-                fun g(key: String): String =
-                    Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(obj)
-                        ?.groupValues?.get(1)?.let { unescJson(it) } ?: ""
-                val fid = g("folder_id"); val nm = g("name"); val uri = g("uri")
-                if (fid.isNotBlank()) out += WorkFolder(workId, fid, nm.ifBlank { fid }, uri)
+            val entries = ChatCompletionJson.parseValue(f.readText()) as? List<*>
+                ?: return emptyList()
+            entries.mapNotNull { entry ->
+                val obj = entry as? Map<*, *> ?: return@mapNotNull null
+                val fid = obj["folder_id"] as? String ?: return@mapNotNull null
+                if (!fid.matches(Regex("[a-z0-9_-]{1,64}"))) return@mapNotNull null
+                val name = (obj["name"] as? String).orEmpty().ifBlank { fid }
+                val uri = obj["uri"] as? String ?: return@mapNotNull null
+                if (uri.isBlank()) return@mapNotNull null
+                WorkFolder(workId, fid, name, uri)
             }
-            out
         } catch (_: Exception) { emptyList() }
     }
 
@@ -400,7 +580,7 @@ class ChatSessions(private val dir: File) {
             else append("\"provider_id\": \"").append(J.esc(providerId)).append("\", ")
             append("\"created_at\": ").append(createdAt).append("}")
         }
-        metaOf(id).writeText(j)
+        AtomicLocalText.write(metaOf(id), j)
     }
 
     fun create(title: String, workId: String?): String {
@@ -489,7 +669,9 @@ class ChatSessions(private val dir: File) {
 
     fun append(id: String, msg: ChatMessage) {
         validateId(id)
-        dirOf(id).mkdirs()
+        // Never recreate a deleted session as an orphan log directory.
+        // Missing metadata is a real consistency error, not a new session.
+        if (!metaOf(id).isFile) throw SessionsError("unknown session: $id")
         logOf(id).appendText(msg.role + "\t" + msg.content.replace("\r", " ").replace("\n", " ") + "\n")
     }
 

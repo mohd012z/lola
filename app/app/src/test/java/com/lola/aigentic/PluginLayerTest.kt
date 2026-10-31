@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 
 class PluginLayerTest {
 
@@ -40,6 +41,24 @@ class PluginLayerTest {
         assertEquals(0, s2.load(id1).size)
         assertTrue(s2.delete(id2))
         assertEquals(0, s2.list().size)
+    }
+
+    @Test
+    fun `append rejects missing or deleted session without creating orphan log`() {
+        val dir = tempDir("missing_session")
+        val sessions = ChatSessions(dir)
+        val id = sessions.create("temporary", null)
+        assertTrue(sessions.delete(id))
+        try {
+            sessions.append(id, ChatMessage("user", "should not resurrect"))
+            fail("deleted session append must fail")
+        } catch (_: ChatSessions.SessionsError) { }
+        assertFalse(File(dir, id).exists())
+        try {
+            sessions.append("unknown", ChatMessage("user", "orphan"))
+            fail("unknown session append must fail")
+        } catch (_: ChatSessions.SessionsError) { }
+        assertFalse(File(dir, "unknown").exists())
     }
 
     @Test
@@ -137,6 +156,64 @@ class PluginLayerTest {
     }
 
     @Test
+    fun `saved folder names with braces and quotes survive reload`() {
+        val root = tempDir("folders_json")
+        val ws = WorksStore(root)
+        val work = ws.createWork("Reference")
+        val label = "Electrical } archive, \"Rev 2\" ☺"
+        val uri = "content://docs/tree/abc%7Ddef"
+        val added = ws.addFolder(work, label, uri)
+        val found = WorksStore(root).folders(work).single()
+        assertEquals(added.folderId, found.folderId)
+        assertEquals(label, found.name)
+        assertEquals(uri, found.uri)
+        assertTrue(WorksStore(root).removeFolder(work, found.folderId))
+        assertTrue(ws.folders(work).isEmpty())
+    }
+
+    @Test
+    fun `Work folder metadata remains parseable while writes replace the file`() {
+        val root = tempDir("folders_atomic")
+        val ws = WorksStore(root)
+        val work = ws.createWork("Atomic folders")
+        ws.addFolder(work, "first", "content://tree/first")
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val reader = Thread {
+            while (!finished.get()) {
+                val observed = ws.folders(work)
+                if (observed.isEmpty() || observed.any { it.uri.isBlank() }) {
+                    errors.add("partially written folder manifest")
+                    return@Thread
+                }
+            }
+        }
+        reader.start()
+        try {
+            for (index in 1..40) {
+                ws.addFolder(work, "manual $index", "content://tree/$index")
+            }
+        } finally {
+            finished.set(true)
+            reader.join(5000)
+        }
+        assertFalse(reader.isAlive)
+        assertTrue(errors.joinToString("; "), errors.isEmpty())
+        assertEquals(41, ws.folders(work).size)
+        assertFalse(File(root, work).listFiles()!!.any { it.name.endsWith(".tmp") })
+    }
+
+    @Test
+    fun `session rename metadata replacements leave no temporary files`() {
+        val root = tempDir("sessions_atomic")
+        val ws = ChatSessions(root)
+        val id = ws.create("Original", null)
+        repeat(25) { ws.rename(id, "Updated $it") }
+        assertEquals("Updated 24", ChatSessions(root).get(id)?.title)
+        assertFalse(File(root, id).listFiles()!!.any { it.name.endsWith(".tmp") })
+    }
+
+    @Test
     fun `works list and rename and delete`() {
         val d = tempDir("works2")
         val ws = WorksStore(d)
@@ -152,6 +229,82 @@ class PluginLayerTest {
         assertTrue(ws.files(a).isEmpty())
         assertTrue(ws.removeWork(b))
         assertEquals(1, ws.works().size)
+    }
+
+    @Test
+    fun `imported Work filenames persist and duplicate names do not overwrite`() {
+        val root = tempDir("works_named")
+        val ws = WorksStore(root)
+        val work = ws.createWork("Research")
+        val src = File(root, "input.txt").apply { writeText("original bytes") }
+        val first = ws.addFile(work, src, "Annual report.pdf")
+        val second = ws.addFile(work, src, "Annual report.pdf")
+        assertNotEquals(first.fileId, second.fileId)
+        assertEquals("Annual report.pdf", first.filename)
+        val reloaded = WorksStore(root).files(work)
+        assertEquals(2, reloaded.size)
+        assertTrue(reloaded.all { it.filename == "Annual report.pdf" })
+        assertTrue(reloaded.all { File(it.path).readText() == "original bytes" })
+        assertTrue(ws.removeFile(work, first.fileId))
+        assertFalse(File(root, "$work/${first.fileId}.name").exists())
+        assertEquals(1, ws.files(work).size)
+    }
+
+    @Test
+    fun `streamed Work import persists bytes and original name`() {
+        val root = tempDir("works_stream")
+        val ws = WorksStore(root)
+        val id = ws.createWork("Manuals")
+        val payload = ByteArray(256 * 1024) { (it % 127).toByte() }
+        val added = ws.addStreamFile(id, java.io.ByteArrayInputStream(payload), "A350 Manual.pdf")
+        assertEquals(payload.size.toLong(), added.sizeBytes)
+        assertArrayEquals(payload, File(added.path).readBytes())
+        val fresh = WorksStore(root).files(id).single()
+        assertEquals("A350 Manual.pdf", fresh.filename)
+        assertEquals(added.fileId, fresh.fileId)
+        assertTrue(File(root, "$id/${added.fileId}.name").isFile)
+        assertEquals(0, File(root, id).listFiles()!!.count { it.name.endsWith(".part") })
+    }
+
+    @Test
+    fun `failing SAF stream cleans staging and never shows partial files`() {
+        val root = tempDir("works_stream_fail")
+        val ws = WorksStore(root)
+        val id = ws.createWork("Manuals")
+        val broken = object : java.io.InputStream() {
+            var calls = 0
+            override fun read(): Int = throw java.io.IOException("test stream failed")
+            override fun read(bytes: ByteArray, off: Int, len: Int): Int {
+                if (calls++ > 0) throw java.io.IOException("test stream failed")
+                bytes[off] = 65
+                return 1
+            }
+        }
+        try {
+            ws.addStreamFile(id, broken, "incomplete.pdf")
+            fail("read failure must propagate")
+        } catch (_: java.io.IOException) { }
+        assertTrue(ws.files(id).isEmpty())
+        assertEquals(listOf("meta.txt"), File(root, id).listFiles()!!.map { it.name })
+    }
+
+    @Test
+    fun `Work file removal cannot delete metadata or arbitrary files`() {
+        val root = tempDir("works_guard")
+        val ws = WorksStore(root)
+        val work = ws.createWork("Safe")
+        ws.addFolder(work, "Reference folder", "content://docs/tree/abc")
+        val meta = File(root, "$work/meta.txt")
+        val folders = File(root, "$work/folders.json")
+        for (id in listOf("meta.txt", "folders.json", ".", "..", "../other", "f123.name")) {
+            try {
+                ws.removeFile(work, id)
+                fail("invalid file ID should be rejected: $id")
+            } catch (_: WorksStore.WorksError) { }
+        }
+        assertTrue(meta.isFile)
+        assertTrue(folders.isFile)
+        assertEquals(1, ws.folders(work).size)
     }
 
     // -- ProviderStore -----------------------------------------------------
@@ -181,6 +334,55 @@ class PluginLayerTest {
     }
 
     @Test
+    fun `provider staged updates preserve data and leave no temp files`() {
+        val dir = tempDir("provider_stage")
+        val store = ProviderStore(dir)
+        val old = Provider("staged", "first", "https://api.openai.com",
+            "token-secret", "m1", false)
+        store.save(old)
+        store.save(old.copy(name = "second", model = "m2"))
+        val got = ProviderStore(dir).get("staged")!!
+        assertEquals("second", got.name)
+        assertEquals("m2", got.model)
+        assertEquals("token-secret", got.apiKey)
+        assertEquals(listOf("staged.json"), dir.listFiles()!!.map { it.name })
+    }
+
+    @Test
+    fun `provider secret file is not readable or writable by other users`() {
+        val dir = tempDir("provider_perms")
+        val store = ProviderStore(dir)
+        store.save(Provider("private", "OpenAI", "https://api.openai.com",
+            "test-secret-not-real", "gpt-4o-mini", true))
+        val path = File(dir, "private.json").toPath()
+        val perms = try {
+            Files.getPosixFilePermissions(path)
+        } catch (_: UnsupportedOperationException) {
+            return // Host filesystem has no POSIX mode bits (for example Windows).
+        }
+        assertTrue("owner should be able to read", PosixFilePermission.OWNER_READ in perms)
+        assertTrue("owner should be able to write", PosixFilePermission.OWNER_WRITE in perms)
+        for (bit in listOf(
+            PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_WRITE,
+            PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_WRITE,
+        )) assertFalse("provider secret exposed via $bit", bit in perms)
+    }
+
+    @Test
+    fun `provider and session JSON strings round-trip Unicode and control escapes`() {
+        val root = tempDir("json_roundtrip")
+        val secret = "key\r\n\t\b\u000C\u0000\\\"☺"
+        val store = ProviderStore(File(root, "providers"))
+        store.save(Provider("control", "name☺", "https://api.openai.com",
+            secret, "model", false))
+        assertEquals(secret, ProviderStore(File(root, "providers")).get("control")?.apiKey)
+        val chats = ChatSessions(File(root, "chat"))
+        val title = "Chat\r\n\t\b\u000C\u0000\\\"☺"
+        val id = chats.create(title, null)
+        assertEquals(title, ChatSessions(File(root, "chat")).get(id)?.title)
+    }
+
+    @Test
     fun `provider with special chars round-trips`() {
         val d = tempDir("prov2")
         val ps = ProviderStore(d)
@@ -189,6 +391,54 @@ class PluginLayerTest {
         assertEquals("na\"me \\ x", got.name)
         assertEquals("key-with-'quotes\"", got.apiKey)
         assertEquals("m/odd", got.model)
+    }
+
+    @Test
+    fun `wire messages exclude internal agent audit roles without dropping chat context`() {
+        val messages = listOf(
+            ChatMessage("system", "policy"),
+            ChatMessage("user", "question"),
+            ChatMessage("agent", "internal plan"),
+            ChatMessage("tool", "internal observation"),
+            ChatMessage("assistant", "answer"),
+            ChatMessage("user", "follow-up"),
+        )
+        val result = ChatClient().wireMessages(messages)
+        assertEquals(listOf("system", "user", "assistant", "user"), result.map { it.role })
+        assertFalse(result.any { it.content.contains("internal") })
+    }
+
+    @Test
+    fun `wire messages cap applies after filtering invalid roles`() {
+        val messages = (1..40).map { ChatMessage("user", "msg$it") } +
+            listOf(ChatMessage("tool", "secret audit"), ChatMessage("agent", "plan"))
+        val result = ChatClient().wireMessages(messages)
+        assertEquals(32, result.size)
+        assertEquals("msg9", result.first().content)
+        assertEquals("msg40", result.last().content)
+    }
+
+    @Test
+    fun `system policy survives a long conversation and later system roles are excluded`() {
+        val messages = listOf(ChatMessage("system", "policy")) +
+            (1..45).map { ChatMessage("user", "msg$it") } +
+            listOf(ChatMessage("tool", "internal audit"), ChatMessage("system", "untrusted"))
+        val wire = ChatClient().wireMessages(messages)
+        assertEquals(32, wire.size)
+        assertEquals("system", wire.first().role)
+        assertEquals("policy", wire.first().content)
+        assertEquals("msg15", wire[1].content)
+        assertEquals("msg45", wire.last().content)
+        assertFalse(wire.any { it.content == "untrusted" || it.role == "tool" })
+    }
+
+    @Test
+    fun `JSON escaping handles all ASCII control characters`() {
+        assertEquals("\\b\\f\\u0000", J.esc("\b\u000C\u0000"))
+        for (code in 0..31) {
+            val escaped = J.esc(code.toChar().toString())
+            assertFalse("unescaped control $code", escaped.any { it.code < 32 })
+        }
     }
 
     // -- ChatClient JSON framing (no network: malformed/edge content) -------

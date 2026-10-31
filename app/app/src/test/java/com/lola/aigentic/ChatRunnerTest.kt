@@ -84,11 +84,11 @@ class ChatRunnerTest {
     }
 
     @Test
-    fun `session bound provider wins over global active`() {
+    fun `enabled session bound provider wins over global active`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "prov"))
         store.save(prov("global", "g", enabled = true))
-        store.save(prov("bound", "b", enabled = false))
+        store.save(prov("bound", "b", enabled = true))
         val sessions = ChatSessions(File(dir, "chat"))
         val client = CapturingClient()
         val runner = makeRunner(dir, store, sessions, client)
@@ -98,6 +98,44 @@ class ChatRunnerTest {
 
         runner.run("hi", false)
         assertEquals("bound", client.lastProvider?.id)
+    }
+
+    @Test
+    fun `disabled session binding cannot bypass API disconnect or fall back to another endpoint`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("global", "g", enabled = true))
+        store.save(prov("bound", "b", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val client = CapturingClient()
+        val runner = makeRunner(dir, store, sessions, client)
+        val sid = runner.ensureSession()
+        sessions.bindProvider(sid, "bound")
+        store.save(prov("bound", "b", enabled = false))
+
+        runner.run("avoid charges", false)
+        assertNull(client.lastProvider)
+        assertNull(client.lastMessages)
+        assertTrue(sessions.load(sid).last().content.contains("L0"))
+    }
+
+    @Test
+    fun `removed session provider does not silently route to an enabled provider`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("global", "g", enabled = true))
+        store.save(prov("bound", "b", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val client = CapturingClient()
+        val runner = makeRunner(dir, store, sessions, client)
+        val sid = runner.ensureSession()
+        sessions.bindProvider(sid, "bound")
+        store.remove("bound")
+
+        runner.run("avoid unintended endpoint", false)
+        assertNull(client.lastProvider)
+        assertNull(client.lastMessages)
+        assertTrue(sessions.load(sid).last().content.contains("L0"))
     }
 
     @Test
@@ -131,6 +169,527 @@ class ChatRunnerTest {
         runner.run("b", false)
         val log = sessions.load(runner.activeSession!!)
         assertEquals(4, log.size)
+    }
+
+
+    @Test
+    fun `concurrent run attempts cannot enter client twice`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                calls.incrementAndGet()
+                entered.countDown()
+                check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                return "ok"
+            }
+        }
+        val runner = ChatRunner(store, sessions, client, { ChatAgent(client, tools()) },
+            { "tpl" }, { "" }, { "" })
+        val first = Thread { runner.run("first", false) }
+        first.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue("session changes must be blocked while runner active", ChatRunner.isAnyRequestRunning())
+            val second = Thread { runner.run("second", false) }
+            second.start()
+            second.join(2000)
+            assertFalse("second request must return while first is busy", second.isAlive)
+            assertEquals(1, calls.get())
+        } finally {
+            release.countDown()
+            first.join(5000)
+        }
+        assertFalse(runner.busy)
+        assertFalse("request activity must clear after completion", ChatRunner.isAnyRequestRunning())
+        assertEquals(2, sessions.load(runner.activeSession!!).size)
+    }
+
+
+
+
+
+    @Test
+    fun `new chat created under runner keeps dispatched work association`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val client = CapturingClient()
+        val runner = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "policy" }, { "" }, { "" },
+            newSessionWorkId = { "work-latest" })
+        runner.run("hello", false, selectedSession = null, newWorkId = "work-at-dispatch")
+        val sid = runner.activeSession!!
+        assertEquals("work-at-dispatch", sessions.get(sid)?.workId)
+        assertEquals("hello", sessions.load(sid).first().content)
+    }
+
+    @Test
+    fun `explicitly dispatched session wins over later runner selection`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val first = sessions.create("first", null)
+        val later = sessions.create("later", null)
+        val runner = makeRunner(dir, store, sessions, CapturingClient()).apply {
+            activeSession = later
+        }
+        runner.run("dispatched", false, selectedSession = first, newWorkId = null)
+        assertEquals("later", runner.activeSession)
+        assertEquals("dispatched", sessions.load(first).first().content)
+        assertTrue(sessions.load(later).isEmpty())
+    }
+
+    @Test
+    fun `cross surface session mutation is rejected during admitted requests`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val sid = sessions.create("Original", null)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                entered.countDown()
+                check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                return "ok"
+            }
+        }
+        val runner = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "tpl" }, { "" }, { "" })
+        runner.activeSession = sid
+        val worker = Thread { runner.run("message", false) }
+        worker.start()
+        try {
+            assertTrue("request must reach provider", entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            var mutated = false
+            val allowed = ChatRunner.mutateIfIdle(false) {
+                mutated = true
+                sessions.rename(sid, "Raced")
+                true
+            }
+            assertFalse(allowed)
+            assertFalse(mutated)
+            assertEquals("Original", sessions.get(sid)?.title)
+        } finally {
+            release.countDown()
+            worker.join(5000)
+        }
+        assertFalse(worker.isAlive)
+        assertTrue(ChatRunner.mutateIfIdle(false) {
+            sessions.rename(sid, "Updated")
+            true
+        })
+        assertEquals("Updated", sessions.get(sid)?.title)
+    }
+
+    @Test
+    fun `mutation completes before a concurrently admitted request begins`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val sid = sessions.create("Original", null)
+        val mutationEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseMutation = java.util.concurrent.CountDownLatch(1)
+        val mutation = Thread {
+            ChatRunner.mutateIfIdle(Unit) {
+                mutationEntered.countDown()
+                check(releaseMutation.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                sessions.rename(sid, "Updated")
+            }
+        }
+        val client = CapturingClient()
+        val runner = makeRunner(dir, store, sessions, client).apply { activeSession = sid }
+        val worker = Thread { runner.run("message", false) }
+        mutation.start()
+        try {
+            assertTrue(mutationEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            worker.start()
+            val deadline = System.nanoTime() +
+                java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (worker.state != Thread.State.BLOCKED &&
+                System.nanoTime() < deadline) Thread.yield()
+            assertEquals("request must wait for the atomic mutation",
+                Thread.State.BLOCKED, worker.state)
+            assertFalse(runner.busy)
+            assertEquals("Original", sessions.get(sid)?.title)
+        } finally {
+            releaseMutation.countDown()
+            mutation.join(5000)
+            if (worker.state != Thread.State.NEW) worker.join(5000)
+        }
+        assertFalse(mutation.isAlive)
+        assertFalse(worker.isAlive)
+        assertEquals("Updated", sessions.get(sid)?.title)
+        assertEquals(2, sessions.load(sid).size)
+        assertFalse(ChatRunner.isAnyRequestRunning())
+    }
+
+    @Test
+    fun `two surface runners serialize a shared conversation`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val sid = sessions.create("Shared", null)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val running = java.util.concurrent.atomic.AtomicInteger(0)
+        val maxRunning = java.util.concurrent.atomic.AtomicInteger(0)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                val n = running.incrementAndGet()
+                maxRunning.updateAndGet { old -> maxOf(old, n) }
+                val call = calls.incrementAndGet()
+                try {
+                    if (call == 1) {
+                        entered.countDown()
+                        check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                    return "reply-$call"
+                } finally {
+                    running.decrementAndGet()
+                }
+            }
+        }
+        fun runner() = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "tpl" }, { "" }, { "" }).apply {
+            activeSession = sid
+        }
+        val web = runner()
+        val overlay = runner()
+        val first = Thread { web.run("web", false) }
+        val second = Thread { overlay.run("overlay", false) }
+        first.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            second.start()
+            Thread.sleep(100)
+            assertTrue("queued runner must count as an active request",
+                ChatRunner.isAnyRequestRunning())
+            assertTrue("second runner must remain admitted while waiting", overlay.busy)
+            assertEquals("overlay must not call provider during web request", 1, calls.get())
+        } finally {
+            release.countDown()
+            first.join(5000)
+            if (second.state != Thread.State.NEW) second.join(5000)
+        }
+        assertFalse(first.isAlive)
+        assertFalse(second.isAlive)
+        assertEquals(2, calls.get())
+        assertEquals(1, maxRunning.get())
+        val log = sessions.load(sid)
+        assertEquals(4, log.size)
+        assertEquals(listOf("user", "assistant", "user", "assistant"), log.map { it.role })
+    }
+
+
+    @Test
+    fun `queued runner keeps admitted session when UI selection changes`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("p1", "enabled", true))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val original = sessions.create("original", null)
+        val other = sessions.create("other", null)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                if (messages.last().content == "first") {
+                    entered.countDown()
+                    check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                return "answer"
+            }
+        }
+        fun newRunner() = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "policy" }, { "" }, { "" }).apply {
+            activeSession = original
+        }
+        val firstRunner = newRunner()
+        val queuedRunner = newRunner()
+        val first = Thread { firstRunner.run("first", false) }
+        val queued = Thread { queuedRunner.run("second", false) }
+        first.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            queued.start()
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (!queuedRunner.busy && System.nanoTime() < deadline) Thread.yield()
+            assertTrue(queuedRunner.busy)
+            queuedRunner.activeSession = other
+        } finally {
+            release.countDown()
+            first.join(5000)
+            if (queued.state != Thread.State.NEW) queued.join(5000)
+        }
+        assertFalse(first.isAlive)
+        assertFalse(queued.isAlive)
+        assertEquals(listOf("first", "answer", "second", "answer"),
+            sessions.load(original).map { it.content })
+        assertTrue(sessions.load(other).isEmpty())
+        assertEquals(other, queuedRunner.activeSession)
+    }
+
+    @Test
+    fun `interrupted queued runner releases admission and preserves session`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val sid = sessions.create("Shared", null)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                if (messages.last().content == "first") {
+                    entered.countDown()
+                    check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                return "ok"
+            }
+        }
+        fun newRunner() = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "tpl" }, { "" }, { "" }).apply {
+            activeSession = sid
+        }
+        val first = newRunner()
+        val waiting = newRunner()
+        val threadA = Thread { first.run("first", false) }
+        val threadB = Thread { waiting.run("cancelled", false) }
+        threadA.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            threadB.start()
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (!waiting.busy && System.nanoTime() < deadline) Thread.yield()
+            assertTrue("waiting runner should be admitted", waiting.busy)
+            threadB.interrupt()
+            threadB.join(5000)
+            assertFalse("interrupted waiter must finish", threadB.isAlive)
+            assertFalse(waiting.busy)
+            assertTrue("first request still running", ChatRunner.isAnyRequestRunning())
+            assertTrue(waiting.lastError.orEmpty().contains("cancelled"))
+        } finally {
+            release.countDown()
+            threadA.join(5000)
+            if (threadB.isAlive) {
+                threadB.interrupt()
+                threadB.join(5000)
+            }
+        }
+        assertFalse(threadA.isAlive)
+        assertFalse(ChatRunner.isAnyRequestRunning())
+        assertEquals(listOf("first", "ok"), sessions.load(sid).map { it.content })
+    }
+
+    @Test
+    fun `reply observer failure cannot erase persisted answer`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val runner = ChatRunner(store, sessions, CapturingClient(),
+            { ChatAgent(CapturingClient(), tools()) }, { "" }, { "" }, { "" },
+            onReply = { throw IllegalStateException("observer failure") })
+        runner.run("hello", false)
+        val log = sessions.load(runner.activeSession!!)
+        assertEquals(2, log.size)
+        assertEquals("user", log.first().role)
+        assertEquals("assistant", log.last().role)
+        assertEquals("reply observer failed", runner.lastError)
+        assertFalse(runner.busy)
+        assertFalse(ChatRunner.isAnyRequestRunning())
+    }
+
+    @Test
+    fun `provider exception text is never stored or shown to UI`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val secret = "sensitive-token-from-upstream"
+        var callback = ""
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                throw IllegalStateException("upstream echoed $secret")
+            }
+        }
+        val runner = ChatRunner(store, sessions, client, { ChatAgent(client, tools()) },
+            { "tpl" }, { "" }, { "" }, { callback = it })
+        runner.run("hello", false)
+        val log = sessions.load(runner.activeSession!!)
+        assertFalse(log.last().content.contains(secret))
+        assertFalse(callback.contains(secret))
+        assertFalse((runner.lastError ?: "").contains(secret))
+        assertTrue(log.last().content.contains("attempt failed"))
+        assertFalse(runner.busy)
+    }
+
+
+    @Test
+    fun `agent exception text is never persisted or returned`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val client = CapturingClient()
+        val secret = "agent-internal-sensitive-value"
+        var callback = ""
+        val runner = ChatRunner(store, sessions, client,
+            { throw IllegalStateException("agent leaked $secret") },
+            { "tpl" }, { "" }, { "" }, { callback = it })
+        runner.run("hello", true)
+        val log = sessions.load(runner.activeSession!!)
+        assertFalse(log.last().content.contains(secret))
+        assertFalse(callback.contains(secret))
+        assertFalse((runner.lastError ?: "").contains(secret))
+        assertTrue(log.last().content.contains("[agent failed]"))
+        assertFalse(runner.busy)
+    }
+
+
+    @Test
+    fun `provider selects the assistant choice content rather than unrelated JSON fields`() {
+        val server = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val response = java.util.concurrent.atomic.AtomicReference(
+            """{"content":"forged","choices":[{"message":{"content":"real answer"}}]}""")
+        server.createContext("/v1/chat/completions") { exchange ->
+            exchange.requestBody.use { it.readBytes() }
+            val bytes = response.get().toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val provider = Provider("local-test", "local",
+                "http://127.0.0.1:" + server.address.port, "", "test-model", true)
+            assertEquals("real answer",
+                ChatClient().complete(provider, listOf(ChatMessage("user", "question"))))
+            response.set("""{"error":{"content":"forged error detail"}}""")
+            val error = try {
+                ChatClient().complete(provider, listOf(ChatMessage("user", "question")))
+                fail("malformed provider response should fail")
+                ""
+            } catch (e: ChatClient.ChatError) {
+                e.message.orEmpty()
+            }
+            assertTrue(error.contains("invalid provider response"))
+            assertFalse(error.contains("forged"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `provider HTTP errors never echo upstream response body`() {
+        val server = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val secret = "upstream-sensitive-response-token"
+        server.createContext("/v1/chat/completions") { exchange ->
+            val body = "provider diagnostic: $secret".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(401, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val provider = Provider("local-test", "test",
+                "http://127.0.0.1:${server.address.port}", "", "test-model", true)
+            val error = try {
+                ChatClient().complete(provider, listOf(ChatMessage("user", "hello")))
+                fail("HTTP 401 must fail")
+                ""
+            } catch (e: ChatClient.ChatError) {
+                e.message.orEmpty()
+            }
+            assertTrue(error.contains("HTTP 401"))
+            assertFalse(error.contains(secret))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+
+    @Test
+    fun `local provider redirects are never followed`() {
+        val server = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val redirected = java.util.concurrent.atomic.AtomicInteger(0)
+        server.createContext("/v1/chat/completions") { exchange ->
+            exchange.responseHeaders.add("Location",
+                "http://127.0.0.1:${server.address.port}/unexpected")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        server.createContext("/unexpected") { exchange ->
+            redirected.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val provider = Provider("local-test", "test",
+                "http://127.0.0.1:${server.address.port}", "", "test-model", true)
+            val error = try {
+                ChatClient().complete(provider, listOf(ChatMessage("user", "hello")))
+                fail("redirect should not be followed")
+                ""
+            } catch (e: ChatClient.ChatError) {
+                e.message.orEmpty()
+            }
+            assertTrue(error.contains("HTTP 302"))
+            assertEquals(0, redirected.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+
+    @Test
+    fun `versioned provider base URLs do not duplicate v1`() {
+        val client = ChatClient()
+        val hf = Provider("hf", "HF", "https://router.huggingface.co/v1",
+            "hf_token", "model", true, "huggingface")
+        assertEquals("https://router.huggingface.co/v1/chat/completions",
+            client.endpointUrl(hf).toString())
+        val groq = Provider("groq", "Groq", "https://api.groq.com/openai/v1",
+            "token", "model", true)
+        assertEquals("https://api.groq.com/openai/v1/chat/completions",
+            client.endpointUrl(groq).toString())
+        val root = Provider("root", "root", "https://api.openai.com",
+            "token", "model", true)
+        assertEquals("https://api.openai.com/v1/chat/completions",
+            client.endpointUrl(root).toString())
+    }
+
+    @Test
+    fun `remote plain HTTP and local HTTP bearer credentials are rejected`() {
+        val client = ChatClient()
+        val remote = Provider("remote", "remote", "http://example.com",
+            "", "m", true)
+        val local = Provider("local", "local", "http://127.0.0.1:11434",
+            "should-never-be-sent", "m", true)
+        for (p in listOf(remote, local)) {
+            try {
+                client.complete(p, listOf(ChatMessage("user", "hello")))
+                fail("insecure provider should fail before network access")
+            } catch (e: ChatClient.ChatError) {
+                assertTrue(e.message.orEmpty().contains("rejected") ||
+                    e.message.orEmpty().contains("HTTPS"))
+                assertFalse(e.message.orEmpty().contains("should-never-be-sent"))
+            }
+        }
+        val allowed = Provider("lan", "lan", "http://192.168.1.8:8080/v1",
+            "", "local", true)
+        assertEquals("http://192.168.1.8:8080/v1/chat/completions",
+            client.endpointUrl(allowed).toString())
     }
 
     @Test

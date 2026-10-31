@@ -66,6 +66,20 @@ class MainActivity : AppCompatActivity() {
         ChatAgent(chatClient, tools)
     }
 
+    /** Main WebView and voice share the audited JVM ChatRunner pipeline. */
+    private val chatRunner: ChatRunner by lazy {
+        ChatRunner(
+            store = providerStore,
+            sessions = chatSessions,
+            client = chatClient,
+            agentFactory = { chatAgent },
+            template = { prefs.template },
+            workContext = { workContext() },
+            statusLine = { "" },
+            newSessionWorkId = { activeWork },
+        )
+    }
+
     /** Auto CPU throttling: one heavy job at a time; yield while the SoC
      *  reports thermal pressure or the device is idle. */
     private val powerManager by lazy { getSystemService(Context.POWER_SERVICE) as PowerManager }
@@ -75,12 +89,21 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile private var activeModelId: String? = null
     @Volatile private var activeWork: String? = null
+    // Request-owned workspace: agent file/folder tools must not silently switch
+    // to a different work while a chat is running.
+    private class RequestWork(val id: String?)
+    private val requestWork = ThreadLocal<RequestWork>()
+    private fun currentRequestWorkId(): String? {
+        val snapshot = requestWork.get()
+        return if (snapshot == null) activeWork else snapshot.id
+    }
     @Volatile private var activeSession: String? = null
     private var lastChat = 0L
 
     @Volatile private var importState: String? = null   // null=done, else phase text
     @Volatile private var importPct = -1
     @Volatile private var chatPending = false
+    private val chatDispatchGate = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // -- HuggingFace recommended GGUF catalog + download ----------------------
     data class RecModel(val id: String, val name: String, val repo: String,
@@ -226,9 +249,18 @@ class MainActivity : AppCompatActivity() {
     private fun buildWebView(): WebView {
         webView = WebView(this).apply {
             settings.apply {
+                // JavaScript is required for the trusted android_asset UI.
+                // Never let a file/preview frame escalate into reading other
+                // file:// origins or making cross-origin requests.
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 mediaPlaybackRequiresUserGesture = true
+                allowFileAccessFromFileURLs = false
+                allowUniversalAccessFromFileURLs = false
+                mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                javaScriptCanOpenWindowsAutomatically = false
+                setSupportMultipleWindows(false)
+                setGeolocationEnabled(false)
             }
             addJavascriptInterface(Bridge(), "Lola")
             webViewClient = object : WebViewClient() {
@@ -447,28 +479,71 @@ class MainActivity : AppCompatActivity() {
 
     // -- works --------------------------------------------------------------------------
 
+    private val workImportGate = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun addFilesToWork(uris: List<Uri>) {
-        val workId = activeWork ?: worksStore.createWork("Work ${worksStore.works().size + 1}")
-        if (activeWork != workId) {
-            activeWork = workId
-            saveActiveWork(workId)
+        if (uris.isEmpty()) return
+        if (!workImportGate.compareAndSet(false, true)) {
+            toast("A Work import is already running. Finish it before selecting more files.")
+            return
         }
-        var added = 0
-        for (uri in uris) {
-            val name = uri.lastPathSegment ?: "file"
+        // Snapshot which Work the picker targeted. A user may switch Works
+        // before the import thread begins; never silently redirect the files.
+        val selectedWork = activeWork
+        // Copy selected SAF streams on a worker; large manuals must not
+        // block the Activity/UI thread or create an extra cache copy.
+        Thread({
+            var added = 0
+            var failed = 0
+            var failureReason: String? = null
             try {
-                val tmp = File(cacheDir, "work_" + System.nanoTime().toString(36))
-                contentResolver.openInputStream(uri)?.use { input ->
-                    tmp.outputStream().use { input.copyTo(it) }
-                } ?: continue
-                worksStore.addFile(workId, tmp, name)
-                tmp.delete()
-                added++
-            } catch (e: Exception) {
-                toast("Could not attach $name: " + e.message)
+                val workId = selectedWork ?: worksStore.createWork(
+                    "Work " + (worksStore.works().size + 1)
+                ).also {
+                    if (activeWork == null) {
+                        activeWork = it
+                        saveActiveWork(it)
+                    }
+                }
+                for (uri in uris) {
+                    try {
+                        val name = contentResolver.query(
+                            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null, null, null
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }?.takeIf { it.isNotBlank() }
+                            ?: uri.lastPathSegment?.substringAfterLast('/')
+                            ?: "document"
+                        val input = contentResolver.openInputStream(uri)
+                            ?: throw java.io.IOException("document stream unavailable")
+                        input.use { worksStore.addStreamFile(workId, it, name) }
+                        added++
+                    } catch (e: Exception) {
+                        failed++
+                        if (failureReason == null) {
+                            failureReason = if (e.message?.contains("insufficient free storage") == true)
+                                "Device storage is nearly full"
+                            else "a document could not be read or copied"
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                failed += (uris.size - added)
+                if (failureReason == null) failureReason = "Could not prepare the Work folder"
+            } finally {
+                workImportGate.set(false)
+                val reason = failureReason ?: "unknown reason"
+                val result = "Work import: $added added" +
+                    (if (failed > 0) ", $failed failed ($reason)" else "")
+                ui {
+                    Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                    if (::webView.isInitialized) {
+                        webView.evaluateJavascript("refreshWorks();", null)
+                    }
+                }
             }
-        }
-        if (added > 0) toast("Attached $added file(s) to work")
+        }, "lola-work-bulk-import").start()
     }
 
     // -- work folders (reference + on-demand read; NO copy) ---------------------------
@@ -512,7 +587,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun workFolders(): List<WorkFolder> {
-        val wid = activeWork ?: return emptyList()
+        val wid = currentRequestWorkId() ?: return emptyList()
         return worksStore.folders(wid)
     }
 
@@ -544,20 +619,17 @@ class MainActivity : AppCompatActivity() {
             throw AgentTools.AgentToolsError(e.message ?: "bad path")
         }
         val u = node.uri ?: throw AgentTools.AgentToolsError("no uri for file")
-        val content = contentResolver.openInputStream(Uri.parse(u))?.use { it.readBytes() }
-            ?: throw AgentTools.AgentToolsError("cannot read $name")
-        val preview = content.decodeToString().take(4000)
-        return "E2 cited-local: \"${wf.name}/${name.trim()}\" (${content.size} bytes): " + preview
+        val preview = contentResolver.openInputStream(Uri.parse(u))?.use {
+            BoundedTextPreview.read(it)
+        } ?: throw AgentTools.AgentToolsError("cannot read file")
+        val size = node.sizeBytes().takeIf { it >= 0 }?.toString() ?: "unknown"
+        return "E2 cited-local: \"${wf.name}/${name.trim()}\" ($size bytes" +
+            (if (preview.truncated) ", preview truncated" else "") + "): " + preview.text
     }
 
     // -- chat (multi-session + agent) ------------------------------------------------------------
 
-    private fun ensureSession(): String {
-        activeSession?.let { sid -> if (chatSessions.get(sid) != null) return sid }
-        val sid = chatSessions.create("Chat", activeWork)
-        activeSession = sid
-        return sid
-    }
+    // New sessions are created inside ChatRunner under its shared process lock.
 
     // -- voice chat (on-device STT; transcript is sent as a normal message) ---
 
@@ -607,63 +679,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun workContext(): String {
-        val w = worksStore.works().firstOrNull { it["id"] == activeWork } ?: return "no active work"
+        val id = currentRequestWorkId()
+        val w = worksStore.works().firstOrNull { it["id"] == id } ?: return "no active work"
         val files = (w["files"] as List<WorkFile>).joinToString(", ") { it.filename }
         return "work \"${w["name"]}\" with files: ${files.ifEmpty { "(none)" }}"
     }
 
-    private fun runChat(text: String, useAgent: Boolean) {
-        if (chatPending) return
+    private fun runChat(text: String, useAgent: Boolean, allowFileContentEgress: Boolean = false) {
         val msg = text.trim()
         if (msg.isEmpty()) return
-        val sid = ensureSession()
+        // Atomic admission: two JS/voice callbacks cannot enter simultaneously.
+        if (!chatDispatchGate.compareAndSet(false, true)) return
+        // Capture both at dispatch, before the worker or overlay can queue.
+        val selectedSession = activeSession
+        val selectedWork = activeWork
         chatPending = true
         chatError = null
         lastChat = System.currentTimeMillis()
         Thread {
-            val bound = chatSessions.get(sid)?.providerId
-                ?.takeIf { it != null && it.isNotBlank() }
-                ?.takeIf { pid -> providerStore.get(pid) != null }
-            val provider = bound?.let { providerStore.get(it) } ?: providerStore.active
-            val history = chatSessions.load(sid).takeLast(31)
-            chatSessions.append(sid, ChatMessage("user", msg))
-            var reply: String
-            if (useAgent) {
-                chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
-                try {
-                    val res = chatAgent.run(msg, workContext(), provider)
-                    res.plan.forEach { s ->
-                        chatSessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
-                    }
-                    res.rejected.forEach { chatSessions.append(sid, ChatMessage("tool", "rejected: $it")) }
-                    res.observations.forEach { chatSessions.append(sid, ChatMessage("tool", it)) }
-                    reply = "(${res.source}) " + res.answer
-                    if (res.rejected.isNotEmpty())
-                        reply += "\n\n[agent: " + res.rejected.size + " step(s) rejected: " +
-                            res.rejected.joinToString("; ") + "]"
-                } catch (e: Exception) {
-                    chatError = "agent error: " + e.message
-                    reply = "[agent failed] " + e.message
-                }
-            } else if (provider == null) {
-                reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no local GGUF inference engine (deferred). " +
-                    "Add an OpenAI-compatible provider in the Plugins tab (L7-external) for model replies. " +
-                    "Your message is stored in this session and used as context once a provider is enabled."
-            } else {
-                val messages = buildList {
-                    add(ChatMessage("system", prefs.template))
-                    addAll(history)
-                    add(ChatMessage("user", msg))
-                }
-                try {
-                    reply = chatClient.complete(provider, messages)
-                } catch (e: Exception) {
-                    chatError = "provider error: " + e.message
-                    reply = "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
-                }
+            requestWork.set(RequestWork(selectedWork))
+            try {
+                val runner = chatRunner
+                runner.activeSession = selectedSession
+                runner.run(msg, useAgent, selectedSession, selectedWork, allowFileContentEgress)
+                // Newly created session becomes selected only if the UI has
+                // not moved elsewhere since the request was dispatched.
+                if (activeSession == selectedSession) activeSession = runner.activeSession
+                chatError = runner.lastError
+            } catch (e: Exception) {
+                // Never return provider/agent exception payloads to the UI.
+                chatError = "chat failed (${e.javaClass.simpleName})"
+            } finally {
+                requestWork.remove()
+                chatPending = false
+                chatDispatchGate.set(false)
             }
-            chatSessions.append(sid, ChatMessage("assistant", reply))
-            chatPending = false
         }.start()
     }
 
@@ -671,8 +721,8 @@ class MainActivity : AppCompatActivity() {
     private fun agentTools(): AgentTools {
         fun modelsSummary(): String {
             val ms = modelStore.listModels()
-            if (ms.isEmpty()) return "E1 observed: 0 GGUF models imported; active: none"
-            return "E1 observed: " + ms.joinToString("; ") {
+            if (ms.isEmpty()) return "E1 observed: no model weights stored; no native inference engine. GGUF not required for provider-based AI."
+            return "E1 observed (stored model metadata only; no native inference engine): " + ms.joinToString("; ") {
                 "${it.modelId} (${it.architecture}, ${it.totalParams ?: "?"} params)${if (it.modelId == activeModelId) " [ACTIVE]" else ""}"
             }
         }
@@ -700,19 +750,28 @@ class MainActivity : AppCompatActivity() {
                     models = modelStore.listModels().associate { it.modelId to it.totalParams },
                     hasNetwork = isNetworkAvailable(),
                     humanAvailable = true,
-                    activeModelId = activeModelId
+                    activeModelId = activeModelId,
+                    nativeInferenceReady = false,
+                    remoteProviderConfigured = isRemoteProviderConfiguredForActiveChat()
                 )
-                val prov = providerStore.active
-                "E1 observed: reachable ${env.reachableLevels.joinToString("")}; " +
-                    "active_model=${activeModelId ?: "none"}; provider=${prov?.let { "\"${it.name}\"(" + it.model + ")" } ?: "none"}; " +
-                    "session=${activeSession ?: "none"}; work=${activeWork ?: "none"}"
+                val prov = ProviderRoutingPolicy.resolve(
+                    providerStore.list(),
+                    activeSession?.let { chatSessions.get(it)?.providerId }
+                )
+                "E1 observed: protocol levels ${env.reachableLevels.joinToString(",")}; " +
+                    "native_inference=false; remote_attempt=${env.remoteAttemptReady} (endpoint unverified); " +
+                    "stored_model=${activeModelId ?: "none"}; provider=${prov?.let { "\"${it.name}\"(" + it.model + ")" } ?: "none"}; " +
+                    "session=${activeSession ?: "none"}; work=${currentRequestWorkId() ?: "none"}"
             },
             readFile = { fileId ->
-                val wid = activeWork ?: throw AgentTools.AgentToolsError("no active work")
+                val wid = currentRequestWorkId() ?: throw AgentTools.AgentToolsError("no active work")
                 val f = worksStore.files(wid).firstOrNull { it.fileId == fileId }
                     ?: throw AgentTools.AgentToolsError("file not found in active work")
-                val content = File(f.path).takeIf { it.isFile }?.readText()?.take(4000) ?: "(empty)"
-                "E2 cited-local: ${f.filename} (${f.sizeBytes} bytes): " + content
+                val file = File(f.path).takeIf { it.isFile }
+                    ?: throw AgentTools.AgentToolsError("attached work file missing")
+                val preview = file.inputStream().use { BoundedTextPreview.read(it) }
+                "E2 cited-local: ${f.filename} (${f.sizeBytes} bytes" +
+                    (if (preview.truncated) ", preview truncated" else "") + "): " + preview.text
             },
             listFolder = { fid -> folderSummary(fid) },
             readFolderFile = { fid, name -> readFolderFileRef(fid, name) }
@@ -720,6 +779,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     // -- network ------------------------------------------------------------------------------
+
+    /** A chat bound to a disabled/removed provider has NO permitted remote
+     *  route even if another provider is globally enabled. */
+    private fun isRemoteProviderConfiguredForActiveChat(): Boolean =
+        ProviderRoutingPolicy.resolve(
+            providerStore.list(),
+            activeSession?.let { chatSessions.get(it)?.providerId }
+        ) != null
 
     private fun isNetworkAvailable(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -761,13 +828,17 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun envelopeJson(): String =
-            Envelope.build(
-                runtime = Envelope.RUNTIME_ANDROID,
-                models = modelStore.listModels().associate { it.modelId to it.totalParams },
-                hasNetwork = isNetworkAvailable(),
-                humanAvailable = true,
-                activeModelId = activeModelId
-            ).toJson()
+            JSONObject(
+                Envelope.build(
+                    runtime = Envelope.RUNTIME_ANDROID,
+                    models = modelStore.listModels().associate { it.modelId to it.totalParams },
+                    hasNetwork = isNetworkAvailable(),
+                    humanAvailable = true,
+                    activeModelId = activeModelId,
+                    nativeInferenceReady = false,
+                    remoteProviderConfigured = isRemoteProviderConfiguredForActiveChat()
+                ).toJson()
+            ).put("scope", "selected_main_chat").toString()
 
         @android.webkit.JavascriptInterface
         fun prefsJson(): String = prefs.toJson()
@@ -1005,13 +1076,15 @@ class MainActivity : AppCompatActivity() {
 
         /** New chat session bound to a work (Work chat). */
         @android.webkit.JavascriptInterface
-        fun workChat(workId: String): String {
-            val w = worksStore.works().firstOrNull { it["id"] == workId } ?: return ""
+        fun workChat(workId: String): String = ChatRunner.mutateIfIdle("") {
+            if (chatDispatchGate.get()) return@mutateIfIdle ""
+            val w = worksStore.works().firstOrNull { it["id"] == workId }
+                ?: return@mutateIfIdle ""
             activeWork = workId
             saveActiveWork(workId)
             val sid = chatSessions.create("Work chat · ${w["name"]}", workId)
             activeSession = sid
-            return sid
+            sid
         }
 
         // -- AI assistant panel (separate session + provider binding) ------------
@@ -1020,8 +1093,20 @@ class MainActivity : AppCompatActivity() {
         @Volatile private var assistantSession: String? = null
         @Volatile private var assistantPending = false
         @Volatile private var assistantError: String? = null
+        private val assistantGate = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val assistantRunner: ChatRunner by lazy {
+            ChatRunner(
+                store = assistantProviders,
+                sessions = assistantSessions,
+                client = chatClient,
+                agentFactory = { chatAgent },
+                template = { prefs.template },
+                workContext = { "assistant panel" },
+                statusLine = { "" },
+            )
+        }
 
-        private fun assistantEnsure(): String {
+        @Synchronized private fun assistantEnsure(): String {
             assistantSession?.let { if (assistantSessions.get(it) != null) return it }
             val sid = assistantSessions.create("AI assistant", null)
             assistantSession = sid
@@ -1047,53 +1132,46 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun assistantChat(text: String) {
             val msg = text.trim()
-            if (msg.isEmpty() || assistantPending) return
-            val sid = assistantEnsure()
-            val provider = assistantProviders.list().firstOrNull { it.enabled }
+            if (msg.isEmpty() || !assistantGate.compareAndSet(false, true)) return
             assistantPending = true
             assistantError = null
-            assistantSessions.append(sid, ChatMessage("user", msg))
             Thread {
-                var reply: String
-                if (provider == null) {
-                    reply = "[L0 · no model bound] This assistant has no enabled provider. " +
-                        "Open Plugins and enable one (Ollama / llama.cpp / GitHub Copilot API); " +
-                        "this panel will use it for real AI replies."
-                } else {
-                    try {
-                        val history = assistantSessions.load(sid).takeLast(31)
-                        val messages = buildList {
-                            add(ChatMessage("system", prefs.template))
-                            addAll(history)
-                        }
-                        reply = chatClient.complete(provider, messages)
-                    } catch (e: Exception) {
-                        assistantError = "provider error: " + e.message
-                        reply = "[L7 attempt failed] " + e.message
-                    }
+                try {
+                    val sid = assistantEnsure()
+                    val runner = assistantRunner
+                    runner.activeSession = sid
+                    // One shared pipeline captures history BEFORE appending the
+                    // current user message; no duplicated prompt.
+                    runner.run(msg, false)
+                    assistantError = runner.lastError
+                } catch (e: Exception) {
+                    assistantError = "assistant failed (${e.javaClass.simpleName})"
+                } finally {
+                    assistantPending = false
+                    assistantGate.set(false)
                 }
-                assistantSessions.append(sid, ChatMessage("assistant", reply))
-                assistantPending = false
             }.start()
         }
 
         @android.webkit.JavascriptInterface
         fun assistantBindProvider(pid: String) {
-            val sid = assistantEnsure()
-            val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
-            assistantSessions.bindProvider(sid, id)
-            if (id != null) {
-                assistantProviders.list().filter { it.enabled }.forEach { p ->
-                    if (p.id != id) assistantProviders.save(p.copy(enabled = false))
-                }
+            ChatRunner.mutateIfIdle(Unit) {
+                if (assistantGate.get()) return@mutateIfIdle
+                val sid = assistantEnsure()
+                val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
+                assistantSessions.bindProvider(sid, id)
+                // Provider binding must not silently enable a cloud provider.
             }
         }
 
         @android.webkit.JavascriptInterface
         fun assistantClear() {
-            assistantSession?.let { assistantSessions.delete(it) }
-            assistantSession = null
-            assistantPending = false
+            ChatRunner.mutateIfIdle(Unit) {
+                if (assistantGate.get()) return@mutateIfIdle
+                assistantSession?.let { assistantSessions.delete(it) }
+                assistantSession = null
+                assistantPending = false
+            }
         }
 
         @android.webkit.JavascriptInterface
@@ -1131,13 +1209,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun removeWork(id: String): Boolean {
-            val ok: Boolean = worksStore.removeWork(id)
+        fun removeWork(id: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            // Delete only when no chat reads Work files and no SAF import is
+            // writing a document into this directory.
+            if (workImportGate.get()) return@mutateIfIdle false
+            val ok = worksStore.removeWork(id)
             if (ok && activeWork == id) {
                 activeWork = worksStore.works().firstOrNull()?.let { it["id"] as String }
                 saveActiveWork(activeWork)
             }
-            return ok
+            ok
         }
 
         @android.webkit.JavascriptInterface
@@ -1164,10 +1245,13 @@ class MainActivity : AppCompatActivity() {
             .put("active_model", activeModelId ?: JSONObject.NULL)
             .put("native_inference", false)
             .put("offline_chat", false)
+            .put("offline_deterministic_tools", true)
+            .put("offline_generative_ai", false)
+            .put("remote_provider_configured", isRemoteProviderConfiguredForActiveChat())
             .put("pdf_text_extraction", false)
             .put("pdf_ocr", "single_page_latin_ocr_available")
             .put("offline_document_search", false)
-            .put("next_step", "Integrate and test arm64 llama.cpp JNI runtime; expand PDF OCR to all pages with persistent indexing")
+            .put("next_step", "Use an explicitly enabled compatible AI provider for generative chat; expand optional on-device OCR/search independently of GGUF")
             .toString()
 
         @android.webkit.JavascriptInterface
@@ -1190,20 +1274,28 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun removeWorkFolder(fid: String): Boolean {
-            val wid = activeWork ?: return false
-            // Release persisted SAF access while the folder reference still exists.
-            // Removing the reference must never delete the actual device folder.
-            val exists = worksStore.folders(wid).any { it.folderId == fid }
-            if (!exists) return false
-            releaseFolderUri(wid, fid)
-            return worksStore.removeFolder(wid, fid)
+        fun removeWorkFolder(fid: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            if (workImportGate.get()) return@mutateIfIdle false
+            val wid = activeWork ?: return@mutateIfIdle false
+            val folder = worksStore.folders(wid).firstOrNull { it.folderId == fid }
+                ?: return@mutateIfIdle false
+            val removed = worksStore.removeFolder(wid, fid)
+            if (removed) {
+                // The folder is a SAF reference, not a local copy. A failed
+                // permission release must not resurrect deleted metadata.
+                runCatching {
+                    contentResolver.releasePersistableUriPermission(
+                        Uri.parse(folder.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            removed
         }
 
         @android.webkit.JavascriptInterface
-        fun removeWorkFile(fileId: String): Boolean {
-            val wid = activeWork ?: return false
-            return worksStore.removeFile(wid, fileId)
+        fun removeWorkFile(fileId: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            if (workImportGate.get()) return@mutateIfIdle false
+            val wid = activeWork ?: return@mutateIfIdle false
+            runCatching { worksStore.removeFile(wid, fileId) }.getOrDefault(false)
         }
 
         // -- chat (multi-session) --------------------------------------------------
@@ -1211,54 +1303,70 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun sendChat(text: String, useAgent: Boolean) { runChat(text, useAgent) }
 
+        /** Explicit permission applies to this single agent request only. */
         @android.webkit.JavascriptInterface
-        fun newChat(title: String): String {
+        fun sendChatWithFileConsent(text: String, useAgent: Boolean, allowFileContentEgress: Boolean) {
+            runChat(text, useAgent, useAgent && allowFileContentEgress)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun newChat(title: String): String = ChatRunner.mutateIfIdle("") {
+            if (chatDispatchGate.get()) return@mutateIfIdle ""
             val sid = chatSessions.create(title.ifBlank { "Chat " + (chatSessions.list().size + 1) }, activeWork)
             activeSession = sid
-            return sid
+            sid
         }
 
         @android.webkit.JavascriptInterface
-        fun openSession(id: String): Boolean {
-            if (chatSessions.get(id) != null) { activeSession = id; return true }
-            return false
+        fun openSession(id: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            if (chatDispatchGate.get()) return@mutateIfIdle false
+            if (chatSessions.get(id) != null) {
+                activeSession = id
+                true
+            } else false
         }
 
         @android.webkit.JavascriptInterface
-        fun renameSession(id: String, title: String): Boolean {
-            runCatching { chatSessions.rename(id, title) }
-            return true
+        fun renameSession(id: String, title: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            if (chatDispatchGate.get()) return@mutateIfIdle false
+            runCatching { chatSessions.rename(id, title) }.isSuccess
         }
 
         @android.webkit.JavascriptInterface
-        fun deleteSession(id: String): Boolean {
+        fun deleteSession(id: String): Boolean = ChatRunner.mutateIfIdle(false) {
+            if (chatDispatchGate.get()) return@mutateIfIdle false
             val ok = chatSessions.delete(id)
-            if (ok) {
-                activeSession = if (activeSession == id) chatSessions.list().firstOrNull()?.id else activeSession
+            if (ok && activeSession == id) {
+                activeSession = chatSessions.list().firstOrNull()?.id
             }
-            return ok
+            ok
         }
 
         @android.webkit.JavascriptInterface
         fun clearChat() {
-            val sid = activeSession
-            if (sid != null) {
-                chatSessions.clear(sid)
-                val fresh = chatSessions.create("Chat", activeWork)
-                activeSession = fresh
+            ChatRunner.mutateIfIdle(Unit) {
+                if (chatDispatchGate.get()) return@mutateIfIdle
+                val sid = activeSession
+                if (sid != null) {
+                    chatSessions.clear(sid)
+                    val fresh = chatSessions.create("Chat", activeWork)
+                    activeSession = fresh
+                }
+                chatError = null
             }
-            chatError = null
         }
 
         /** Bind the active session to a provider ("" or null = follow the
          *  globally active provider). Feature: per-chat model. */
         @android.webkit.JavascriptInterface
-        fun bindProviderForSession(providerId: String): Boolean {
-            val sid = activeSession ?: return false
-            return runCatching {
-                chatSessions.bindProvider(sid, providerId.ifBlank { null })
-            }.isSuccess
-        }
+        fun bindProviderForSession(providerId: String): Boolean =
+            ChatRunner.mutateIfIdle(false) {
+                if (chatDispatchGate.get()) return@mutateIfIdle false
+                val sid = activeSession ?: return@mutateIfIdle false
+                runCatching {
+                    chatSessions.bindProvider(sid, providerId.ifBlank { null })
+                }.isSuccess
+            }
 
         /** Feature: voice chat — on-device speech recognition; the transcript
          *  is sent as a normal (L0/L7) message. Requires RECORD_AUDIO. */
@@ -1423,15 +1531,19 @@ class MainActivity : AppCompatActivity() {
         fun saveProvider(json: String): Boolean {
             return try {
                 val j = JSONObject(json)
-                val existing = j.optString("id", "").let { if (it.isBlank()) null else providerStore.get(it) }
-                val p = Provider(
+                val requestedId = j.optString("id", "")
+                val existing = requestedId.takeIf { it.isNotBlank() }?.let { providerStore.get(it) }
+                require(requestedId.isBlank() || existing != null) { "Provider no longer exists." }
+                val draft = Provider(
                     id = existing?.id ?: "p" + System.currentTimeMillis().toString(36),
                     name = j.optString("name", "provider"),
                     baseUrl = j.optString("base_url").trimEnd('/'),
                     apiKey = j.optString("api_key"),
                     model = j.optString("model"),
-                    enabled = j.optBoolean("enabled", false)
+                    enabled = j.optBoolean("enabled", false),
+                    format = j.optString("format", existing?.format ?: "openai"),
                 )
+                val p = ProviderEditPolicy.merge(existing, draft)
                 providerStore.save(p)
                 if (p.enabled) disableOtherProviders(p.id)
                 true
@@ -1450,6 +1562,20 @@ class MainActivity : AppCompatActivity() {
             providerStore.save(p.copy(enabled = true))
             disableOtherProviders(id)
             return true
+        }
+
+        /** Disconnect this provider for future requests without deleting the credential.
+         *  A request already in flight may finish; the app does not cancel it here.
+         */
+        @android.webkit.JavascriptInterface
+        fun providerDisabled(id: String): Boolean {
+            val p = providerStore.get(id) ?: return false
+            return try {
+                providerStore.save(p.copy(enabled = false))
+                true
+            } catch (e: Exception) {
+                false
+            }
         }
 
         private fun disableOtherProviders(keepId: String) {

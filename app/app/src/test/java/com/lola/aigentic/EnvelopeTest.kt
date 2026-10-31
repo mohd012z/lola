@@ -30,37 +30,77 @@ class EnvelopeTest {
     }
 
     @Test
-    fun smallGgufUnlocksL5Only() {
+    fun storedGgufDoesNotUnlockLocalInferenceWithoutAdapter() {
         val e = Envelope.build(Envelope.RUNTIME_ANDROID, tiny, hasNetwork = false)
-        assertTrue("L5" in e.reachableLevels)
-        assertFalse("L6" in e.reachableLevels)
-        assertTrue("tiny_local" in e.tierNames)
-        assertFalse("large_local" in e.tierNames)
-    }
-
-    @Test
-    fun largeGgufUnlocksL6NotL5() {
-        val e = Envelope.build(Envelope.RUNTIME_ANDROID, big, hasNetwork = false)
-        assertTrue("L6" in e.reachableLevels)
         assertFalse("L5" in e.reachableLevels)
+        assertFalse("L6" in e.reachableLevels)
+        assertEquals(1, e.localModelCount)
+        assertFalse(e.nativeInferenceReady)
+        assertTrue(e.reasons.any { it.contains("no executable local inference adapter") })
     }
 
     @Test
-    fun unknownParamsTreatedAsSmall() {
+    fun storedLargeGgufAlsoCannotGenerateWithoutNativeAdapter() {
+        val e = Envelope.build(Envelope.RUNTIME_ANDROID, big, hasNetwork = false)
+        assertFalse("L6" in e.reachableLevels)
+        assertFalse("L5" in e.reachableLevels)
+        assertEquals(1, e.localModelCount)
+    }
+
+    @Test
+    fun unknownParametersDoNotClaimExecutableLocalAI() {
         val e = Envelope.build(Envelope.RUNTIME_ANDROID, mapOf("mystery" to null), hasNetwork = false)
-        assertTrue("L5" in e.reachableLevels)
+        assertFalse("L5" in e.reachableLevels)
+        assertEquals(1, e.localModelCount)
     }
 
     @Test
-    fun networkAddsL7() {
-        assertTrue("L7" in Envelope.build(Envelope.RUNTIME_ANDROID, tiny, hasNetwork = true).reachableLevels)
+    fun networkAloneDoesNotEnableRemoteModelAI() {
+        val noProvider = Envelope.build(Envelope.RUNTIME_ANDROID, emptyMap(), hasNetwork = true)
+        assertFalse("L7" in noProvider.reachableLevels)
+        assertFalse(noProvider.remoteAttemptReady)
+        assertTrue(noProvider.hasNetwork)
         assertFalse("L7" in Envelope.build(Envelope.RUNTIME_WEB, emptyMap(), hasNetwork = false).reachableLevels)
+    }
+
+    @Test
+    fun enabledProviderWithoutGgufMakesRemoteRequestEligible() {
+        val e = Envelope.build(
+            Envelope.RUNTIME_ANDROID, emptyMap(), hasNetwork = true,
+            remoteProviderConfigured = true
+        )
+        assertTrue("L7" in e.reachableLevels)
+        assertFalse("L5" in e.reachableLevels)
+        assertFalse("L6" in e.reachableLevels)
+        assertTrue(e.remoteAttemptReady)
+        assertTrue(e.toJson().contains("\"remote_provider_status\":\"configured_unverified\""))
+    }
+
+    @Test
+    fun enabledProviderWithoutNetworkCannotGenerateRemoteAnswer() {
+        val e = Envelope.build(
+            Envelope.RUNTIME_ANDROID, emptyMap(), hasNetwork = false,
+            remoteProviderConfigured = true
+        )
+        assertFalse("L7" in e.reachableLevels)
+        assertFalse(e.remoteAttemptReady)
+        assertTrue(e.toJson().contains("\"remote_provider_status\":\"network_unavailable\""))
     }
 
     @Test
     fun heavyReachesEverything() {
         val e = Envelope.build(Envelope.RUNTIME_DESKTOP, tiny + big, hasNetwork = true)
         assertEquals(listOf("L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"), e.reachableLevels)
+    }
+
+    @Test
+    fun registeredLocalAdapterStillGatesL5WhenPresent() {
+        val e = Envelope.build(
+            Envelope.RUNTIME_ANDROID, tiny, hasNetwork = false,
+            nativeInferenceReady = true
+        )
+        assertTrue("L5" in e.reachableLevels)
+        assertFalse("L6" in e.reachableLevels)
     }
 
     @Test
@@ -80,7 +120,9 @@ class EnvelopeTest {
     fun envelopeJsonShape() {
         val j = Envelope.build(Envelope.RUNTIME_ANDROID, tiny, hasNetwork = false).toJson()
         assertTrue(j.contains("\"runtime\":\"android\""))
-        assertTrue(j.contains("\"reachable_levels\":[\"L0\",\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L8\"]"))
+        assertTrue(j.contains("\"reachable_levels\":[\"L0\",\"L1\",\"L2\",\"L3\",\"L4\",\"L8\"]"))
+        assertTrue(j.contains("\"native_inference_ready\":false"))
+        assertTrue(j.contains("\"remote_provider_configured\":false"))
         assertTrue(j.contains("\"local_model_count\":1"))
         assertTrue(j.contains("\"protocol\":\"lola-kernel/v1\""))
     }

@@ -46,59 +46,54 @@ class ChatAgent(
         "Request: $request\n" +
         "Reply with ONLY a JSON array of step objects."
 
+    /**
+     * Strict JSON decoder for provider plans. Nested args and escaped values
+     * cannot be parsed correctly using first-closing-brace regex searching.
+     */
     private fun parsePlan(raw: String): List<AgentStep> {
-        val m = Regex("\\[(\\s*\\{.*\\}\\s*,?\\s*)*\\]", RegexOption.DOT_MATCHES_ALL).find(raw)
-        if (m == null) {
-            // try the whole response as an object array
-            val s = raw.indexOf('['); val e = raw.lastIndexOf(']')
-            if (s < 0 || e <= s) throw AgentError("planner returned no JSON array: " + raw.take(160))
-            val text = raw.substring(s, e + 1)
-            val out = mutableListOf<AgentStep>()
-            var i = 0
-            while (i < text.length) {
-                val os = text.indexOf('{', i); val oe = text.indexOf('}', os)
-                if (os < 0 || oe < 0) break
-                val obj = text.substring(os, oe + 1)
-                val tool = gstr(obj, "tool"); val rat = gstr(obj, "rationale")
-                val args = gargs(obj)
-                if (tool.isNotBlank()) out += AgentStep(tool, args, rat)
-                i = oe + 1
+        val input = raw.trim()
+        val json = if (input.startsWith("```")) {
+            val newline = input.indexOf('\n')
+            val close = input.lastIndexOf("```")
+            if (newline < 0 || close <= newline) throw AgentError("planner returned invalid fence")
+            input.substring(newline + 1, close).trim()
+        } else input
+        val parsed = try {
+            ChatCompletionJson.parseValue(json)
+        } catch (_: IllegalArgumentException) {
+            throw AgentError("planner returned invalid JSON")
+        }
+        val entries = parsed as? List<*> ?: throw AgentError("planner returned no JSON array")
+        if (entries.isEmpty()) throw AgentError("planner produced no usable steps")
+        if (entries.size > 32) throw AgentError("planner returned too many steps")
+        return entries.take(6).map { entry ->
+            val obj = entry as? Map<*, *> ?: throw AgentError("planner step is not an object")
+            val tool = (obj["tool"] as? String)?.trim()
+                ?.takeIf { it.isNotEmpty() && it.length <= 64 }
+                ?: throw AgentError("planner step tool is invalid")
+            val argsValue = obj["args"] as? Map<*, *>
+                ?: throw AgentError("planner step args are invalid")
+            if (argsValue.size > 8) throw AgentError("planner step has too many arguments")
+            val args = linkedMapOf<String, String>()
+            for ((key, value) in argsValue) {
+                val name = key as? String ?: throw AgentError("planner argument key is invalid")
+                val content = value as? String ?: throw AgentError("planner argument value is invalid")
+                if (name.isBlank() || name.length > 64 || content.length > 1024)
+                    throw AgentError("planner argument exceeds limits")
+                args[name] = content
             }
-            return out
+            val rationale = (obj["rationale"] as? String).orEmpty().take(200)
+            AgentStep(tool, args, rationale)
         }
-        // fallback handled above; parse objects generically
-        return parseObjects(m.value)
-    }
-
-    private fun parseObjects(text: String): List<AgentStep> {
-        val out = mutableListOf<AgentStep>()
-        var i = 0
-        while (i < text.length) {
-            val os = text.indexOf('{', i); val oe = text.indexOf('}', os)
-            if (os < 0 || oe < 0) break
-            val obj = text.substring(os, oe + 1)
-            val tool = gstr(obj, "tool"); val rat = gstr(obj, "rationale")
-            if (tool.isNotBlank()) out += AgentStep(tool, gargs(obj), rat)
-            i = oe + 1
-        }
-        return out
-    }
-
-    private fun gstr(obj: String, key: String): String =
-        Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(obj)?.groupValues?.get(1) ?: ""
-
-    private fun gargs(obj: String): Map<String, String> {
-        val m = Regex("\"args\"\\s*:\\s*\\{(.*?)\\}").find(obj) ?: return emptyMap()
-        val out = mutableMapOf<String, String>()
-        for (pair in m.groupValues[1].split(",")) {
-            val pm = Regex("\"([^\"]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(pair) ?: continue
-            out[pm.groupValues[1]] = pm.groupValues[2]
-        }
-        return out
     }
 
     /** Run the agent for [request]. [provider] null => honest L0 plan. */
-    fun run(request: String, context: String, provider: Provider?): Result {
+    fun run(
+        request: String,
+        context: String,
+        provider: Provider?,
+        allowFileContentEgress: Boolean = false
+    ): Result {
         val req = request.trim()
         if (req.isEmpty()) throw AgentError("empty request")
         val planned: List<AgentStep>
@@ -139,7 +134,18 @@ class ChatAgent(
             return Result(source, planned, rejected, emptyList(),
                 "[agent] every proposed step was rejected: " + rejected.joinToString("; "))
         }
-        var answer = if (provider != null) {
+        // Planning uses the user's request and workspace names only. Reading a
+        // work/folder document yields potentially confidential *content*.
+        // Never include those observations in a remote summarization prompt
+        // unless the user explicitly approved this individual request.
+        val readLocalFile = planned.take(6).any {
+            it.tool == "read_work_file" || it.tool == "read_folder_file"
+        }
+        var answer = if (provider != null && readLocalFile && !allowFileContentEgress) {
+            "[Local-only observations — document contents NOT sent to the AI provider. " +
+                "To request cloud analysis, approve sharing file excerpts for that message.]\n" +
+                observations.joinToString("\n")
+        } else if (provider != null) {
             try {
                 client.complete(provider, buildList {
                     add(ChatMessage("system", "FINAL ANSWER: Answer the user's request using ONLY the observations provided. " +
@@ -153,10 +159,9 @@ class ChatAgent(
         } else {
             "[L0 local agent — no provider connected, so no AI model answered; here is what this device observed]\n" +
                 observations.joinToString("\n") +
-                "\n\nTo get real model replies: open Plugins (☰ → Plugins) and add one — Ollama " +
-                "(http://<host>:11434/v1), a llama.cpp llama-server (http://<host>:8080/v1), GitHub " +
-                "Copilot API (github format, your Copilot access in the key field), or HuggingFace " +
-                "Inference Providers (huggingface format, your hf_ token in the key field)."
+                "\n\nTo get real AI replies without downloading GGUF, open Providers (☰ → Providers) " +
+                "and configure an OpenAI-compatible HTTPS service using your own credentials. " +
+                "Keep it disabled until you explicitly approve external API requests."
         }
         if (rejected.isNotEmpty()) {
             answer += "\n[agent: " + rejected.size + " step(s) rejected: " +
