@@ -110,6 +110,10 @@ class ChatRunner(
             val history = sessions.load(sid).takeLast(31)
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
+            // Persist local-only agent observations with a non-cloud history
+            // role. Otherwise a later ordinary chat can replay denied file
+            // excerpts as "assistant" context to an enabled provider.
+            var replyRole = "assistant"
             if (useAgent) {
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
