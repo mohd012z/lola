@@ -171,3 +171,14 @@ test('build script has one executable build sequence and valid Bash syntax', () 
   }
   assert.doesNotMatch(source, /^ would silently overwrite prior artifacts\./m);
 });
+
+test('zero-cost verifier has valid Bash syntax and one build test gate', () => {
+  const verifier = path.resolve(__dirname, 'verify-zero-cost.sh');
+  const parsed = spawnSync('bash', ['-n', verifier], { encoding: 'utf8' });
+  assert.equal(parsed.status, 0, parsed.stderr);
+  const source = fs.readFileSync(verifier, 'utf8');
+  assert.equal((source.match(/node --test tests\/build-local-apk\.test\.js/g) || []).length, 1);
+  assert.equal((source.match(/^exit 0$/gm) || []).length, 1);
+  assert.match(source, /grep -Eq '\^# pass 10\$' "\$work\/node\.log"/);
+  assert.doesNotMatch(source, /7 of 7 controlled tests/);
+});
