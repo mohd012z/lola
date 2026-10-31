@@ -12,6 +12,21 @@ package com.lola.aigentic
  * Independent from Android APIs so this policy can be tested with kotlinc.
  */
 internal object ChatHistoryPrivacy {
+    /**
+     * Convert persisted, provenanced chat roles into provider wire roles.
+     * Untagged pre-migration history is always denied unless THIS request
+     * explicitly allows the eligible legacy messages.
+     *
+     * No session-wide approval is stored: consent expires at call return.
+     */
+    fun cloudRole(role: String, content: String, allowLegacy: Boolean): String? =
+        when (role) {
+            "user_cloud" -> "user"
+            "assistant_cloud" -> "assistant"
+            "user", "assistant" -> if (allowLegacy && maySend(role, content)) role else null
+            else -> null
+        }
+
     fun maySend(role: String, content: String): Boolean {
         if (role == "user") return true
         if (role != "assistant") return false
