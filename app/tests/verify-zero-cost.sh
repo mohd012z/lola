@@ -21,8 +21,8 @@ if command -v kotlinc >/dev/null 2>&1 && command -v java >/dev/null 2>&1; then
   if kotlinc app/src/main/java/com/lola/aigentic/ChatHistoryPrivacy.kt \
        tests/ChatHistoryPrivacySmoke.kt -include-runtime -d "$work/history.jar" > "$work/kotlinc.log" 2>&1 &&
      java -jar "$work/history.jar" > "$work/privacy.log" 2>&1 &&
-     [ "$(grep -c '^PASS ' "$work/privacy.log")" -eq 21 ]; then
-    gate "Cloud-history JVM policy" PASS "21 of 21 assertions; real Kotlin bytecode"
+     [ "$(grep -c '^PASS ' "$work/privacy.log")" -eq 28 ]; then
+    gate "Cloud-history JVM policy" PASS "28 of 28 assertions; real Kotlin bytecode"
   else
     gate "Cloud-history JVM policy" FAIL "Kotlin compile/runtime failure; see console"
     cat "$work/kotlinc.log" "$work/privacy.log" 2>/dev/null || true
