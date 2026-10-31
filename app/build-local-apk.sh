@@ -9,6 +9,21 @@ info() { printf 'LOLA BUILD: %s\n' "$*"; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+# A failed rebuild must not leave an older APK at the canonical output path.
+# Preserve prior artifacts under archive, never describe them as this build.
+OUT_DIR="$ROOT/out"
+OUT="$OUT_DIR/lola-aigentic-debug.apk"
+CHECKSUM="$OUT_DIR/lola-aigentic-debug.sha256"
+mkdir -p "$OUT_DIR"
+if [[ -e "$OUT" || -L "$OUT" || -e "$CHECKSUM" || -L "$CHECKSUM" ]]; then
+  archive="$OUT_DIR/archive/$(date -u '+%Y%m%dT%H%M%SZ')-$"
+  mkdir -p "$archive"
+  for previous in "$OUT" "$CHECKSUM"; do
+    if [[ -e "$previous" || -L "$previous" ]]; then mv -- "$previous" "$archive/"; fi
+  done
+  info "Archived prior artifacts to $archive (not current build outputs)."
+fi
+
 command -v java >/dev/null 2>&1 || die "Java missing. Install JDK 17 or newer."
 java_major="$(java -version 2>&1 | sed -n '1s/.*version "\([0-9][0-9]*\).*/\1/p')"
 [[ "$java_major" =~ ^[0-9]+$ ]] || die "Unable to identify Java version."
@@ -52,13 +67,25 @@ info "Checking debug APK signature and zip alignment..."
 "$TOOLS/apksigner" verify --verbose "$APK" || die "Debug APK signature verification failed."
 "$TOOLS/zipalign" -c 4 "$APK" || die "Debug APK zip alignment failed."
 
-OUT_DIR="$ROOT/out"
-mkdir -p "$OUT_DIR"
-OUT="$OUT_DIR/lola-aigentic-debug.apk"
-cp "$APK" "$OUT"
-[[ -s "$OUT" ]] || die "Unable to copy verified APK."
 command -v sha256sum >/dev/null 2>&1 || die "sha256sum required for the checksum verification gate."
-(cd "$OUT_DIR" && sha256sum "$(basename "$OUT")" > lola-aigentic-debug.sha256 && sha256sum -c lola-aigentic-debug.sha256) || die "APK checksum verification failed."
+STAGE_APK="$(mktemp "$OUT_DIR/.lola-aigentic-debug.apk.XXXXXX")"
+STAGE_SUM="$(mktemp "$OUT_DIR/.lola-aigentic-debug.sha256.XXXXXX")"
+published=0
+cleanup_staging() {
+  rm -f -- "$STAGE_APK" "$STAGE_SUM"
+  if (( published == 0 )); then rm -f -- "$OUT" "$CHECKSUM"; fi
+}
+trap cleanup_staging EXIT
+cp "$APK" "$STAGE_APK"
+[[ -s "$STAGE_APK" ]] || die "Unable to stage verified APK."
+digest="$(sha256sum "$STAGE_APK")"
+digest="${digest%% *}"
+[[ "$digest" =~ ^[[:xdigit:]]{64}$ ]] || die "Invalid SHA-256 result."
+printf '%s  %s\n' "$digest" "$(basename "$OUT")" > "$STAGE_SUM"
+mv -- "$STAGE_APK" "$OUT"
+mv -- "$STAGE_SUM" "$CHECKSUM"
+(cd "$OUT_DIR" && sha256sum -c "$(basename "$CHECKSUM")") || die "APK checksum verification failed."
+published=1
 
 info "BUILD/SIGNATURE/ALIGNMENT VERIFIED APK: $OUT"
 if [[ "${LOLA_VERIFY_INSTALL:-0}" == "1" ]]; then
