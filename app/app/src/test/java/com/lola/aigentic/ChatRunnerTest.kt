@@ -56,7 +56,7 @@ class ChatRunnerTest {
         assertNotNull(sid)
         val log = sessions.load(sid!!)
         assertEquals(2, log.size)
-        assertEquals("user", log[0].role)
+        assertEquals("user_local", log[0].role)
         assertEquals("hello", log[0].content)
         assertEquals("assistant", log[1].role)
         assertTrue(log[1].content.contains("L0"))
@@ -502,7 +502,7 @@ class ChatRunnerTest {
         runner.run("hello", false)
         val log = sessions.load(runner.activeSession!!)
         assertEquals(2, log.size)
-        assertEquals("user", log.first().role)
+        assertEquals("user_local", log.first().role)
         assertEquals("assistant", log.last().role)
         assertEquals("reply observer failed", runner.lastError)
         assertFalse(runner.busy)
@@ -774,5 +774,34 @@ class ChatRunnerTest {
         })
         assertTrue("the user should retain a local record",
             sessions.load(sid).any { it.role == "assistant_local" && it.content.contains(sentinel) })
+    }
+
+    @Test
+    fun `offline user prompt is not sent after a provider is subsequently enabled`() {
+        val dir = tmp()
+        val providers = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val client = CapturingClient("real model response")
+        val runner = makeRunner(dir, providers, sessions, client)
+        val privateOfflinePrompt = "PRIVATE_OFFLINE_PROMPT_7843"
+
+        runner.run(privateOfflinePrompt, false)
+        val sid = runner.activeSession!!
+        assertEquals("user_local", sessions.load(sid).first().role)
+        assertNull("no provider may be contacted during offline chat", client.lastMessages)
+
+        providers.save(prov("cloud", "cloud", enabled = true))
+        runner.run("cloud prompt", false)
+
+        val sent = ChatClient().wireMessages(client.lastMessages!!)
+        assertTrue("new prompt was sent", sent.any {
+            it.role == "user" && it.content == "cloud prompt"
+        })
+        assertFalse("prior offline prompt leaked after provider activation", sent.any {
+            it.content.contains(privateOfflinePrompt) || it.role == "user_local"
+        })
+        assertTrue("prior offline prompt is retained locally", sessions.load(sid).any {
+            it.role == "user_local" && it.content == privateOfflinePrompt
+        })
     }
 }
