@@ -158,7 +158,7 @@ class ChatRunner(
                         "credentials and model in Plugins. The message was stored; retry when fixed."
                 }
             }
-            sessions.append(sid, ChatMessage("assistant", reply))
+            sessions.append(sid, ChatMessage(replyRole, reply))
             // UI callbacks are observers, not part of persistence. A broken
             // callback must not turn a successful reply into a failed request.
             try {
