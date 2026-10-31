@@ -51,8 +51,8 @@ fun main() {
     println("PASS unconsented Work listing blocked from cloud summary")
     check(!ChatHistoryPrivacy.maySummarizeRemotely(listOf("status", "list_sessions"), false))
     println("PASS unconsented session inventory blocked from cloud summary")
-    check(ChatHistoryPrivacy.maySummarizeRemotely(listOf("status"), false))
-    println("PASS status-only summary allowed without file disclosure")
+    check(!ChatHistoryPrivacy.maySummarizeRemotely(listOf("status"), false))
+    println("PASS local status/provider/session metadata withheld without consent")
     check(ChatHistoryPrivacy.maySummarizeRemotely(listOf("read_work_file"), true))
     println("PASS explicitly consented document summary permitted")
 
