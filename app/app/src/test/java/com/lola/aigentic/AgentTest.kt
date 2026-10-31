@@ -83,6 +83,27 @@ class AgentTest {
     }
 
     @Test
+    fun `status tool metadata also stays local without cloud permission`() {
+        val secret = "PRIVATE_SESSION_AND_PROVIDER_763"
+        val stub = StubClient(
+            """[{"tool":"status","args":{},"rationale":"inspect"}]""")
+        val localTools = AgentTools(
+            models = { "model" }, works = { "works" }, sessions = { "sessions" },
+            status = { "E1 observed: $secret" },
+            readFile = { "file" }, listFolder = { "folder" },
+            readFolderFile = { _, _ -> "file" }
+        )
+        val answer = ChatAgent(stub, localTools).run(
+            "status", "no sensitive identifiers", prov(), false)
+        assertTrue(answer.answer.contains(secret))
+        assertTrue(answer.answer.contains("NOT sent to the AI provider"))
+        assertFalse("status observations must not reach cloud", stub.lastMessages!!.any {
+            it.content.contains(secret)
+        })
+        assertTrue(stub.lastMessages!!.first().content.contains("planning head"))
+    }
+
+    @Test
     fun `explicit per-request consent permits document observation summarization`() {
         val stub = StubClient(
             """[{"tool":"read_work_file","args":{"file_id":"f1"},"rationale":"read"}]""")
