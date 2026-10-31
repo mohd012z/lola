@@ -887,4 +887,50 @@ class ChatRunnerTest {
         assertTrue(client.lastMessages!!.any { it.content == "newly approved prompt" })
         assertFalse(client.lastMessages!!.any { it.content.contains(sensitive) })
     }
+
+    @Test
+    fun `cloud agent never reads unconsented Work filenames into planning context`() {
+        val dir = tmp()
+        val providers = ProviderStore(File(dir, "providers"))
+        providers.save(prov("cloud", "cloud", true))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val secret = "PRIVATE_CEET_WORK_FILENAME_741"
+        val observed = mutableListOf<List<ChatMessage>>()
+        var contextReads = 0
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                observed.add(wireMessages(messages))
+                return if (messages.first().content.contains("planning head of LOLA")) {
+                    """[{"tool":"status","args":{},"rationale":"check"}]"""
+                } else "cloud summary"
+            }
+        }
+        val runner = ChatRunner(
+            providers, sessions, client,
+            { ChatAgent(client, tools()) },
+            { "trusted system" },
+            { contextReads++; "Work filenames: $secret" }, { "" }
+        )
+
+        runner.run("status query", useAgent = true, allowFileContentEgress = false)
+        assertTrue(observed.isNotEmpty())
+        assertFalse("denied Work filenames leaked to provider", observed.flatten().any {
+            it.content.contains(secret)
+        })
+        assertEquals("unapproved request must not read filenames", 0, contextReads)
+        assertEquals("assistant_local", sessions.load(runner.activeSession!!).last().role)
+
+        observed.clear()
+        runner.run("approved status query", useAgent = true, allowFileContentEgress = true)
+        assertTrue("approved request may include Work metadata in planner", observed.flatten().any {
+            it.content.contains(secret)
+        })
+        assertEquals(1, contextReads)
+        assertEquals("assistant_local", sessions.load(runner.activeSession!!).last().role)
+
+        observed.clear()
+        runner.run("plain follow-up", useAgent = false)
+        assertFalse("prior agent observations must not replay on next cloud turn",
+            observed.flatten().any { it.content.contains(secret) })
+    }
 }
