@@ -61,6 +61,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var worksStore: WorksStore
     private lateinit var chatSessions: ChatSessions
     private val chatClient = ChatClient()
+
+    /** User-triggered source collection; no cloud model or GGUF dependency. */
+    private val researchStore by lazy { ResearchStore(this) }
+    private val researchBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var researchPhase = "idle"
+    @Volatile private var researchLastQuery = ""
+    @Volatile private var researchLastAdded = 0
+    @Volatile private var researchLastRunMs = 0L
+    @Volatile private var researchLastFailure: String? = null
+    @Volatile private var researchSourceErrors: Map<String, String> = emptyMap()
+
     private val chatAgent: ChatAgent by lazy {
         val tools: AgentTools = agentTools()
         ChatAgent(chatClient, tools)
@@ -806,6 +817,108 @@ class MainActivity : AppCompatActivity() {
     // thread-safe shared prefs). UI-thread-only side effects go through [ui].
 
     inner class Bridge {
+
+        /**
+         * Starts a bounded metadata-only public research fetch. Never called
+         * automatically by installing the APK or opening a chat. No credentials.
+         */
+        @android.webkit.JavascriptInterface
+        fun researchCollect(query: String): Boolean {
+            val cleaned = runCatching { ResearchPolicy.validQuery(query) }.getOrNull()
+                ?: return false
+            if (!researchBusy.compareAndSet(false, true)) return false
+            researchLastQuery = cleaned
+            researchPhase = "fetching"
+            researchLastFailure = null
+            researchSourceErrors = emptyMap()
+            Thread({
+                try {
+                    val feeds = GlobalResearchFeeds(ResearchHttp::get, ChatCompletionJson::parseValue)
+                    val result = feeds.collect(cleaned)
+                    researchLastAdded = researchStore.upsert(result.items)
+                    researchSourceErrors = result.errors
+                    researchLastRunMs = System.currentTimeMillis()
+                    researchPhase = when {
+                        result.errors.size == 4 -> "sources_unavailable"
+                        result.errors.isNotEmpty() -> "partial"
+                        result.items.isEmpty() -> "no_results"
+                        else -> "ready"
+                    }
+                } catch (e: Exception) {
+                    researchPhase = "failed"
+                    researchLastFailure = e.message?.take(140) ?: "unknown error"
+                } finally {
+                    researchBusy.set(false)
+                }
+            }, "lola-public-research").start()
+            return true
+        }
+
+        @android.webkit.JavascriptInterface
+        fun researchStateJson(): String {
+            return JSONObject()
+                .put("busy", researchBusy.get())
+                .put("phase", researchPhase)
+                .put("query", researchLastQuery)
+                .put("added", researchLastAdded)
+                .put("last_run_ms", researchLastRunMs)
+                .put("total", researchStore.size())
+                .put("source_errors", JSONObject(researchSourceErrors))
+                .put("error", researchLastFailure ?: JSONObject.NULL)
+                .toString()
+        }
+
+        private fun itemJson(item: ResearchItem): JSONObject = JSONObject()
+            .put("id", item.id).put("source", item.source)
+            .put("category", item.category).put("title", item.title)
+            .put("url", item.url).put("summary", item.summary)
+            .put("published_ms", item.publishedAtMs)
+            .put("retrieved_ms", item.retrievedAtMs)
+
+        @android.webkit.JavascriptInterface
+        fun researchSearchJson(query: String): String {
+            val items = researchStore.search(query.take(100), 70)
+            val values = JSONArray()
+            items.forEach { values.put(itemJson(it)) }
+            return JSONObject().put("items", values).put("count", values.length())
+                .put("offline_cache", true).toString()
+        }
+
+        /** Returns a grounded text prompt for user review and manual copy.
+         * No provider call is initiated by preparing it. */
+        @android.webkit.JavascriptInterface
+        fun researchPromptJson(query: String): String = try {
+            val refs = researchStore.search(query.take(100), 100)
+            val selected = ResearchSpecialists.brief(query, refs).evidence
+            JSONObject().put("prompt", ResearchGrounding.prompt(query, selected))
+                .put("sources", selected.size)
+                .put("sent_externally", false)
+                .toString()
+        } catch (_: Exception) {
+            JSONObject().put("error", "research query rejected").toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun researchAgentsJson(query: String): String = try {
+            val items = researchStore.search(query.take(100), 100)
+            val result = ResearchSpecialists.brief(query, items)
+            val refs = JSONArray()
+            result.evidence.forEach { refs.put(itemJson(it)) }
+            val steps = JSONArray()
+            result.stages.forEach {
+                steps.put(JSONObject().put("role", it.name)
+                    .put("description", it.description)
+                    .put("observations", it.observations))
+            }
+            JSONObject().put("query", result.query)
+                .put("evidence", refs)
+                .put("agents", steps)
+                .put("caution", result.caution)
+                .put("generative_ai_used", false)
+                .toString()
+        } catch (e: Exception) {
+            JSONObject().put("error", "research request rejected").toString()
+        }
 
         @android.webkit.JavascriptInterface
         fun hasNetwork(): Boolean = isNetworkAvailable()
