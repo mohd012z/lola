@@ -270,6 +270,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   <button id="newChatBtn" onclick="doNewChat()">＋ New chat</button>
   <div id="drawerNav">
     <div class="navItem" onclick="openWorkManager();closeDrawer()"><span class="ic">🗂</span>Manage Works &amp; Documents<span class="chev">›</span></div>
+    <div class="navItem" onclick="navTo('research')"><span class="ic">🌍</span>Research Hub · 7 specialists<span class="chev">›</span></div>
     <div class="navItem" onclick="toggleOverlay()"><span class="ic">📺</span>Mini chat over apps<span class="chev" id="overlayState">off</span></div>
     <div class="navItem" onclick="navTo('plugins')"><span class="ic">🔌</span>AI Providers · no GGUF required<span class="chev">›</span></div>
     <div class="navItem" onclick="navTo('models')"><span class="ic">🧠</span>Legacy GGUF store · optional<span class="chev">›</span></div>
@@ -290,6 +291,32 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div class="sheetBody">
     <div class="sub" style="margin-bottom:8px">Pick a file from the <b>active work</b> — its content is sent to LOLA as context for the next answer.</div>
     <div id="attachList"></div>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-research">
+  <div id="sheetHead"><button class="back" onclick="closeSheets()">‹</button><b>🌍 Independent Research Hub</b></div>
+  <div class="sheetBody">
+    <div class="card">
+      <h3>Global public sources · on demand</h3>
+      <div class="sub">Search GDELT news, Crossref and OpenAlex research metadata, and Hacker News technology coverage. No GGUF, paid API, account, or remote LOLA server required. Fetching requires internet; saved results remain searchable offline.</div>
+      <input id="researchQuery" class="search" type="search" placeholder="Topic, technology, research, global event" maxlength="100" value="aircraft safety">
+      <div class="row">
+        <button class="btn primary" onclick="researchCollect()">🌐 Collect sources</button>
+        <button class="btn ghost" onclick="researchRefresh()">↻ Offline cache</button>
+        <button class="btn ghost" onclick="researchAnalyze()">🧩 Run 7 specialists</button>
+        <button class="btn ghost" onclick="researchCopyGroundedPrompt()">📋 Copy cited AI prompt</button>
+      </div>
+      <div id="researchState" class="sub" role="status" aria-live="polite">Research not started. Collection is manual.</div>
+    </div>
+    <div class="card"><h3>🧩 Specialist research results</h3>
+      <div class="sub">Source discovery · deduplication · validation · relevance · corroboration · archiving · citations. These are deterministic research stages, not seven independent LLMs.</div>
+      <div id="researchAgentOutput" class="sub"></div>
+    </div>
+    <div class="card"><h3>📚 Cached source references</h3>
+      <div class="sub">Metadata and original links only. Publisher claims are not automatically fact-checked. Tap Copy to open or verify any original source externally.</div>
+      <div id="researchResults"></div>
+    </div>
   </div>
 </div>
 
@@ -452,6 +479,7 @@ function closeWorkManager(){$('workCol').classList.remove('on');$('segWork').foc
 function navTo(target){
   if(target==='models')openSheet('sheet-models');
   else if(target==='plugins')openSheet('sheet-plugins');
+  else if(target==='research')openSheet('sheet-research');
   else if(target==='settings')openSheet('sheet-settings');
 }
 function goHome(){closeSheets();closeDrawer();closeWorkManager()}
@@ -460,8 +488,83 @@ function openDrawer(){$('drawer').classList.add('on');$('scrim').classList.add('
 function closeDrawer(){$('drawer').classList.remove('on');$('scrim').classList.remove('on')}
 /* ---------- sheets ---------- */
 function openSheet(id){closeDrawer();document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'));$(id).classList.add('on');
-  if(id==='sheet-models')refreshModels();if(id==='sheet-plugins')refreshProviders();if(id==='sheet-settings')loadPrefs()}
+  if(id==='sheet-models')refreshModels();if(id==='sheet-plugins')refreshProviders();if(id==='sheet-settings')loadPrefs();if(id==='sheet-research')researchRefresh()}
 function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.classList.remove('on'))}
+/* ---------- evidence-first research hub (no model required) ---------- */
+let researchPollHandle=null;
+function researchTerm(){return $('researchQuery').value.trim()}
+function researchCollect(){
+  const q=researchTerm();
+  if(q.length<2||q.length>100){$('researchState').textContent='Enter a topic between 2 and 100 characters.';return}
+  try{
+    if(!Lola.researchCollect(q)){$('researchState').textContent='Research busy or query rejected.';return}
+    $('researchState').textContent='Collecting source metadata; source limits and mobile connection apply…';
+    if(researchPollHandle)clearInterval(researchPollHandle);
+    researchPollHandle=setInterval(()=>{
+      let status={busy:false};
+      try{status=JSON.parse(Lola.researchStateJson())}catch(e){}
+      researchRefresh();
+      if(!status.busy){clearInterval(researchPollHandle);researchPollHandle=null}
+    },900)
+  }catch(e){$('researchState').textContent='Research request failed: '+e.message}
+}
+function researchRefresh(){
+  try{
+    const s=JSON.parse(Lola.researchStateJson());
+    const errs=Object.entries(s.source_errors||{}).map(([k,v])=>k+': '+v).join(' · ');
+    $('researchState').textContent='Phase: '+s.phase+' · indexed '+s.total+
+      ' · last batch '+s.added+' · '+(s.busy?'fetching…':'ready for offline reading')+
+      (errs?' · unavailable: '+errs:'')+(s.error?' · '+s.error:'');
+    const values=JSON.parse(Lola.researchSearchJson(researchTerm())).items||[];
+    const root=$('researchResults');root.replaceChildren();
+    if(!values.length){
+      const p=document.createElement('div');p.className='sub';
+      p.textContent='No matching cached source metadata. Try a broader search or collect with internet access.';
+      root.appendChild(p);return;
+    }
+    values.forEach(item=>{
+      const row=document.createElement('div');row.className='card';
+      const label=document.createElement('b');label.textContent=item.title;row.appendChild(label);
+      const detail=document.createElement('div');detail.className='sub';
+      detail.textContent=item.source+' · '+item.category+' · '+new Date(item.retrieved_ms).toLocaleString();
+      row.appendChild(detail);
+      if(item.summary){const desc=document.createElement('div');desc.className='sub';desc.textContent=item.summary;row.appendChild(desc)}
+      const link=document.createElement('button');link.className='btn tiny ghost';
+      link.textContent='Copy original source URL';
+      link.onclick=()=>{try{Lola.copyText(item.url);$('researchState').textContent='Original source link copied.'}
+        catch(e){$('researchState').textContent='Could not copy source link.'}};
+      row.appendChild(link);root.appendChild(row)
+    });
+  }catch(e){$('researchState').textContent='Research cache unavailable: '+e.message}
+}
+function researchCopyGroundedPrompt(){
+  try{
+    const p=JSON.parse(Lola.researchPromptJson(researchTerm()));
+    if(p.error){$('researchState').textContent='Choose a valid topic.';return}
+    if(!p.sources){$('researchState').textContent='Collect matching sources first. No prompt was copied.';return}
+    Lola.copyText(p.prompt);
+    $('researchState').textContent='Grounded prompt with '+p.sources+
+      ' references copied. Review it before pasting into a cloud or local LLM. No AI API was called.';
+  }catch(e){$('researchState').textContent='Could not prepare grounded prompt: '+e.message}
+}
+function researchAnalyze(){
+  try{
+    const report=JSON.parse(Lola.researchAgentsJson(researchTerm()));
+    const root=$('researchAgentOutput');root.replaceChildren();
+    if(report.error){root.textContent='Enter a valid topic first.';return}
+    const note=document.createElement('div');note.textContent=report.caution;root.appendChild(note);
+    (report.agents||[]).forEach(stage=>{
+      const line=document.createElement('div');line.className='sub';
+      line.textContent=stage.role+' · '+stage.observations+' items · '+stage.description;
+      root.appendChild(line)
+    });
+    const tail=document.createElement('div');tail.className='sub';
+    tail.textContent='Citable matches: '+(report.evidence||[]).length+
+      '. No language model was used to fabricate a report.';
+    root.appendChild(tail)
+  }catch(e){$('researchAgentOutput').textContent='Research analysis failed: '+e.message}
+}
+
 /* ---------- envelope ---------- */
 function refreshEnvelope(){
   let j;try{j=JSON.parse(Lola.envelopeJson())}catch(e){return}
