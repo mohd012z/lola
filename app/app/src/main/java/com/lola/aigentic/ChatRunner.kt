@@ -108,7 +108,11 @@ class ChatRunner(
             val sid = ensureSessionForRequest(selectedSession, newWorkId)
             val provider = resolveProviderForSession(sid)
             val history = sessions.load(sid).takeLast(31)
-            sessions.append(sid, ChatMessage("user", msg))
+            // Offline user prompts were previously indistinguishable from
+            // cloud-approved history and could be replayed after enabling
+            // a provider. Keep newly offline-origin prompts local-only.
+            sessions.append(sid, ChatMessage(
+                if (provider == null) "user_local" else "user", msg))
             var reply: String
             // Persist local-only agent observations with a non-cloud history
             // role. Otherwise a later ordinary chat can replay denied file
