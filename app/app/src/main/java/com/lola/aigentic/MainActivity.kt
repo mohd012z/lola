@@ -1384,9 +1384,10 @@ class MainActivity : AppCompatActivity() {
             ui {
                 android.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("Share Work file excerpts once?")
-                    .setMessage("This agent request may send locally stored Work document " +
-                        "excerpts to your enabled AI provider. This approval applies only " +
-                        "to this request; later chats do not inherit it.")
+                    .setMessage("This request may send local tool observations to your AI " +
+                        "provider, including Work filenames or document excerpts, active " +
+                        "session identifiers, and provider or model status. " +
+                        "Approval applies only to this request; later chats do not inherit it.")
                     .setNegativeButton("Keep local", null)
                     .setPositiveButton("Share once") { _, _ ->
                         val currentProviderSnapshot = ProviderRoutingPolicy.resolve(providerStore.list(),
