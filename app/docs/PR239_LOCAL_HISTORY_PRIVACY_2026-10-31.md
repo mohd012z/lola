@@ -43,7 +43,7 @@ node --test tests/build-local-apk.test.js
 bash -n build-local-apk.sh
 ```
 
-- **PASS**: real committed `ChatHistoryPrivacy.kt` compiled and 10/10 cases passed.
+- **PASS**: real committed `ChatHistoryPrivacy.kt` compiled and 10/10 cases passed in the initial source review, then 11/11 after the offline user-message regression.
 - **PASS**: Git blob SHA of compiled source
   `ba0e82f328cc2db9c7e1047e3b1dcb1a1e8f21fd`
   matched the GitHub read-back.
@@ -62,9 +62,9 @@ Android application or the end-to-end `ChatRunner` JUnit regression.
 
 ## Additional considerations
 
-Legacy user messages composed while no cloud provider was enabled have no
-per-message provenance tag; cloud-chat history policy for those older user
-messages requires a separate migration/consent design. The current change
+New offline prompts use a local-only role and remain excluded from outbound
+history. Older untagged user prompts still require a separate migration or
+explicit history-consent design. The current change
 prevents known **assistant reply** leakage of local-file observations but
 should not be represented as a complete historical privacy migration.
 
@@ -82,3 +82,38 @@ should not be represented as a complete historical privacy migration.
    GitHub billing stays unchanged and no paid model requests are required.
 
 **Disposition: DRAFT / RELEASE HOLD.** Original PR #230 remains untouched.
+
+## Follow-up: offline-origin user messages (31 October 2026)
+
+A second source-confirmed risk existed in the request path:
+`ChatRunner` stored user prompts under role `user` even when no provider was
+enabled. On a later cloud-enabled turn, the legacy wire-history filter would
+send that previously offline-only user prompt as conversation context.
+
+**Narrow fail-closed repair:**
+
+- New offline-origin messages are persisted as `user_local`; enabled-provider
+  requests continue to use ordinary `user`. The OpenAI wire history filter
+  excludes `user_local` and `assistant_local`.
+- Three WebView message renderers, overlay and text export display
+  `user_local` as a normal user message with a local-only provenance label
+  where appropriate.
+- New `ChatRunnerTest` JUnit regression switches from no provider to an
+  enabled provider and checks an offline secret never appears in outbound wire
+  messages while remaining in the local chat log.
+- `PluginLayerTest` now includes `user_local` in its filtered history.
+- Committed source smoke test updated: `ChatHistoryPrivacySmoke.kt` now has
+  **11/11 passing standalone Kotlin assertions**, including `user_local`.
+  GitHub blob `067d4543fce468492dfed50a2596bdca6565711b` was matched by
+  `git hash-object` for the actual Kotlin source compiled locally.
+- Mocked build script: 5/5 PASS; `bash -n`: PASS. The Android Gradle/JUnit,
+  lint, APK, signing, installation and real provider request remain UNVERIFIED.
+
+**Legacy migration limitation:** older offline user prompts were stored with
+role `user` and have no reliable stored origin flag. This narrow repair cannot
+distinguish them from legitimate prior remote prompts. Do **not** claim a
+complete legacy-history migration. A future update should avoid uploading
+historical untagged user messages until their egress provenance or explicit
+session-history consent can be established.
+
+**Release disposition remains HOLD and all PRs remain unmerged.**
