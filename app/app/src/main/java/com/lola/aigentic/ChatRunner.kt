@@ -122,7 +122,10 @@ class ChatRunner(
                     val accessedLocalContent = res.plan.any {
                         it.tool == "read_work_file" || it.tool == "read_folder_file"
                     }
-                    if (provider == null || (accessedLocalContent && !allowFileContentEgress)) {
+                    // File-sharing approval is scoped to this request only.
+                    // Even a consented model summary can reproduce sensitive
+                    // excerpts; it must not be silently replayed next turn.
+                    if (provider == null || accessedLocalContent) {
                         replyRole = "assistant_local"
                     }
                     res.plan.forEach { s ->
