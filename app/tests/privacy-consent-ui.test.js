@@ -4,35 +4,55 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const kotlin = fs.readFileSync(path.join(__dirname, "..", "app", "src", "main", "java", "com", "lola", "aigentic", "MainActivity.kt"), "utf8");
-const html = fs.readFileSync(path.join(__dirname, "..", "app", "src", "main", "assets", "index.html"), "utf8");
-test("legacy history requires native Android confirmation", () => {
-  const block = kotlin.split("fun sendChatWithLegacyHistoryConsent(")[1].split("fun newChat(")[0];
-  assert.match(block, /AlertDialog\.Builder\(this@MainActivity\)/);
-  assert.match(block, /setPositiveButton\("Share once"\)/);
-  assert.match(block, /activeSession != selectedSessionId/);
-  assert.match(block, /runChat\(text, useAgent, useAgent && allowFileContentEgress, true\)/);
+const root = path.join(__dirname, "..", "app", "src", "main");
+const kotlin = fs.readFileSync(path.join(root, "java", "com", "lola", "aigentic", "MainActivity.kt"), "utf8");
+const runner = fs.readFileSync(path.join(root, "java", "com", "lola", "aigentic", "ChatRunner.kt"), "utf8");
+const html = fs.readFileSync(path.join(root, "assets", "index.html"), "utf8");
+function section(source, begin, end) {
+  const a = source.indexOf(begin);
+  assert.ok(a >= 0, "missing " + begin);
+  const b = source.indexOf(end, a + begin.length);
+  assert.ok(b > a, "missing section boundary " + end);
+  return source.slice(a, b);
+}
+const legacy = section(kotlin, "fun sendChatWithLegacyHistoryConsent(", "fun sendChat(text:");
+const fileConsent = section(kotlin, "fun sendChatWithFileConsent(", "fun newChat(");
+
+test("legacy history needs an Android-native confirmation", () => {
+  assert.match(legacy, /AlertDialog\.Builder\(this@MainActivity\)/);
+  assert.match(legacy, /setNegativeButton\("Keep local", null\)/);
+  assert.match(legacy, /setPositiveButton\("Share once"\)/);
 });
-test("Work excerpt egress requires a separate native dialog", () => {
-  const block = kotlin.split("fun sendChatWithFileConsent(")[1].split("fun legacyHistoryStatsJson(")[0];
-  assert.match(block, /AlertDialog\.Builder\(this@MainActivity\)/);
-  assert.match(block, /setPositiveButton\("Share once"\)/);
-  assert.match(block, /activeSession != selectedSessionId \|\| activeWork != selectedWorkId/);
+test("legacy approval is pinned to a complete provider snapshot", () => {
+  assert.match(legacy, /selectedProviderSnapshot\s*=\s*ProviderRoutingPolicy\.resolve/);
+  assert.match(legacy, /currentProviderSnapshot != selectedProviderSnapshot/);
+  assert.match(legacy, /runChat\(text,\s*useAgent,\s*useAgent && allowFileContentEgress,\s*true,\s*selectedProviderSnapshot\)/);
 });
-test("legacy consent cancellation retains unsent composer text", () => {
-  const block = html.split("function sendLegacyHistory()")[1].split("function send()")[0];
+test("Work excerpt egress needs a separate Android-native confirmation", () => {
+  assert.match(fileConsent, /AlertDialog\.Builder\(this@MainActivity\)/);
+  assert.match(fileConsent, /setPositiveButton\("Share once"\)/);
+  assert.match(fileConsent, /activeSession != selectedSessionId \|\| activeWork != selectedWorkId/);
+  assert.match(fileConsent, /currentProviderSnapshot != selectedProviderSnapshot/);
+  assert.match(fileConsent, /expectedProvider = selectedProviderSnapshot/);
+});
+test("legacy history cancellation leaves unsent composer text", () => {
+  const block = section(html, "function sendLegacyHistory()", "function send()");
   assert.match(block, /Lola\.sendChatWithLegacyHistoryConsent\(/);
   assert.doesNotMatch(block, /\$\('chatInput'\)\.value=''/);
 });
-test("normal file consent preserves the prompt until native confirmation", () => {
-  const block = html.split("function send()")[1].split("addEventListener('input'")[0];
+test("Work excerpt cancellation leaves unsent composer text", () => {
+  const block = section(html, "function send()", "addEventListener('input'");
   assert.match(block, /if\(!agentMode\|\|!approved\)/);
   assert.match(block, /Review the Android file-sharing confirmation/);
 });
-test("chat transcript migration excludes legacy history by default", () => {
-  const runner = fs.readFileSync(path.join(__dirname, "..", "app", "src", "main", "java", "com", "lola", "aigentic", "ChatRunner.kt"), "utf8");
-  assert.match(runner, /ChatHistoryPrivacy\.cloudRole\(/);
+test("worker checks the approved provider before network dispatch", () => {
+  assert.match(runner, /expectedProvider: Provider\? = null/);
+  assert.match(runner, /resolvedProvider == expectedProvider/);
+  assert.match(kotlin, /allowLegacyHistoryEgress,\s*expectedProvider/);
+});
+test("legacy context cannot enter normal cloud requests without approval", () => {
   assert.match(runner, /allowLegacyHistoryEgress: Boolean = false/);
+  assert.match(runner, /ChatHistoryPrivacy\.cloudRole\(/);
   assert.match(runner, /"user_cloud"/);
   assert.match(runner, /"assistant_cloud"/);
 });
