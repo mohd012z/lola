@@ -1325,6 +1325,9 @@ class MainActivity : AppCompatActivity() {
             // WebView booleans are NOT consent. Native confirmation is mandatory,
             // and binds approval to the session selected when it was requested.
             val selectedSessionId = activeSession
+            val selectedProviderId = ProviderRoutingPolicy.resolve(providerStore.list(),
+                selectedSessionId?.let { chatSessions.get(it)?.providerId })?.id
+            if (selectedProviderId == null) return
             val legacyCount = selectedSessionId?.let { sid ->
                 runCatching { chatSessions.load(sid).count {
                     it.role == "user" || it.role == "assistant"
@@ -1337,11 +1340,17 @@ class MainActivity : AppCompatActivity() {
                     .setMessage("This will send up to $legacyCount older, untagged messages " +
                         "from this chat to the enabled AI provider for ONE request. " +
                         "Older messages may include private offline prompts or document excerpts. " +
+                        (if (useAgent && allowFileContentEgress)
+                            "You are also approving local Work file excerpts in this request. "
+                         else "") +
                         "Cancel keeps these messages local.")
                     .setNegativeButton("Keep local", null)
                     .setPositiveButton("Share once") { _, _ ->
-                        if (activeSession != selectedSessionId) {
-                            toast("Chat changed. Review sharing permission again.")
+                        val currentProviderId = ProviderRoutingPolicy.resolve(providerStore.list(),
+                            selectedSessionId?.let { chatSessions.get(it)?.providerId })?.id
+                        if (activeSession != selectedSessionId ||
+                            currentProviderId != selectedProviderId) {
+                            toast("Chat or provider changed. Review sharing permission again.")
                         } else {
                             runChat(text, useAgent, useAgent && allowFileContentEgress, true)
                             if (::webView.isInitialized) webView.evaluateJavascript(
@@ -1367,6 +1376,9 @@ class MainActivity : AppCompatActivity() {
             }
             val selectedSessionId = activeSession
             val selectedWorkId = activeWork
+            val selectedProviderId = ProviderRoutingPolicy.resolve(providerStore.list(),
+                selectedSessionId?.let { chatSessions.get(it)?.providerId })?.id
+            if (selectedProviderId == null) return
             // A JavaScript boolean is not proof of user permission.
             ui {
                 android.app.AlertDialog.Builder(this@MainActivity)
@@ -1376,8 +1388,11 @@ class MainActivity : AppCompatActivity() {
                         "to this request; later chats do not inherit it.")
                     .setNegativeButton("Keep local", null)
                     .setPositiveButton("Share once") { _, _ ->
-                        if (activeSession != selectedSessionId || activeWork != selectedWorkId) {
-                            toast("Chat or Work changed. Review permission again.")
+                        val currentProviderId = ProviderRoutingPolicy.resolve(providerStore.list(),
+                            selectedSessionId?.let { chatSessions.get(it)?.providerId })?.id
+                        if (activeSession != selectedSessionId || activeWork != selectedWorkId ||
+                            currentProviderId != selectedProviderId) {
+                            toast("Chat, Work or provider changed. Review permission again.")
                         } else {
                             runChat(text, true, true)
                             if (::webView.isInitialized) webView.evaluateJavascript(
