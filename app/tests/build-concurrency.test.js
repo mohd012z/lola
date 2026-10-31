@@ -99,3 +99,18 @@ test('SIGTERM releases a lock owned by the interrupted build', async () => {
     assert.equal(fs.existsSync(path.join(root, '.lola-apk-build.lock')), false);
   });
 });
+
+test('SIGKILL retains a fail-closed lock until manual owner verification', async () => {
+  await fixture(async ({ root, sdk }) => {
+    const running = start(root, sdk);
+    await until(path.join(root, 'started'));
+    running.child.kill('SIGKILL');
+    const killed = await running.done;
+    assert.equal(killed.signal, 'SIGKILL');
+    assert.equal(fs.existsSync(path.join(root, '.lola-apk-build.lock')), true);
+    const retried = await start(root, sdk).done;
+    assert.notEqual(retried.code, 0);
+    assert.match(retried.stderr, /stale build lock/);
+    assert.equal(fs.existsSync(path.join(root, 'out/lola-aigentic-debug.apk')), false);
+  });
+});
