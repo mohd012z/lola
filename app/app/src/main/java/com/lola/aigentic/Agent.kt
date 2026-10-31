@@ -138,12 +138,12 @@ class ChatAgent(
         // work/folder document yields potentially confidential *content*.
         // Never include those observations in a remote summarization prompt
         // unless the user explicitly approved this individual request.
-        val readLocalFile = planned.take(6).any {
-            it.tool == "read_work_file" || it.tool == "read_folder_file"
-        }
-        var answer = if (provider != null && readLocalFile && !allowFileContentEgress) {
-            "[Local-only observations — document contents NOT sent to the AI provider. " +
-                "To request cloud analysis, approve sharing file excerpts for that message.]\n" +
+        val eligibleForCloud = ChatHistoryPrivacy.maySummarizeRemotely(
+            planned.take(6).map { it.tool }, allowFileContentEgress)
+        var answer = if (provider != null && !eligibleForCloud) {
+            "[Local-only observations — Work names, filenames, session details and " +
+                "document contents NOT sent to the AI provider. " +
+                "To request cloud analysis, approve sharing local observations for that message.]\n" +
                 observations.joinToString("\n")
         } else if (provider != null) {
             try {
