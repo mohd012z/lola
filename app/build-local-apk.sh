@@ -9,6 +9,26 @@ info() { printf 'LOLA BUILD: %s\n' "$*"; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+# Atomic directory lock works on phone shells without flock. Never steal a
+# stale lock: the owner must be confirmed stopped before manual removal.
+LOCK_DIR="$ROOT/.lola-apk-build.lock"
+if ! mkdir -- "$LOCK_DIR" 2>/dev/null; then
+  die "Another build is running or a stale build lock exists: $LOCK_DIR"
+fi
+STAGE_APK=""
+STAGE_SUM=""
+PUBLISH_STARTED=0
+published=0
+cleanup_build() {
+  if [[ -n "$STAGE_APK" ]]; then rm -f -- "$STAGE_APK"; fi
+  if [[ -n "$STAGE_SUM" ]]; then rm -f -- "$STAGE_SUM"; fi
+  if (( PUBLISH_STARTED && ! published )); then rm -f -- "$OUT" "$CHECKSUM"; fi
+  rmdir -- "$LOCK_DIR" 2>/dev/null || true
+}
+trap cleanup_build EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # A failed rebuild must not leave an older APK at the canonical output path.
 # Preserve prior artifacts under archive, never describe them as this build.
 OUT_DIR="$ROOT/out"
@@ -70,18 +90,13 @@ info "Checking debug APK signature and zip alignment..."
 command -v sha256sum >/dev/null 2>&1 || die "sha256sum required for the checksum verification gate."
 STAGE_APK="$(mktemp "$OUT_DIR/.lola-aigentic-debug.apk.XXXXXX")"
 STAGE_SUM="$(mktemp "$OUT_DIR/.lola-aigentic-debug.sha256.XXXXXX")"
-published=0
-cleanup_staging() {
-  rm -f -- "$STAGE_APK" "$STAGE_SUM"
-  if (( published == 0 )); then rm -f -- "$OUT" "$CHECKSUM"; fi
-}
-trap cleanup_staging EXIT
 cp "$APK" "$STAGE_APK"
 [[ -s "$STAGE_APK" ]] || die "Unable to stage verified APK."
 digest="$(sha256sum "$STAGE_APK")"
 digest="${digest%% *}"
 [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]] || die "Invalid SHA-256 result."
 printf '%s  %s\n' "$digest" "$(basename "$OUT")" > "$STAGE_SUM"
+PUBLISH_STARTED=1
 mv -- "$STAGE_APK" "$OUT"
 mv -- "$STAGE_SUM" "$CHECKSUM"
 (cd "$OUT_DIR" && sha256sum -c "$(basename "$CHECKSUM")") || die "APK checksum verification failed."
