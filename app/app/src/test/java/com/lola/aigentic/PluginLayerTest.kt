@@ -450,4 +450,25 @@ class PluginLayerTest {
         assertEquals("q\\\"q", J.esc("q\"q"))   // q"q   -> q\"q
         assertEquals("x\\ty", J.esc("x\ty"))    // x<TAB>y -> x\ty
     }
+
+    @Test
+    fun `cloud history filters local-only replies and legacy unconsented file output`() {
+        val sentinel = "PRIVATE_LOCAL_CONTENT_5327"
+        val raw = listOf(
+            ChatMessage("system", "trusted policy"),
+            ChatMessage("user", "ordinary user question"),
+            ChatMessage("assistant", "regular remote assistant answer"),
+            ChatMessage("assistant_local", "device observation $sentinel"),
+            ChatMessage("tool", "private tool observation $sentinel"),
+            ChatMessage("assistant", "(L0:local) $sentinel"),
+            ChatMessage("assistant", "[L0 · no provider enabled] offline tool status"),
+            ChatMessage("assistant",
+                "(L7:cloud) [Local-only observations — document contents NOT sent to the AI provider.] $sentinel")
+        )
+        val wire = ChatClient().wireMessages(raw)
+        assertEquals(3, wire.size)
+        assertEquals(listOf("system", "user", "assistant"), wire.map { it.role })
+        assertTrue(wire.any { it.content == "regular remote assistant answer" })
+        assertFalse(wire.any { it.content.contains(sentinel) })
+    }
 }
