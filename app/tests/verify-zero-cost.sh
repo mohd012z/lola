@@ -35,9 +35,9 @@ if command -v node >/dev/null 2>&1; then
     gate "Mock Android build script" PASS "7 of 7 controlled tests"
   else gate "Mock Android build script" FAIL "Node tests failed"; cat "$work/node.log"; fi
   if node --test tests/build-concurrency.test.js > "$work/concurrency.log" 2>&1 &&
-     grep -Eq '^# pass 3$' "$work/concurrency.log" &&
+     grep -Eq '^# pass 4$' "$work/concurrency.log" &&
      grep -Eq '^# fail 0$' "$work/concurrency.log"; then
-    gate "Concurrent build lock regression" PASS "3 of 3 controlled tests"
+    gate "Concurrent build lock regression" PASS "4 of 4 controlled tests"
   else
     gate "Concurrent build lock regression" FAIL "Concurrency regression failed"
     cat "$work/concurrency.log" 2>/dev/null || true
