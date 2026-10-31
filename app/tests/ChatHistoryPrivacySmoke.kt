@@ -36,6 +36,26 @@ fun main() {
         CloudCase("assistant_local", "local document" + secret, true, null),
         CloudCase("tool", "local plan", true, null)
     )
+    val secretFilename = "CONFIDENTIAL_AIRCRAFT_MANUAL_993"
+    var localContextReadCount = 0
+    val contextSupplier = { localContextReadCount++; "Work files: $secretFilename" }
+    val denied = ChatHistoryPrivacy.agentPlanningContext(contextSupplier, true, false)
+    check(!denied.contains(secretFilename) && localContextReadCount == 0)
+    println("PASS planning context withheld from unconsented provider")
+    val approved = ChatHistoryPrivacy.agentPlanningContext(contextSupplier, true, true)
+    check(approved.contains(secretFilename) && localContextReadCount == 1)
+    println("PASS approved planning context visible for this request")
+    check(ChatHistoryPrivacy.agentPlanningContext(contextSupplier, false, false).contains(secretFilename))
+    println("PASS offline planning retains local context")
+    check(!ChatHistoryPrivacy.maySummarizeRemotely(listOf("list_works"), false))
+    println("PASS unconsented Work listing blocked from cloud summary")
+    check(!ChatHistoryPrivacy.maySummarizeRemotely(listOf("status", "list_sessions"), false))
+    println("PASS unconsented session inventory blocked from cloud summary")
+    check(!ChatHistoryPrivacy.maySummarizeRemotely(listOf("status"), false))
+    println("PASS local status/provider/session metadata withheld without consent")
+    check(ChatHistoryPrivacy.maySummarizeRemotely(listOf("read_work_file"), true))
+    println("PASS explicitly consented document summary permitted")
+
     migration.forEachIndexed { index, case ->
         val actual = ChatHistoryPrivacy.cloudRole(case.role, case.text, case.consent)
         check(actual == case.expected) {
