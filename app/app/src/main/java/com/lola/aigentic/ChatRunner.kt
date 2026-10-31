@@ -131,16 +131,14 @@ class ChatRunner(
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
-                    val res = agentFactory().run(msg, workContext(), provider, allowFileContentEgress)
-                    val accessedLocalContent = res.plan.any {
-                        it.tool == "read_work_file" || it.tool == "read_folder_file"
-                    }
-                    // File-sharing approval is scoped to this request only.
-                    // Even a consented model summary can reproduce sensitive
-                    // excerpts; it must not be silently replayed next turn.
-                    if (provider != null && !accessedLocalContent) {
-                        replyRole = "assistant_cloud"
-                    }
+                    val planningContext = ChatHistoryPrivacy.agentPlanningContext(
+                        workContext, provider != null, allowFileContentEgress)
+                    val res = agentFactory().run(
+                        msg, planningContext, provider, allowFileContentEgress)
+                    // Every agent response derives from local-tool observations.
+                    // Even if cloud summarization was explicitly approved ONCE,
+                    // its returned summary must not enter later cloud history.
+                    replyRole = "assistant_local"
                     res.plan.forEach { s ->
                         sessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }
