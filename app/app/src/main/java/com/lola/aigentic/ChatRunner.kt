@@ -77,7 +77,8 @@ class ChatRunner(
         selectedSession: String? = activeSession,
         newWorkId: String? = newSessionWorkId(),
         allowFileContentEgress: Boolean = false,
-        allowLegacyHistoryEgress: Boolean = false
+        allowLegacyHistoryEgress: Boolean = false,
+        expectedProvider: Provider? = null
     ) {
         val msg = text.trim()
         if (msg.isEmpty()) return
@@ -107,7 +108,12 @@ class ChatRunner(
             lastError = null
             lastChat = System.currentTimeMillis()
             val sid = ensureSessionForRequest(selectedSession, newWorkId)
-            val provider = resolveProviderForSession(sid)
+            val resolvedProvider = resolveProviderForSession(sid)
+            // A native egress confirmation binds to the entire provider
+            // configuration, not merely its ID. A changed URL, key or model
+            // must fail closed before any network request is attempted.
+            val provider = if (expectedProvider == null ||
+                resolvedProvider == expectedProvider) resolvedProvider else null
             val history = sessions.load(sid).takeLast(31)
             // Offline user prompts were previously indistinguishable from
             // cloud-approved history and could be replayed after enabling
