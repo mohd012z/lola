@@ -5,6 +5,7 @@ fun main() {
     val secret = "PRIVATE_SOURCE_8471"
     val cases = listOf(
         Triple("assistant_local", "device observation $secret", false),
+        Triple("user_local", "private offline user prompt $secret", false),
         Triple("tool", "tool observation $secret", false),
         Triple("agent", "agent observation $secret", false),
         Triple("assistant", "(L0:local) $secret", false),
