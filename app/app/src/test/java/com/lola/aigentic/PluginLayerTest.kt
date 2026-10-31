@@ -457,6 +457,7 @@ class PluginLayerTest {
         val raw = listOf(
             ChatMessage("system", "trusted policy"),
             ChatMessage("user", "ordinary user question"),
+            ChatMessage("user_local", "offline-origin sensitive question $sentinel"),
             ChatMessage("assistant", "regular remote assistant answer"),
             ChatMessage("assistant_local", "device observation $sentinel"),
             ChatMessage("tool", "private tool observation $sentinel"),
