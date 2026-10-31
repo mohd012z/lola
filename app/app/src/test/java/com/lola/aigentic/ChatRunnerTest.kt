@@ -58,7 +58,7 @@ class ChatRunnerTest {
         assertEquals(2, log.size)
         assertEquals("user_local", log[0].role)
         assertEquals("hello", log[0].content)
-        assertEquals("assistant", log[1].role)
+        assertEquals("assistant_local", log[1].role)
         assertTrue(log[1].content.contains("L0"))
         assertTrue(log[1].content.contains("no provider enabled", true))
         assertNull(client.lastMessages) // no network call made
@@ -387,7 +387,7 @@ class ChatRunnerTest {
         assertEquals(1, maxRunning.get())
         val log = sessions.load(sid)
         assertEquals(4, log.size)
-        assertEquals(listOf("user", "assistant", "user", "assistant"), log.map { it.role })
+        assertEquals(listOf("user_cloud", "assistant_cloud", "user_cloud", "assistant_cloud"), log.map { it.role })
     }
 
 
@@ -503,7 +503,7 @@ class ChatRunnerTest {
         val log = sessions.load(runner.activeSession!!)
         assertEquals(2, log.size)
         assertEquals("user_local", log.first().role)
-        assertEquals("assistant", log.last().role)
+        assertEquals("assistant_local", log.last().role)
         assertEquals("reply observer failed", runner.lastError)
         assertFalse(runner.busy)
         assertFalse(ChatRunner.isAnyRequestRunning())
@@ -803,5 +803,63 @@ class ChatRunnerTest {
         assertTrue("prior offline prompt is retained locally", sessions.load(sid).any {
             it.role == "user_local" && it.content == privateOfflinePrompt
         })
+    }
+
+    @Test
+    fun `legacy transcript is denied by default allowed once then denied again`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("cloud", "cloud", true))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val sid = sessions.create("legacy", null)
+        val privateLegacy = "PRIVATE_OFFLINE_LEGACY_9382"
+        val knownPrivateAgent = "PRIVATE_LOCAL_FILE_5529"
+        sessions.append(sid, ChatMessage("user", privateLegacy))
+        sessions.append(sid, ChatMessage("assistant", "harmless legacy reply"))
+        sessions.append(sid, ChatMessage("assistant",
+            "(L7:cloud) [Local-only observations — document contents NOT sent to the AI provider.] $knownPrivateAgent"))
+        val client = CapturingClient("remote answer")
+        val runner = makeRunner(dir, store, sessions, client)
+        runner.activeSession = sid
+
+        runner.run("fresh prompt", false)
+        val firstWire = ChatClient().wireMessages(client.lastMessages!!)
+        assertFalse(firstWire.any { it.content.contains(privateLegacy) })
+        assertFalse(firstWire.any { it.content.contains(knownPrivateAgent) })
+        assertEquals("user_cloud", sessions.load(sid).takeLast(2).first().role)
+        assertEquals("assistant_cloud", sessions.load(sid).last().role)
+
+        runner.run("consent only this turn", false, allowLegacyHistoryEgress = true)
+        val consentedWire = ChatClient().wireMessages(client.lastMessages!!)
+        assertTrue(consentedWire.any { it.role == "user" && it.content == privateLegacy })
+        assertTrue(consentedWire.any { it.role == "assistant" && it.content == "harmless legacy reply" })
+        assertFalse("known local-only data must stay local even with legacy permission",
+            consentedWire.any { it.content.contains(knownPrivateAgent) })
+
+        runner.run("ordinary request after consent expires", false)
+        val thirdWire = ChatClient().wireMessages(client.lastMessages!!)
+        assertFalse("legacy consent must not persist across turns",
+            thirdWire.any { it.content.contains(privateLegacy) })
+        assertTrue(thirdWire.any { it.role == "user" && it.content == "consent only this turn" })
+        assertTrue(thirdWire.any { it.role == "assistant" && it.content == "remote answer" })
+        assertTrue(thirdWire.any { it.role == "user" && it.content == "ordinary request after consent expires" })
+    }
+
+    @Test
+    fun `legacy history consent never overrides bound disabled provider`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("enabled", "enabled", true))
+        store.save(prov("disabled", "disabled", false))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val sid = sessions.create("legacy bound", null)
+        sessions.append(sid, ChatMessage("user", "LEGACY_CONFIDENTIAL_9012"))
+        sessions.bindProvider(sid, "disabled")
+        val client = CapturingClient()
+        val runner = makeRunner(dir, store, sessions, client)
+        runner.activeSession = sid
+        runner.run("try sharing", false, allowLegacyHistoryEgress = true)
+        assertNull("disabled bound provider must not be bypassed", client.lastMessages)
+        assertEquals("user_local", sessions.load(sid).takeLast(2).first().role)
     }
 }
