@@ -1319,12 +1319,13 @@ class MainActivity : AppCompatActivity() {
         fun sendChatWithLegacyHistoryConsent(text: String, useAgent: Boolean,
             allowFileContentEgress: Boolean, allowLegacyHistoryEgress: Boolean) {
             if (!allowLegacyHistoryEgress) {
-                runChat(text, useAgent, useAgent && allowFileContentEgress)
+                runChat(text, useAgent) // no file egress without native permission
                 return
             }
             // WebView booleans are NOT consent. Native confirmation is mandatory,
             // and binds approval to the session selected when it was requested.
             val selectedSessionId = activeSession
+            val selectedWorkId = activeWork
             val selectedProviderSnapshot = ProviderRoutingPolicy.resolve(providerStore.list(),
                 selectedSessionId?.let { chatSessions.get(it)?.providerId })?.copy()
             if (selectedProviderSnapshot == null) return
@@ -1349,6 +1350,7 @@ class MainActivity : AppCompatActivity() {
                         val currentProviderSnapshot = ProviderRoutingPolicy.resolve(providerStore.list(),
                             selectedSessionId?.let { chatSessions.get(it)?.providerId })?.copy()
                         if (activeSession != selectedSessionId ||
+                            (useAgent && allowFileContentEgress && activeWork != selectedWorkId) ||
                             currentProviderSnapshot != selectedProviderSnapshot) {
                             toast("Chat or provider changed. Review sharing permission again.")
                         } else {
