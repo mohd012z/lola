@@ -182,21 +182,6 @@ class ProviderStore(private val dir: File) {
 
 data class ChatMessage(val role: String, val content: String)
 
-/** Fail closed on older logs whose locally generated replies predate role tagging.
- * New locally observed data is stored as assistant_local and never transmitted.
- * Legacy "assistant" entries are conservatively screened for known offline
- * and explicit no-consent markers before forming a provider request.
- */
-internal object ChatHistoryPrivacy {
-    fun maySend(message: ChatMessage): Boolean {
-        if (message.role == "user") return true
-        if (message.role != "assistant") return false
-        val content = message.content.trimStart()
-        return !content.startsWith("(L0:local)") &&
-            !content.startsWith("[L0 · no provider enabled]") &&
-            !content.contains("[Local-only observations")
-    }
-}
 
 open class ChatClient {
     class ChatError(msg: String) : Exception(msg)
@@ -261,7 +246,7 @@ open class ChatClient {
         // records and local-only agent/tool audit entries.
         val system = messages.firstOrNull()?.takeIf { it.role == "system" }
         val context = messages.drop(if (system == null) 0 else 1)
-            .filter(ChatHistoryPrivacy::maySend)
+            .filter { ChatHistoryPrivacy.maySend(it.role, it.content) }
         return if (system == null) context.takeLast(32)
             else listOf(system) + context.takeLast(31)
     }
