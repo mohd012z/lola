@@ -315,6 +315,7 @@ class ChatOverlayService : Service() {
                             log.takeLast(14).forEach { m ->
                                 val who = when (m.role) {
                                     "user" -> "You"
+                                    "user_local" -> "You·local-only"
                                     "assistant" -> "LOLA"
                                     "assistant_local" -> "LOLA·local-only"
                                     "agent" -> "LOLA·agent"
