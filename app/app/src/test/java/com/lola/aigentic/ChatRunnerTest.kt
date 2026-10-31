@@ -212,6 +212,93 @@ class ChatRunnerTest {
 
 
 
+
+    @Test
+    fun \`cross surface session mutation is rejected during admitted requests\`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("p1", "one", enabled = true))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val sid = sessions.create("Original", null)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                entered.countDown()
+                check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                return "ok"
+            }
+        }
+        val runner = ChatRunner(store, sessions, client,
+            { ChatAgent(client, tools()) }, { "tpl" }, { "" }, { "" })
+        runner.activeSession = sid
+        val worker = Thread { runner.run("message", false) }
+        worker.start()
+        try {
+            assertTrue("request must reach provider", entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            var mutated = false
+            val allowed = ChatRunner.mutateIfIdle(false) {
+                mutated = true
+                sessions.rename(sid, "Raced")
+                true
+            }
+            assertFalse(allowed)
+            assertFalse(mutated)
+            assertEquals("Original", sessions.get(sid)?.title)
+        } finally {
+            release.countDown()
+            worker.join(5000)
+        }
+        assertFalse(worker.isAlive)
+        assertTrue(ChatRunner.mutateIfIdle(false) {
+            sessions.rename(sid, "Updated")
+            true
+        })
+        assertEquals("Updated", sessions.get(sid)?.title)
+    }
+
+    @Test
+    fun \`mutation completes before a concurrently admitted request begins\`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val sid = sessions.create("Original", null)
+        val mutationEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseMutation = java.util.concurrent.CountDownLatch(1)
+        val mutation = Thread {
+            ChatRunner.mutateIfIdle(Unit) {
+                mutationEntered.countDown()
+                check(releaseMutation.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                sessions.rename(sid, "Updated")
+            }
+        }
+        val client = CapturingClient()
+        val runner = makeRunner(dir, store, sessions, client).apply { activeSession = sid }
+        val worker = Thread { runner.run("message", false) }
+        mutation.start()
+        try {
+            assertTrue(mutationEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            worker.start()
+            val deadline = System.nanoTime() +
+                java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (worker.state != Thread.State.BLOCKED &&
+                System.nanoTime() < deadline) Thread.yield()
+            assertEquals("request must wait for the atomic mutation",
+                Thread.State.BLOCKED, worker.state)
+            assertFalse(runner.busy)
+            assertEquals("Original", sessions.get(sid)?.title)
+        } finally {
+            releaseMutation.countDown()
+            mutation.join(5000)
+            if (worker.state != Thread.State.NEW) worker.join(5000)
+        }
+        assertFalse(mutation.isAlive)
+        assertFalse(worker.isAlive)
+        assertEquals("Updated", sessions.get(sid)?.title)
+        assertEquals(2, sessions.load(sid).size)
+        assertFalse(ChatRunner.isAnyRequestRunning())
+    }
+
     @Test
     fun `two surface runners serialize a shared conversation`() {
         val dir = tmp()
