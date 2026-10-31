@@ -26,7 +26,7 @@ class ActionsRunnerQuarantineTests(unittest.TestCase):
     def test_code_doctor_requires_explicit_manual_dispatch(self) -> None:
         self.assertEqual(
             trigger_block("code-doctor.yml").strip(),
-            "  workflow_dispatch:",
+            "workflow_dispatch:",
         )
 
     def test_code_doctor_has_no_automatic_runner_events(self) -> None:
