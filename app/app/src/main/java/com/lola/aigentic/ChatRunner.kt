@@ -30,8 +30,23 @@ class ChatRunner(
         // Count admitted requests, including those waiting for processRunLock.
         // A lock-only check misses the interval between admission and lock().
         private val admittedRequests = java.util.concurrent.atomic.AtomicInteger(0)
+        // Atomicity boundary shared by all surfaces: a session mutation must
+        // finish before a new run is admitted, or wait until every run ends.
+        private val admissionGuard = Any()
+
         /** Session-changing UI actions must not mutate a log in use by any surface. */
         fun isAnyRequestRunning(): Boolean = admittedRequests.get() > 0
+
+        /**
+         * Execute a session mutation iff no request has been admitted.
+         * Checking isAnyRequestRunning() separately is insufficient: a new
+         * overlay/assistant request can be admitted between check and mutation.
+         * Keep the action short; it runs while holding the admission monitor.
+         */
+        fun <T> mutateIfIdle(fallback: T, action: () -> T): T =
+            synchronized(admissionGuard) {
+                if (admittedRequests.get() > 0) fallback else action()
+            }
 
     }
 
@@ -59,11 +74,13 @@ class ChatRunner(
         if (msg.isEmpty()) return
         // Snapshot the selected session at admission. A later UI/overlay
         // selection change must not redirect this queued request's history.
-        val requestedSession = synchronized(runLock) {
-            if (busy) return
-            busy = true
-            admittedRequests.incrementAndGet()
-            activeSession
+        val requestedSession = synchronized(admissionGuard) {
+            synchronized(runLock) {
+                if (busy) return
+                busy = true
+                admittedRequests.incrementAndGet()
+                activeSession
+            }
         }
         // Acquire interruptibly: cancellation while queued must not leave the
         // runner permanently busy or its process admission count inflated.
