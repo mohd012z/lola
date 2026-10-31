@@ -56,6 +56,54 @@ class AgentTest {
     }
 
     @Test
+    fun `Work filenames and session inventory are not sent for summarization without consent`() {
+        val sentinel = "PRIVATE_WORK_METADATA_724"
+        val stub = StubClient(
+            """[{"tool":"list_works","args":{},"rationale":"enumerate Work"}]""")
+        val privateTools = AgentTools(
+            models = { "model" },
+            works = { "E1 observed: $sentinel" },
+            sessions = { "private session" },
+            status = { "status" },
+            readFile = { "file" },
+            listFolder = { "folder" },
+            readFolderFile = { _, _ -> "file" }
+        )
+        val local = ChatAgent(stub, privateTools).run(
+            "list works", "work metadata withheld", prov(), false)
+        assertTrue(local.answer.contains(sentinel))
+        assertTrue(local.answer.contains("NOT sent to the AI provider"))
+        assertTrue(stub.lastMessages!!.first().content.contains("planning head"))
+        assertFalse(stub.lastMessages!!.any { it.content.contains(sentinel) })
+
+        val approved = ChatAgent(stub, privateTools).run(
+            "list works", "approved Work metadata", prov(), true)
+        assertEquals("ok answer", approved.answer)
+        assertTrue(stub.lastMessages!!.first().content.contains(sentinel))
+    }
+
+    @Test
+    fun `status tool metadata also stays local without cloud permission`() {
+        val secret = "PRIVATE_SESSION_AND_PROVIDER_763"
+        val stub = StubClient(
+            """[{"tool":"status","args":{},"rationale":"inspect"}]""")
+        val localTools = AgentTools(
+            models = { "model" }, works = { "works" }, sessions = { "sessions" },
+            status = { "E1 observed: $secret" },
+            readFile = { "file" }, listFolder = { "folder" },
+            readFolderFile = { _, _ -> "file" }
+        )
+        val answer = ChatAgent(stub, localTools).run(
+            "status", "no sensitive identifiers", prov(), false)
+        assertTrue(answer.answer.contains(secret))
+        assertTrue(answer.answer.contains("NOT sent to the AI provider"))
+        assertFalse("status observations must not reach cloud", stub.lastMessages!!.any {
+            it.content.contains(secret)
+        })
+        assertTrue(stub.lastMessages!!.first().content.contains("planning head"))
+    }
+
+    @Test
     fun `explicit per-request consent permits document observation summarization`() {
         val stub = StubClient(
             """[{"tool":"read_work_file","args":{"file_id":"f1"},"rationale":"read"}]""")
