@@ -316,8 +316,10 @@ class ChatOverlayService : Service() {
                                 val who = when (m.role) {
                                     "user" -> "You"
                                     "user_local" -> "You·local-only"
+                                    "user_cloud" -> "You"
                                     "assistant" -> "LOLA"
                                     "assistant_local" -> "LOLA·local-only"
+                                    "assistant_cloud" -> "LOLA"
                                     "agent" -> "LOLA·agent"
                                     else -> "step"
                                 }
