@@ -93,9 +93,11 @@ class ChatRunner(
         try {
             processRunLock.lockInterruptibly()
         } catch (_: InterruptedException) {
-            synchronized(runLock) {
-                busy = false
-                admittedRequests.decrementAndGet()
+            synchronized(admissionGuard) {
+                synchronized(runLock) {
+                    busy = false
+                    admittedRequests.decrementAndGet()
+                }
             }
             Thread.currentThread().interrupt()
             lastError = "request cancelled while waiting"
@@ -158,11 +160,16 @@ class ChatRunner(
         } finally {
             // Clear the admission count before releasing the process lock;
             // the next queued request remains counted throughout handoff.
-            synchronized(runLock) {
-                busy = false
-                admittedRequests.decrementAndGet()
+            // Publish idle only after releasing execution ownership. The
+            // admission monitor makes this transition atomic with UI mutations
+            // and with admission from another runner surface.
+            synchronized(admissionGuard) {
+                processRunLock.unlock()
+                synchronized(runLock) {
+                    busy = false
+                    admittedRequests.decrementAndGet()
+                }
             }
-            processRunLock.unlock()
         }
     }
 
