@@ -30,7 +30,7 @@ if command -v kotlinc >/dev/null 2>&1 && command -v java >/dev/null 2>&1; then
 else gate "Cloud-history JVM policy" BLOCKED "Requires kotlinc and java"; fi
 if command -v node >/dev/null 2>&1; then
   if node --test tests/build-local-apk.test.js > "$work/node.log" 2>&1 &&
-     grep -Eq '^# pass 10
+     grep -Eq '^# pass 10$' "$work/node.log" &&
      grep -Eq '^# fail 0$' "$work/node.log"; then
     gate "Mock Android build script" PASS "10 of 10 controlled tests"
   else gate "Mock Android build script" FAIL "Node tests failed"; cat "$work/node.log"; fi
