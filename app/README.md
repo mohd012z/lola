@@ -66,7 +66,7 @@ Do not assume that a workflow badge or PR source commit represents a verified AP
 You can build this Aigentic APK without GitHub Actions runner minutes using an
 Android SDK toolchain. This may be on a computer **or directly on an Android
 phone** using a compatible mobile IDE. The toolchain needs JDK 17+, platform
-**34**, and build-tools **34.0.0** for the full verification script. The command uses Gradle dependencies and may need internet on first
+**34**, and an installed build-tools **34.0.0 or newer** pair containing `apksigner` and `zipalign` for the full verification script. The command uses Gradle dependencies and may need internet on first
 run; it does not call the OpenAI API or consume GitHub Actions minutes.
 
 ```bash
@@ -75,7 +75,7 @@ export ANDROID_HOME="$HOME/Android/Sdk"  # replace with your SDK location
 bash build-local-apk.sh
 ```
 
-The script runs `:app:testDebugUnitTest`, `:app:assembleDebug`, verifies the
+The script runs `:app:testDebugUnitTest`, **`:app:lintDebug`**, and `:app:assembleDebug`, verifies the
 debug APK's cryptographic signature with `apksigner`, checks its zip alignment,
 and copies it to:
 
