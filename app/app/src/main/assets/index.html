@@ -698,8 +698,8 @@ function renderMsgs(j){
   const msgs=j.messages||[];
   $('empty').classList.toggle('on',msgs.length===0);
   msgs.forEach(m=>{
-    const d=document.createElement('div');d.className='m '+(m.role==='assistant_local'?'assistant':(m.role==='user_local'?'user':(m.role||'assistant')));
-    if((m.role==='user'||m.role==='user_local')){
+    const d=document.createElement('div');d.className='m '+(m.role==='assistant_local'?'assistant':((m.role==='user_local'||m.role==='user_cloud')?'user':(m.role==='assistant_cloud'?'assistant':(m.role||'assistant'))));
+    if((m.role==='user'||m.role==='user_local'||m.role==='user_cloud')){
       const bub=document.createElement('div');bub.className='bub';bub.textContent=m.content;
       d.appendChild(bub);
     }else{
@@ -716,8 +716,8 @@ function renderMsgs(j){
   /* mini mirror */
   const mm=$('miniMsgs');mm.innerHTML='';
   msgs.slice(-12).forEach(m=>{
-    const d=document.createElement('div');d.className='m '+(m.role==='assistant_local'?'assistant':(m.role==='user_local'?'user':(m.role||'assistant')));
-    if((m.role==='user'||m.role==='user_local')){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
+    const d=document.createElement('div');d.className='m '+(m.role==='assistant_local'?'assistant':((m.role==='user_local'||m.role==='user_cloud')?'user':(m.role==='assistant_cloud'?'assistant':(m.role||'assistant'))));
+    if((m.role==='user'||m.role==='user_local'||m.role==='user_cloud')){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
     else{const x=document.createElement('div');x.className='txt';x.textContent=(m.role==='tool'?'· ':'')+m.content;d.appendChild(x)}
     mm.appendChild(d);
   });
@@ -1176,8 +1176,8 @@ function pollAssistant(){
   const root=$('assMsgs');root.innerHTML='';
   if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Uses the provider bound above (or the active one).<br>Its history is independent of your main chats.</div>'}
   msgs.forEach(m=>{
-    const d=document.createElement('div');d.className='m '+((m.role==='user'||m.role==='user_local')?'user':'assistant');
-    if((m.role==='user'||m.role==='user_local')){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
+    const d=document.createElement('div');d.className='m '+((m.role==='user'||m.role==='user_local'||m.role==='user_cloud')?'user':'assistant');
+    if((m.role==='user'||m.role==='user_local'||m.role==='user_cloud')){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
     else{const x=document.createElement('div');x.className='txt';x.textContent=m.content;d.appendChild(x)}
     root.appendChild(d);
   });
