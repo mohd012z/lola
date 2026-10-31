@@ -726,4 +726,53 @@ class ChatRunnerTest {
         val red = store.get("g1")!!.redacted()
         assertEquals("github", red["format"])
     }
+
+    @Test
+    fun `unconsented local file observations never enter subsequent cloud chat history`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("cloud", "cloud", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val sentinel = "PRIVATE_WORK_DOCUMENT_SENTINEL_8471"
+        val captured = mutableListOf<List<ChatMessage>>()
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                val wire = wireMessages(messages)
+                captured.add(wire)
+                if (wire.firstOrNull()?.content?.contains("planning head of LOLA") == true) {
+                    return """[{"tool":"read_work_file","args":{"file_id":"doc1"},"rationale":"inspect content"}]"""
+                }
+                return "remote response"
+            }
+        }
+        val tools = AgentTools(
+            models = { "models" }, works = { "works" }, sessions = { "sessions" },
+            status = { "status" }, readFile = { sentinel }, listFolder = { "folder" },
+            readFolderFile = { _, _ -> sentinel }
+        )
+        val runner = ChatRunner(store, sessions, client,
+            agentFactory = { ChatAgent(client, tools) }, template = { "trusted system" },
+            workContext = { "document names only" }, statusLine = { "" })
+
+        runner.run("read doc1", useAgent = true, allowFileContentEgress = false)
+        val sid = runner.activeSession!!
+        val stored = sessions.load(sid)
+        assertEquals("assistant_local", stored.last().role)
+        assertTrue(stored.last().content.contains(sentinel))
+        assertEquals(1, captured.size)
+        assertFalse(captured[0].any { it.content.contains(sentinel) })
+
+        // Also guard messages written by older versions before explicit role tagging.
+        sessions.append(sid, ChatMessage("assistant",
+            "(L7:cloud) [Local-only observations — document contents NOT sent to the AI provider.] $sentinel"))
+        runner.run("follow-up question", useAgent = false)
+        assertEquals(2, captured.size)
+        val sent = captured.last()
+        assertTrue(sent.any { it.role == "user" && it.content == "follow-up question" })
+        assertFalse("local document content reached a cloud request", sent.any {
+            it.content.contains(sentinel) || it.role == "assistant_local"
+        })
+        assertTrue("the user should retain a local record",
+            sessions.load(sid).any { it.role == "assistant_local" && it.content.contains(sentinel) })
+    }
 }
