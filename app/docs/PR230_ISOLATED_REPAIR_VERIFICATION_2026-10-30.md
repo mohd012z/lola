@@ -45,3 +45,19 @@
 4. Keep PR #230 **DRAFT** and issue #231 **OPEN** until executable build evidence exists.
 
 **Release verdict: HOLD.** Preserve existing features; repair incrementally rather than recoding the app.
+
+## Update: 2026-10-31 — session admission and dispatch integrity
+
+**Confirmed code defects addressed (isolated repair branch only):**
+
+1. MainActivity session mutations formerly used a non-atomic \`isAnyRequestRunning()\` check before file writes or selection changes. Added a shared \`ChatRunner.mutateIfIdle(default, action)\` monitor; the run admission path uses the same monitor. Converted nine WebView session entry points, including work chat creation, assistant binding/clear, new/open/rename/delete/clear and per-chat provider binding.
+2. MainActivity previously created missing chat sessions *before* entering ChatRunner's process execution lock. It now captures selected session and work at dispatch, passes both into ChatRunner, and lets ChatRunner create missing sessions under its serialized run lock; new session retains the selected workspace.
+3. Overlay send previously relied on \`runner.activeSession\` from a later worker thread. It now captures that session in the UI dispatch callback, passes it to the runner, and avoids poll-driven session switching while send is queued.
+4. The two newly added cross-surface concurrency JUnit regression method names had accidental backslash-prefixed Kotlin backticks, which would fail compilation. Corrected test sources and added dispatch-time session/work snapshot tests.
+
+**Verification executed:**
+- Source-backed GitHub inspection: 19/19 invariant checks passed for runner admission, nine guarded mutations, dispatch snapshots and corrected test names.
+- Standalone \`kotlinc\`/JVM concurrency harness: 5/5 PASS, covering idle mutation, refusal during an admitted run, queued counts, serialized handoff, and an 8-thread / 8,000-iteration admission/mutation stress test. This harness duplicates the small admission algorithm, not the entire production ChatRunner class; it cannot certify Android compilation.
+- GitHub status checked: PR #230 still open/draft/unmerged; issue #231 still open. No workflow was rerun, no paid runner/API usage enabled.
+
+**Outstanding / release HOLD:** Full repository JUnit/Gradle, Android APK assembly and device installation remain UNVERIFIED. MainActivity's active-work content and tool-context access should later receive an immutable per-request snapshot. Persisted sessions use files, not transactions; request cancellation remains limited. A reviewer should selectively integrate repair commits only after obtaining real Android build and UI regression evidence.
