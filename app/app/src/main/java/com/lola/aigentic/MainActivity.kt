@@ -1361,7 +1361,32 @@ class MainActivity : AppCompatActivity() {
         /** Explicit permission applies to this single agent request only. */
         @android.webkit.JavascriptInterface
         fun sendChatWithFileConsent(text: String, useAgent: Boolean, allowFileContentEgress: Boolean) {
-            runChat(text, useAgent, useAgent && allowFileContentEgress)
+            if (!useAgent || !allowFileContentEgress) {
+                runChat(text, useAgent)
+                return
+            }
+            val selectedSessionId = activeSession
+            val selectedWorkId = activeWork
+            // A JavaScript boolean is not proof of user permission.
+            ui {
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Share Work file excerpts once?")
+                    .setMessage("This agent request may send locally stored Work document " +
+                        "excerpts to your enabled AI provider. This approval applies only " +
+                        "to this request; later chats do not inherit it.")
+                    .setNegativeButton("Keep local", null)
+                    .setPositiveButton("Share once") { _, _ ->
+                        if (activeSession != selectedSessionId || activeWork != selectedWorkId) {
+                            toast("Chat or Work changed. Review permission again.")
+                        } else {
+                            runChat(text, true, true)
+                            if (::webView.isInitialized) webView.evaluateJavascript(
+                                "document.getElementById('chatInput').value='';" +
+                                    "document.getElementById('chatInput').style.height='auto';tickImport();",
+                                null)
+                        }
+                    }.show()
+            }
         }
 
         @android.webkit.JavascriptInterface
