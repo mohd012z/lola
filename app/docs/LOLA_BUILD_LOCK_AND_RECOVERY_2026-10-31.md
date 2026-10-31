@@ -13,7 +13,7 @@ bash tests/verify-zero-cost.sh release-verification.md
 bash build-local-apk.sh
 ```
 
-The local no-cost verifier executes 7 mocked build cases, 4 concurrency and termination cases, 9 consent-source checks, and conditional Kotlin/privacy checks where the tools are available. Its return values are 0 when the selected gates all pass, 1 for any failure, and 2 when any gate is blocked (including absence of SDK 34 or requested Android build). Do not turn blocked into pass.
+The local no-cost verifier executes 9 mocked build cases, 4 concurrency and termination cases, 9 consent-source checks, and conditional Kotlin/privacy checks where the tools are available. Its return values are 0 when the selected gates all pass, 1 for any failure, and 2 when any gate is blocked (including absence of SDK 34 or requested Android build). Do not turn blocked into pass.
 
 ## Serialization and cancellation
 
