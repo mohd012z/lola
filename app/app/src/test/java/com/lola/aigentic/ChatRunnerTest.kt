@@ -862,4 +862,29 @@ class ChatRunnerTest {
         assertNull("disabled bound provider must not be bypassed", client.lastMessages)
         assertEquals("user_local", sessions.load(sid).takeLast(2).first().role)
     }
+
+    @Test
+    fun `provider change after native approval fails closed before network dispatch`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "providers"))
+        store.save(prov("cloud", "original", true))
+        val approved = store.get("cloud")!!.copy()
+        val sessions = ChatSessions(File(dir, "sessions"))
+        val client = CapturingClient("remote answer")
+        val runner = makeRunner(dir, store, sessions, client)
+        store.save(approved.copy(baseUrl = "https://changed-endpoint.example/v1"))
+        val sensitive = "PRIVATE_NATIVE_CONSENT_1187"
+        runner.run(sensitive, false, expectedProvider = approved)
+        assertNull("changed endpoint must not receive the approved prompt", client.lastMessages)
+        val sid = runner.activeSession!!
+        assertEquals("user_local", sessions.load(sid).first().role)
+        assertEquals("assistant_local", sessions.load(sid).last().role)
+
+        // After a fresh approval for the restored configuration, traffic is permitted.
+        store.save(approved)
+        runner.run("newly approved prompt", false, expectedProvider = approved)
+        assertEquals("cloud", client.lastProvider?.id)
+        assertTrue(client.lastMessages!!.any { it.content == "newly approved prompt" })
+        assertFalse(client.lastMessages!!.any { it.content.contains(sensitive) })
+    }
 }
