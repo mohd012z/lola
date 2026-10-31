@@ -204,6 +204,9 @@ class MainActivity : AppCompatActivity() {
         activeModelId = ModelStore.loadActiveModelId(modelsDir)?.takeIf { modelStore.get(it) != null }
         providerStore = ProviderStore(File(filesDir, "providers"))
         worksStore = WorksStore(File(filesDir, "works"))
+        // Cleanup only old abandoned .part and orphan .name import artifacts.
+        // Keep recent in-progress streams and every committed Work file intact.
+        runCatching { worksStore.recoverInterruptedImports() }
         chatSessions = ChatSessions(File(filesDir, "chat"))
         activeSession = chatSessions.list().firstOrNull()?.id
         prefs = loadPrefs()
