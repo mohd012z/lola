@@ -1380,22 +1380,26 @@ class MainActivity : AppCompatActivity() {
             root.listFiles()?.filter { it.isFile && it.name.matches(Regex("[0-9a-f]{64}\\.txt")) }
                 ?.take(100)?.forEach { file ->
                     inspected++
-                    if (file.length() > 2_000_000) return@forEach
-                    val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
-                    val lines = text.lines()
-                    val source = lines.firstOrNull()?.removePrefix("SOURCE: ") ?: ""
-                    var page = 0
-                    for (line in lines) {
-                        if (line.startsWith("PAGE ")) {
-                            page = line.removePrefix("PAGE ").toIntOrNull() ?: page
-                        }
-                        val normalized = line.lowercase(java.util.Locale.ROOT)
-                        if (words.all { normalized.contains(it) }) {
-                            matches.put(JSONObject()
-                                .put("source", source)
-                                .put("page", page)
-                                .put("excerpt", line.take(280)))
-                            if (matches.length() >= 30) break
+                    // Stream large manuals rather than excluding files over 2 MB.
+                    // Bound scanned lines and results to avoid unbounded work.
+                    runCatching {
+                        file.bufferedReader().use { reader ->
+                            val source = reader.readLine()?.removePrefix("SOURCE: ") ?: ""
+                            var page = 0
+                            var linesRead = 0
+                            while (linesRead++ < 250_000 && matches.length() < 30) {
+                                val line = reader.readLine() ?: break
+                                if (line.startsWith("PAGE ")) {
+                                    page = line.removePrefix("PAGE ").toIntOrNull() ?: page
+                                }
+                                val normalized = line.lowercase(java.util.Locale.ROOT)
+                                if (words.all { normalized.contains(it) }) {
+                                    matches.put(JSONObject()
+                                        .put("source", source)
+                                        .put("page", page)
+                                        .put("excerpt", line.take(280)))
+                                }
+                            }
                         }
                     }
                     if (matches.length() >= 30) return@forEach
