@@ -23,6 +23,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Work Manager and OCR JS regression tests
+        run: node --test app/tests/work-manager-regression.test.js
       - name: Install Android SDK platform + build tools
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
