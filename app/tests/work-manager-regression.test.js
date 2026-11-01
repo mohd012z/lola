@@ -68,3 +68,11 @@ test('resume OCR requires a current Work folder and valid SAF permission', () =>
   assert.match(activity, /if \(folderOcrRunning\.get\(\)\)/);
   assert.match(html, /Lola\.resumeFolderOcr\(f\.folder_id\)/);
 });
+
+test('OCR resume bridge passes the Android Activity as SAF Context', () => {
+  const start = activity.indexOf('fun resumeFolderOcr(folderId: String)');
+  assert.ok(start >= 0);
+  const body = activity.slice(start, activity.indexOf('fun folderOcrStatusJson()', start));
+  assert.match(body, /DocumentFile\.fromTreeUri\(this@MainActivity, uri\)/);
+  assert.doesNotMatch(body, /DocumentFile\.fromTreeUri\(this, uri\)/);
+});
