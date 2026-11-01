@@ -93,3 +93,9 @@ test('PDF OCR persists every page and resumes from completed page files', () => 
   assert.match(activity, /if \(!saved\.isFile\) error\("Missing OCR page "/);
   assert.doesNotMatch(activity, /minOf\(pageCount, 20\)/);
 });
+
+test('large OCR documents are streamed rather than skipped by size', () => {
+  assert.match(activity, /file\.bufferedReader\(\)\.use/);
+  assert.match(activity, /linesRead\+\+ < 250_000/);
+  assert.doesNotMatch(activity, /file\.length\(\) > 2_000_000/);
+});
