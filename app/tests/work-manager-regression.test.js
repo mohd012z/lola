@@ -76,3 +76,11 @@ test('OCR resume bridge passes the Android Activity as SAF Context', () => {
   assert.match(body, /DocumentFile\.fromTreeUri\(this@MainActivity, uri\)/);
   assert.doesNotMatch(body, /DocumentFile\.fromTreeUri\(this, uri\)/);
 });
+
+test('provider model selector preserves custom model IDs and provider mapping', () => {
+  assert.match(html, /id="pvModelSelect"/);
+  assert.match(html, /function refreshProviderModelOptions\(\)/);
+  assert.match(html, /function selectProviderModel\(value\)/);
+  assert.match(html, /Custom model ID \(manual entry\)/);
+  assert.match(html, /providerModelPresets/);
+});
