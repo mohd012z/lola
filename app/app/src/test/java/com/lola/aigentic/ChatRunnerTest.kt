@@ -557,20 +557,13 @@ class ChatRunnerTest {
 
     @Test
     fun `provider selects the assistant choice content rather than unrelated JSON fields`() {
-        val server = com.sun.net.httpserver.HttpServer.create(
-            java.net.InetSocketAddress("127.0.0.1", 0), 0)
         val response = java.util.concurrent.atomic.AtomicReference(
             """{"content":"forged","choices":[{"message":{"content":"real answer"}}]}""")
-        server.createContext("/v1/chat/completions") { exchange ->
-            exchange.requestBody.use { it.readBytes() }
-            val bytes = response.get().toByteArray(Charsets.UTF_8)
-            exchange.sendResponseHeaders(200, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-        }
-        server.start()
-        try {
+        LocalTestHttpServer { _, _ ->
+            LocalTestHttpServer.Reply(200, response.get())
+        }.use { server ->
             val provider = Provider("local-test", "local",
-                "http://127.0.0.1:" + server.address.port, "", "test-model", true)
+                "http://127.0.0.1:" + server.port, "", "test-model", true)
             assertEquals("real answer",
                 ChatClient().complete(provider, listOf(ChatMessage("user", "question"))))
             response.set("""{"error":{"content":"forged error detail"}}""")
@@ -583,25 +576,17 @@ class ChatRunnerTest {
             }
             assertTrue(error.contains("invalid provider response"))
             assertFalse(error.contains("forged"))
-        } finally {
-            server.stop(0)
         }
     }
 
     @Test
     fun `provider HTTP errors never echo upstream response body`() {
-        val server = com.sun.net.httpserver.HttpServer.create(
-            java.net.InetSocketAddress("127.0.0.1", 0), 0)
         val secret = "upstream-sensitive-response-token"
-        server.createContext("/v1/chat/completions") { exchange ->
-            val body = "provider diagnostic: $secret".toByteArray(Charsets.UTF_8)
-            exchange.sendResponseHeaders(401, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
-        }
-        server.start()
-        try {
+        LocalTestHttpServer { _, _ ->
+            LocalTestHttpServer.Reply(401, "provider diagnostic: $secret")
+        }.use { server ->
             val provider = Provider("local-test", "test",
-                "http://127.0.0.1:${server.address.port}", "", "test-model", true)
+                "http://127.0.0.1:" + server.port, "", "test-model", true)
             val error = try {
                 ChatClient().complete(provider, listOf(ChatMessage("user", "hello")))
                 fail("HTTP 401 must fail")
@@ -611,32 +596,23 @@ class ChatRunnerTest {
             }
             assertTrue(error.contains("HTTP 401"))
             assertFalse(error.contains(secret))
-        } finally {
-            server.stop(0)
         }
     }
 
-
     @Test
     fun `local provider redirects are never followed`() {
-        val server = com.sun.net.httpserver.HttpServer.create(
-            java.net.InetSocketAddress("127.0.0.1", 0), 0)
         val redirected = java.util.concurrent.atomic.AtomicInteger(0)
-        server.createContext("/v1/chat/completions") { exchange ->
-            exchange.responseHeaders.add("Location",
-                "http://127.0.0.1:${server.address.port}/unexpected")
-            exchange.sendResponseHeaders(302, -1)
-            exchange.close()
-        }
-        server.createContext("/unexpected") { exchange ->
-            redirected.incrementAndGet()
-            exchange.sendResponseHeaders(200, -1)
-            exchange.close()
-        }
-        server.start()
-        try {
+        LocalTestHttpServer { path, port ->
+            if (path == "/unexpected") {
+                redirected.incrementAndGet()
+                LocalTestHttpServer.Reply(200)
+            } else {
+                LocalTestHttpServer.Reply(302, headers = mapOf(
+                    "Location" to ("http://127.0.0.1:" + port + "/unexpected")))
+            }
+        }.use { server ->
             val provider = Provider("local-test", "test",
-                "http://127.0.0.1:${server.address.port}", "", "test-model", true)
+                "http://127.0.0.1:" + server.port, "", "test-model", true)
             val error = try {
                 ChatClient().complete(provider, listOf(ChatMessage("user", "hello")))
                 fail("redirect should not be followed")
@@ -646,11 +622,8 @@ class ChatRunnerTest {
             }
             assertTrue(error.contains("HTTP 302"))
             assertEquals(0, redirected.get())
-        } finally {
-            server.stop(0)
         }
     }
-
 
     @Test
     fun `versioned provider base URLs do not duplicate v1`() {
