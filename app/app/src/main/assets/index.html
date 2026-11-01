@@ -317,6 +317,7 @@ body.in-work #workManagerOpen{display:inline-flex}
     </div>
     <div class="card">
       <h3>🤗 Recommended GGUF — download from HuggingFace</h3>
+      <div class="sub">🔑 <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Create Hugging Face token</a> · Create a fine-grained read token, then open Plugins → HuggingFace preset and save it. Never share your token in chat.</div>
       <div class="sub" id="hfHint">Curated small models (Q4_K_M) that fit on a phone. Connect a HuggingFace provider first (Plugins → 🤗 HuggingFace preset, paste your <code>hf_…</code> token) — downloads use that token, so gated repos work too. The imported model is set as <b>active</b>; run it with an Ollama/llama.cpp provider for real chat.</div>
       <div class="row" style="justify-content:space-between">
         <span class="sub" id="hfStatus">idle</span>
@@ -531,6 +532,8 @@ function refreshHf(){
     ?'✅ HuggingFace token connected — downloads are authenticated (gated repos included). '
     :'⚠ No HuggingFace provider/token yet — open <b>Plugins</b> → 🤗 HuggingFace preset, paste your <code>hf_…</code> token, Save. Then come back to download. ')
     +'Models are Q4_K_M, phone-sized, and set as <b>active</b> on import. Run them via an Ollama/llama.cpp provider for real chat.';
+  const tokenLink='<a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Get Hugging Face token</a>';
+  $('hfHint').insertAdjacentHTML('beforeend','<div style="margin-top:8px">🔑 '+tokenLink+' · Use a fine-grained read token. Keep it private.</div>');
   (j.models||[]).forEach(m=>{
     const d=document.createElement('div');d.className='model'+(hfIsImported(m.id)?' on':'');
     d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(m.name)+(hfIsImported(m.id)?' <span class="ok">● imported</span>':'')+'</b><span class="sz sub">'+fmtBytes(m.approx_bytes)+'</span></div>'
