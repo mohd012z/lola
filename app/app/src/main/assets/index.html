@@ -254,6 +254,10 @@ body.in-work #workManagerOpen{display:inline-flex}
       </div>
       <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
     </div>
+    <div class="card">
+      <div class="row"><input id="workOcrQuery" placeholder="Search OCR text in active Work" aria-label="Search offline OCR" style="flex:1;min-width:120px"><button class="btn tiny" onclick="searchLocalWorkOcr()">Search</button></div>
+      <pre id="workOcrMatches" style="white-space:pre-wrap;max-height:220px;overflow:auto" aria-live="polite">Offline OCR search is local to this device.</pre>
+    </div>
     <div id="folderOcrProgress" class="card sub" aria-live="polite">Folder OCR: idle</div>
     <div id="ocrResult" class="card sub" style="white-space:pre-wrap;max-height:180px;overflow:auto" aria-live="polite">Offline PDF OCR: select a PDF, then tap View OCR after processing. Page 1 only.</div>
     <div id="workList"></div>
@@ -870,6 +874,18 @@ function showOfflineOcr(){
     $('ocrResult').textContent=(r.busy?'Scanning… ':'Page '+r.page+' OCR result:\\n')+r.text;
     if(r.busy){setTimeout(()=>{if($('workCol').classList.contains('on'))showOfflineOcr()},850)}
   }catch(e){$('ocrResult').textContent='OCR status unavailable: '+e.message}
+}
+function searchLocalWorkOcr(){
+  const q=$('workOcrQuery').value.trim();
+  if(!q){$('workOcrMatches').textContent='Enter a search term.';return}
+  try{
+    const data=JSON.parse(Lola.searchWorkOcr(q));
+    if(data.error){$('workOcrMatches').textContent=data.error;return}
+    const matches=data.matches||[];
+    $('workOcrMatches').textContent=matches.length
+      ? matches.map(m=>'Source: '+m.source+' | Page '+m.page+'\\n'+m.excerpt).join('\\n\\n')
+      : 'No matching OCR text in this Work ('+data.inspected+' cached PDFs checked).';
+  }catch(e){$('workOcrMatches').textContent='Local search failed: '+e.message}
 }
 function refreshFolderOcrStatus(){
   try {
