@@ -593,7 +593,7 @@ class MainActivity : AppCompatActivity() {
                     val key = java.security.MessageDigest.getInstance("SHA-256")
                         .digest((pdf.uri.toString() + ":" + pdf.length() + ":" + pdf.lastModified()).toByteArray())
                         .joinToString("") { "%02x".format(it) }
-                    val output = File(cache, "$" + "{key}.txt")
+                    val output = File(cache, key + ".txt")
                     if (!output.isFile) {
                         try {
                             val fd = contentResolver.openFileDescriptor(pdf.uri, "r")
@@ -605,13 +605,13 @@ class MainActivity : AppCompatActivity() {
                             val text = buildString {
                                 append("SOURCE: ").append(pdf.uri).append('\n')
                                 for (page in 1..pages) {
-                                    append("\\nPAGE ").append(page).append("\\n")
+                                    append("\nPAGE ").append(page).append("\n")
                                     append(OfflinePdfOcr.scan(this@MainActivity, pdf.uri, page))
                                     append('\n')
                                 }
-                                if (pageCount > pages) append("TRUNCATED: remaining pages not scanned\\n")
+                                if (pageCount > pages) append("TRUNCATED: remaining pages not scanned\n")
                             }
-                            val tmp = File(cache, "$" + "{key}.part")
+                            val tmp = File(cache, key + ".part")
                             tmp.writeText(text)
                             if (!tmp.renameTo(output)) {
                                 tmp.delete()
@@ -623,11 +623,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     folderOcrCompleted = index + 1
                     if (!folderOcrStatus.startsWith("OCR error")) {
-                        folderOcrStatus = "Processed $" + "{folderOcrCompleted}/$" + "{folderOcrTotal} PDF files"
+                        folderOcrStatus = "Processed " + folderOcrCompleted + "/" + folderOcrTotal + " PDF files"
                     }
                 }
                 if (pdfs.isEmpty()) folderOcrStatus = "No PDFs found in bounded folder scan"
-                else if (!folderOcrStatus.startsWith("OCR error")) folderOcrStatus = "Complete: $" + "{folderOcrCompleted} PDFs (up to 20 pages each)"
+                else if (!folderOcrStatus.startsWith("OCR error")) folderOcrStatus = "Complete: " + folderOcrCompleted + " PDFs (up to 20 pages each)"
             } catch (e: Exception) {
                 folderOcrStatus = "Failed: " + (e.message ?: "folder inaccessible")
             } finally {
