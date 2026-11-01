@@ -354,9 +354,12 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div id="provForm" style="display:none">
         <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
         <input id="pvBase" class="search" placeholder="base URL, e.g. http://192.168.1.50:8080/v1" style="margin-top:7px">
-        <input id="pvModel" class="search" placeholder="model (from that server's /v1/models)" style="margin-top:7px">
+        <select id="pvModelSelect" class="search" style="margin-top:7px" aria-label="Choose provider model" onchange="selectProviderModel(this.value)">
+          <option value="">Select a model or choose Custom…</option>
+        </select>
+        <input id="pvModel" class="search" placeholder="Model ID (editable for custom models)" style="margin-top:7px">
         <input id="pvKey" class="search" type="password" placeholder="API key (optional; GitHub: Copilot access token; HuggingFace: your hf_… token)" style="margin-top:7px">
-        <input id="pvFormat" class="search" style="margin-top:7px" list="fmtList" value="openai">
+        <input id="pvFormat" class="search" style="margin-top:7px" list="fmtList" value="openai" oninput="refreshProviderModelOptions()">
         <datalist id="fmtList"><option value="openai"><option value="github"><option value="huggingface"></datalist>
         <div class="sub" style="margin-top:4px">format: <code>openai</code> = /v1/chat/completions (OpenAI, Ollama, llama.cpp) · <code>github</code> = /chat/completions (GitHub Copilot API) · <code>huggingface</code> = Inference Providers (paste your <code>hf_…</code> token in the key field)</div>
         <div class="row"><button id="pvSaveBtn" class="btn primary" onclick="saveProvider()">Save provider</button><button class="btn ghost" onclick="cancelProviderEdit()">Cancel</button><label style="display:flex;gap:6px;align-items:center;font-size:.8rem"><input id="pvEnabled" type="checkbox"> enabled (external requests permitted)</label></div>
@@ -1017,6 +1020,34 @@ function toggleProvForm(){
     clearProviderForm();$('provForm').style.display='block';
   }else cancelProviderEdit();
 }
+const providerModelPresets={
+  huggingface:['meta-llama/Llama-3.1-8B-Instruct','Qwen/Qwen2.5-7B-Instruct','mistralai/Mistral-7B-Instruct-v0.3'],
+  openai:['gpt-4o-mini','gpt-4o','gpt-4.1-mini'],
+  github:['gpt-4o','gpt-4.1'],
+  groq:['llama-3.3-70b-versatile'],
+  local:['llama3.2','qwen2.5-coder']
+};
+function providerModelGroup(){
+  const format=$('pvFormat').value.trim().toLowerCase();
+  const base=$('pvBase').value.toLowerCase();
+  if(format==='huggingface')return 'huggingface';
+  if(format==='github')return 'github';
+  if(base.includes('groq.com'))return 'groq';
+  if(base.includes('localhost')||base.includes('127.0.0.1')||base.includes('11434'))return 'local';
+  return 'openai';
+}
+function refreshProviderModelOptions(){
+  const sel=$('pvModelSelect'),current=$('pvModel').value.trim();
+  const group=providerModelGroup();
+  sel.replaceChildren();
+  const add=(value,label)=>{const option=document.createElement('option');option.value=value;option.textContent=label;sel.appendChild(option)};
+  add('','Custom model ID (manual entry)');
+  for(const model of providerModelPresets[group]||[])add(model,model);
+  sel.value=(providerModelPresets[group]||[]).includes(current)?current:'';
+}
+function selectProviderModel(value){
+  if(value)$('pvModel').value=value;
+}
 function editProvider(id){
   let data;
   try{data=JSON.parse(Lola.providersJson())}catch(e){alert('Cannot load provider: '+e.message);return}
@@ -1027,6 +1058,7 @@ function editProvider(id){
   $('pvBase').value=p.base_url||'';
   $('pvModel').value=p.model||'';
   $('pvFormat').value=p.format||'openai';
+  refreshProviderModelOptions();
   $('pvEnabled').checked=!!p.enabled;
   $('pvKey').value=''; // Never copy the redacted key into an editable field.
   $('pvKey').placeholder='Leave blank to KEEP the existing API key';
@@ -1049,6 +1081,7 @@ function presetProv(kind){
   // Cloud providers are configured first; enabling them requires an
   // additional explicit action to avoid surprise metered API calls.
   $('pvEnabled').checked=false;
+  refreshProviderModelOptions();
 }
 function saveProvider(){
   const name=$('pvName').value.trim()||'provider';
