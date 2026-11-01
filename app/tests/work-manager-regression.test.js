@@ -50,3 +50,13 @@ test('partial OCR failures cannot be reported as complete success', () => {
   assert.match(activity, /File\(cache, key \+ "\.part"\)\.delete\(\)/);
   assert.match(activity, /" failed \(up to 20 pages each\)"/);
 });
+
+test('local OCR search is work-scoped, bounded and returns page references', () => {
+  assert.match(activity, /fun searchWorkOcr\(query: String\)/);
+  assert.match(activity, /File\(filesDir, "work-ocr\/" \+ wid\)/);
+  assert.match(activity, /\.take\(100\)\?\.forEach/);
+  assert.match(activity, /\.put\("page", page\)/);
+  assert.match(activity, /\.put\("local_only", true\)/);
+  assert.match(html, /id="workOcrQuery"/);
+  assert.match(html, /Lola\.searchWorkOcr\(q\)/);
+});
