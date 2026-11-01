@@ -1350,6 +1350,46 @@ class MainActivity : AppCompatActivity() {
             .put("next_step", "Use an explicitly enabled compatible AI provider for generative chat; expand optional on-device OCR/search independently of GGUF")
             .toString()
 
+        /** Local-only lexical search over completed OCR cache files.
+         *  Does not invoke providers, upload document text, or read partial files.
+         */
+        @android.webkit.JavascriptInterface
+        fun searchWorkOcr(query: String): String {
+            val wid = activeWork ?: return JSONObject().put("error", "No active Work").toString()
+            val words = query.lowercase(java.util.Locale.ROOT)
+                .split(Regex("[^\\p{L}\\p{N}]+"))
+                .filter { it.length >= 2 }.distinct().take(8)
+            if (words.isEmpty()) return JSONObject().put("error", "Enter a search term").toString()
+            val root = File(filesDir, "work-ocr/" + wid)
+            val matches = JSONArray()
+            var inspected = 0
+            root.listFiles()?.filter { it.isFile && it.name.matches(Regex("[0-9a-f]{64}\\.txt")) }
+                ?.take(100)?.forEach { file ->
+                    inspected++
+                    if (file.length() > 2_000_000) return@forEach
+                    val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
+                    val lines = text.lines()
+                    val source = lines.firstOrNull()?.removePrefix("SOURCE: ") ?: ""
+                    var page = 0
+                    for (line in lines) {
+                        if (line.startsWith("PAGE ")) {
+                            page = line.removePrefix("PAGE ").toIntOrNull() ?: page
+                        }
+                        val normalized = line.lowercase(java.util.Locale.ROOT)
+                        if (words.all { normalized.contains(it) }) {
+                            matches.put(JSONObject()
+                                .put("source", source)
+                                .put("page", page)
+                                .put("excerpt", line.take(280)))
+                            if (matches.length() >= 30) break
+                        }
+                    }
+                    if (matches.length() >= 30) return@forEach
+                }
+            return JSONObject().put("matches", matches).put("inspected", inspected)
+                .put("local_only", true).toString()
+        }
+
         @android.webkit.JavascriptInterface
         fun folderOcrStatusJson(): String = JSONObject()
             .put("running", folderOcrRunning.get())
