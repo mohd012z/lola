@@ -60,3 +60,11 @@ test('local OCR search is work-scoped, bounded and returns page references', () 
   assert.match(html, /id="workOcrQuery"/);
   assert.match(html, /Lola\.searchWorkOcr\(q\)/);
 });
+
+test('resume OCR requires a current Work folder and valid SAF permission', () => {
+  assert.match(activity, /fun resumeFolderOcr\(folderId: String\)/);
+  assert.match(activity, /worksStore\.folders\(wid\)\.firstOrNull/);
+  assert.match(activity, /Folder access expired; reselect the folder/);
+  assert.match(activity, /if \(folderOcrRunning\.get\(\)\)/);
+  assert.match(html, /Lola\.resumeFolderOcr\(f\.folder_id\)/);
+});
