@@ -43,3 +43,10 @@ test('Work manager exposes progress without claiming OCR is complete before proc
   assert.match(html, /Lola\.folderOcrStatusJson\(\)/);
   assert.match(activity, /folderOcrRunning\.set\(false\)/);
 });
+
+test('partial OCR failures cannot be reported as complete success', () => {
+  assert.match(activity, /var failedPdfs = 0/);
+  assert.match(activity, /failedPdfs\+\+/);
+  assert.match(activity, /File\(cache, key \+ "\.part"\)\.delete\(\)/);
+  assert.match(activity, /" failed \(up to 20 pages each\)"/);
+});
