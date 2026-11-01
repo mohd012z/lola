@@ -30,7 +30,7 @@ test('folder import launches bounded offline OCR after deduplication', () => {
   assert.match(activity, /worksStore\.addFolder\(workId, name, uri\.toString\(\)\)\s*startFolderOcr\(workId, uri\)/);
   assert.match(activity, /pdfs\.size < 100/);
   assert.match(activity, /visited < 1000/);
-  assert.match(activity, /minOf\(pageCount, 20\)/);
+  assert.match(activity, /for \(page in 1\.\.pageCount\)/);
 });
 test('OCR results use per-file content metadata keys and atomic commit', () => {
   assert.match(activity, /MessageDigest\.getInstance\("SHA-256"\)/);
@@ -48,7 +48,7 @@ test('partial OCR failures cannot be reported as complete success', () => {
   assert.match(activity, /var failedPdfs = 0/);
   assert.match(activity, /failedPdfs\+\+/);
   assert.match(activity, /File\(cache, key \+ "\.part"\)\.delete\(\)/);
-  assert.match(activity, /" failed \(up to 20 pages each\)"/);
+  assert.match(activity, /failed \(all PDF pages attempted\)/);
 });
 
 test('local OCR search is work-scoped, bounded and returns page references', () => {
@@ -98,4 +98,15 @@ test('large OCR documents are streamed rather than skipped by size', () => {
   assert.match(activity, /file\.bufferedReader\(\)\.use/);
   assert.match(activity, /linesRead\+\+ < 250_000/);
   assert.doesNotMatch(activity, /file\.length\(\) > 2_000_000/);
+});
+
+test('OCR writer uses valid Kotlin newline char literals (not escaped backslashes)', () => {
+  const start = activity.indexOf('val tmp = File(cache, key + ".part")');
+  const end = activity.indexOf('if (!tmp.renameTo(output))', start);
+  assert.ok(start >= 0 && end > start, 'OCR writer must exist');
+  const writer = activity.slice(start, end);
+  const illegal = String.fromCharCode(39, 92, 92, 110, 39);
+  const valid = String.fromCharCode(39, 92, 110, 39);
+  assert.ok(!writer.includes(illegal), 'invalid Kotlin character literal');
+  assert.equal(writer.split(valid).length - 1, 3, 'all three OCR line separators must be valid');
 });
