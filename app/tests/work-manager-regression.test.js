@@ -22,7 +22,7 @@ test('folder reference removal does not delete underlying device files', () => {
   assert.match(html, /Files on your device will NOT be deleted/);
 });
 test('folder scan is not falsely advertised as OCR', () => {
-  assert.match(html, /OCR not yet available/);
+  assert.match(html, /Offline folder inventory \(filenames only; no OCR\)/);
   assert.match(activity, /ocr_status", "not_available_in_android"/);
 });
 
