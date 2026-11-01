@@ -589,6 +589,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 folderOcrTotal = pdfs.size
                 val cache = File(filesDir, "work-ocr/" + workId).apply { mkdirs() }
+                var failedPdfs = 0
                 pdfs.forEachIndexed { index, pdf ->
                     val key = java.security.MessageDigest.getInstance("SHA-256")
                         .digest((pdf.uri.toString() + ":" + pdf.length() + ":" + pdf.lastModified()).toByteArray())
@@ -618,6 +619,8 @@ class MainActivity : AppCompatActivity() {
                                 error("Unable to commit OCR result")
                             }
                         } catch (e: Exception) {
+                            File(cache, key + ".part").delete()
+                            failedPdfs++
                             folderOcrStatus = "OCR error: " + (pdf.name ?: "PDF") + " — " + (e.message ?: "unknown")
                         }
                     }
@@ -627,7 +630,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (pdfs.isEmpty()) folderOcrStatus = "No PDFs found in bounded folder scan"
-                else if (!folderOcrStatus.startsWith("OCR error")) folderOcrStatus = "Complete: " + folderOcrCompleted + " PDFs (up to 20 pages each)"
+                else folderOcrStatus = "Finished: " + (folderOcrCompleted - failedPdfs) + "/" + folderOcrTotal + " cached; " + failedPdfs + " failed (up to 20 pages each)"
             } catch (e: Exception) {
                 folderOcrStatus = "Failed: " + (e.message ?: "folder inaccessible")
             } finally {
