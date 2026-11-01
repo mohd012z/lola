@@ -141,7 +141,7 @@ internal object ChatCompletionJson {
             }
             throw IllegalArgumentException("unterminated JSON string")
         }
-        private fun numberValue(): String {
+        private fun numberValue(): java.math.BigDecimal {
             val start = i
             if (s[i] == '-') i++
             require(i < s.length) { "invalid JSON number" }
@@ -164,7 +164,7 @@ internal object ChatCompletionJson {
                 while (i < s.length && s[i] in '0'..'9') i++
                 require(i > digits) { "invalid JSON exponent" }
             }
-            return s.substring(start, i)
+            return java.math.BigDecimal(s.substring(start, i))
         }
     }
 }

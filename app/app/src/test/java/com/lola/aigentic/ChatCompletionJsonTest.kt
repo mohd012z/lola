@@ -57,4 +57,11 @@ class ChatCompletionJsonTest {
         val body = """{"choices":[{"message":{"content":"first"}},{"message":{"content":"second"}}]}"""
         assertEquals("first", ChatCompletionJson.extract(body))
     }
+
+    @Test
+    fun `JSON numeric tokens remain numbers, not strings`() {
+        val parsed = ChatCompletionJson.parseValue("""{"numeric":42,"text":"42"}""") as Map<*, *>
+        assertTrue(parsed["numeric"] is Number)
+        assertEquals("42", parsed["text"])
+    }
 }
