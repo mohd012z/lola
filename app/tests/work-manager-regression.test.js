@@ -84,3 +84,12 @@ test('provider model selector preserves custom model IDs and provider mapping', 
   assert.match(html, /Custom model ID \(manual entry\)/);
   assert.match(html, /providerModelPresets/);
 });
+
+test('PDF OCR persists every page and resumes from completed page files', () => {
+  assert.match(activity, /for \(page in 1\.\.pageCount\)/);
+  assert.match(activity, /key \+ "\.pages"/);
+  assert.match(activity, /if \(!saved\.isFile\)/);
+  assert.match(activity, /pending\.renameTo\(saved\)/);
+  assert.match(activity, /if \(!saved\.isFile\) error\("Missing OCR page "/);
+  assert.doesNotMatch(activity, /minOf\(pageCount, 20\)/);
+});
