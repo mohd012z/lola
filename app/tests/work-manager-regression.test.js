@@ -25,3 +25,21 @@ test('folder scan is not falsely advertised as OCR', () => {
   assert.match(html, /OCR not yet available/);
   assert.match(activity, /ocr_status", "not_available_in_android"/);
 });
+
+test('folder import launches bounded offline OCR after deduplication', () => {
+  assert.match(activity, /worksStore\.addFolder\(workId, name, uri\.toString\(\)\)\s*startFolderOcr\(workId, uri\)/);
+  assert.match(activity, /pdfs\.size < 100/);
+  assert.match(activity, /visited < 1000/);
+  assert.match(activity, /minOf\(pageCount, 20\)/);
+});
+test('OCR results use per-file content metadata keys and atomic commit', () => {
+  assert.match(activity, /MessageDigest\.getInstance\("SHA-256"\)/);
+  assert.match(activity, /File\(cache, key \+ "\.txt"\)/);
+  assert.match(activity, /File\(cache, key \+ "\.part"\)/);
+  assert.match(activity, /tmp\.renameTo\(output\)/);
+});
+test('Work manager exposes progress without claiming OCR is complete before processing', () => {
+  assert.match(html, /id="folderOcrProgress"/);
+  assert.match(html, /Lola\.folderOcrStatusJson\(\)/);
+  assert.match(activity, /folderOcrRunning\.set\(false\)/);
+});
