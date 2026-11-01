@@ -1399,7 +1399,7 @@ class MainActivity : AppCompatActivity() {
             if (folderOcrRunning.get()) return "Folder OCR already running"
             val uri = Uri.parse(folder.uri)
             val readable = runCatching {
-                DocumentFile.fromTreeUri(this, uri)?.canRead() == true
+                DocumentFile.fromTreeUri(this@MainActivity, uri)?.canRead() == true
             }.getOrDefault(false)
             if (!readable) return "Folder access expired; reselect the folder in Android Files"
             startFolderOcr(wid, uri)
