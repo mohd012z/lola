@@ -35,6 +35,8 @@ if [[ "$APK" == "$ROOT/out/lola-aigentic-debug.apk" ]]; then
   expected="$ROOT/out/lola-aigentic-debug.sha256"
   if [[ ! -s "$expected" ]]; then
     record "BLOCKED" "Published checksum" "No nonempty expected checksum alongside APK"
+  elif ! command -v sha256sum >/dev/null 2>&1; then
+    record "BLOCKED" "Published checksum" "sha256sum unavailable; checksum not checked"
   elif (cd "$ROOT/out" && sha256sum -c "$(basename "$expected")") >/dev/null 2>&1; then
     record "PASS" "Published checksum" "Matches canonical release checksum file"
   else
