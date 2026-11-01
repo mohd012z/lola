@@ -254,6 +254,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       </div>
       <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
     </div>
+    <div id="folderOcrProgress" class="card sub" aria-live="polite">Folder OCR: idle</div>
     <div id="ocrResult" class="card sub" style="white-space:pre-wrap;max-height:180px;overflow:auto" aria-live="polite">Offline PDF OCR: select a PDF, then tap View OCR after processing. Page 1 only.</div>
     <div id="workList"></div>
   </div>
@@ -446,7 +447,7 @@ function seg(v){
   $('topTitleTxt').style.display = 'none';
   if(inWork)refreshWorks();
 }
-function openWorkManager(){seg('work');refreshWorks();$('workCol').classList.add('on');$('workCol').scrollTop=0}
+function openWorkManager(){seg('work');refreshWorks();refreshFolderOcrStatus();$('workCol').classList.add('on');$('workCol').scrollTop=0}
 function closeWorkManager(){$('workCol').classList.remove('on');$('segWork').focus()}
 /* ---------- drawer navigation hub ---------- */
 function navTo(target){
@@ -869,6 +870,18 @@ function showOfflineOcr(){
     $('ocrResult').textContent=(r.busy?'Scanning… ':'Page '+r.page+' OCR result:\\n')+r.text;
     if(r.busy){setTimeout(()=>{if($('workCol').classList.contains('on'))showOfflineOcr()},850)}
   }catch(e){$('ocrResult').textContent='OCR status unavailable: '+e.message}
+}
+function refreshFolderOcrStatus(){
+  try {
+    const state=JSON.parse(Lola.folderOcrStatusJson());
+    $('folderOcrProgress').textContent='Folder OCR: '+state.message+
+      (state.total?' ('+state.completed+'/'+state.total+')':'');
+    if(state.running && $('workCol').classList.contains('on')){
+      setTimeout(refreshFolderOcrStatus,1500);
+    }
+  } catch(e) {
+    $('folderOcrProgress').textContent='Folder OCR status unavailable';
+  }
 }
 function refreshWorks(){
   let j;try{j=JSON.parse(Lola.worksJson())}catch(e){return}
