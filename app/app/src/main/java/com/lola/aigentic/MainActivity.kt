@@ -620,12 +620,12 @@ class MainActivity : AppCompatActivity() {
                             }
                             val tmp = File(cache, key + ".part")
                             tmp.bufferedWriter().use { writer ->
-                                writer.append("SOURCE: ").append(pdf.uri.toString()).append('\\n')
+                                writer.append("SOURCE: ").append(pdf.uri.toString()).append('\n')
                                 for (page in 1..pageCount) {
                                     val saved = File(pageDir, page.toString() + ".txt")
                                     if (!saved.isFile) error("Missing OCR page " + page)
-                                    writer.append("PAGE ").append(page.toString()).append('\\n')
-                                    saved.forEachLine { line -> writer.append(line).append('\\n') }
+                                    writer.append("PAGE ").append(page.toString()).append('\n')
+                                    saved.forEachLine { line -> writer.append(line).append('\n') }
                                 }
                             }
                             if (!tmp.renameTo(output)) {
