@@ -266,6 +266,8 @@ class MainActivity : AppCompatActivity() {
                 setGeolocationEnabled(false)
             }
             addJavascriptInterface(Bridge(), "Lola")
+            // window.prompt() in the Work manager requires a WebChromeClient.
+            webChromeClient = android.webkit.WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -568,6 +570,11 @@ class MainActivity : AppCompatActivity() {
             val root = DocumentFile.fromTreeUri(this, uri)
             if (root == null || !root.canRead()) {
                 toast("Cannot read selected folder. Choose a folder in Android Files and grant access.")
+                return
+            }
+            // A SAF tree URI is the folder identity, not its display name.
+            if (worksStore.folders(workId).any { it.uri == uri.toString() }) {
+                toast("Folder already imported in this Work — no duplicate added")
                 return
             }
             worksStore.addFolder(workId, name, uri.toString())
