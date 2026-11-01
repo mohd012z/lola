@@ -1390,6 +1390,22 @@ class MainActivity : AppCompatActivity() {
                 .put("local_only", true).toString()
         }
 
+        /** Resume a previously imported folder. Completed per-file OCR caches are reused. */
+        @android.webkit.JavascriptInterface
+        fun resumeFolderOcr(folderId: String): String {
+            val wid = activeWork ?: return "No active Work"
+            val folder = worksStore.folders(wid).firstOrNull { it.folderId == folderId }
+                ?: return "Folder reference not found"
+            if (folderOcrRunning.get()) return "Folder OCR already running"
+            val uri = Uri.parse(folder.uri)
+            val readable = runCatching {
+                DocumentFile.fromTreeUri(this, uri)?.canRead() == true
+            }.getOrDefault(false)
+            if (!readable) return "Folder access expired; reselect the folder in Android Files"
+            startFolderOcr(wid, uri)
+            return "OCR scan started; previously completed PDF caches will be reused"
+        }
+
         @android.webkit.JavascriptInterface
         fun folderOcrStatusJson(): String = JSONObject()
             .put("running", folderOcrRunning.get())
