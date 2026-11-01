@@ -602,18 +602,32 @@ class MainActivity : AppCompatActivity() {
                             val pageCount = fd.use {
                                 android.graphics.pdf.PdfRenderer(it).use { renderer -> renderer.pageCount }
                             }
-                            val pages = minOf(pageCount, 20)
-                            val text = buildString {
-                                append("SOURCE: ").append(pdf.uri).append('\n')
-                                for (page in 1..pages) {
-                                    append("\nPAGE ").append(page).append("\n")
-                                    append(OfflinePdfOcr.scan(this@MainActivity, pdf.uri, page))
-                                    append('\n')
+                            // Persist each completed page independently; a restart only
+                            // reprocesses missing pages, never silently skips the tail.
+                            val pageDir = File(cache, key + ".pages").apply { mkdirs() }
+                            for (page in 1..pageCount) {
+                                val saved = File(pageDir, page.toString() + ".txt")
+                                if (!saved.isFile) {
+                                    val result = OfflinePdfOcr.scan(this@MainActivity, pdf.uri, page)
+                                    val pending = File(pageDir, page.toString() + ".part")
+                                    pending.writeText(result)
+                                    if (!pending.renameTo(saved)) {
+                                        pending.delete()
+                                        error("Cannot commit OCR page " + page)
+                                    }
                                 }
-                                if (pageCount > pages) append("TRUNCATED: remaining pages not scanned\n")
+                                folderOcrStatus = "OCR " + (pdf.name ?: "PDF") + " page " + page + "/" + pageCount
                             }
                             val tmp = File(cache, key + ".part")
-                            tmp.writeText(text)
+                            tmp.bufferedWriter().use { writer ->
+                                writer.append("SOURCE: ").append(pdf.uri.toString()).append('\\n')
+                                for (page in 1..pageCount) {
+                                    val saved = File(pageDir, page.toString() + ".txt")
+                                    if (!saved.isFile) error("Missing OCR page " + page)
+                                    writer.append("PAGE ").append(page.toString()).append('\\n')
+                                    saved.forEachLine { line -> writer.append(line).append('\\n') }
+                                }
+                            }
                             if (!tmp.renameTo(output)) {
                                 tmp.delete()
                                 error("Unable to commit OCR result")
@@ -630,7 +644,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (pdfs.isEmpty()) folderOcrStatus = "No PDFs found in bounded folder scan"
-                else folderOcrStatus = "Finished: " + (folderOcrCompleted - failedPdfs) + "/" + folderOcrTotal + " cached; " + failedPdfs + " failed (up to 20 pages each)"
+                else folderOcrStatus = "Finished: " + (folderOcrCompleted - failedPdfs) + "/" + folderOcrTotal + " cached; " + failedPdfs + " failed (all PDF pages attempted)"
             } catch (e: Exception) {
                 folderOcrStatus = "Failed: " + (e.message ?: "folder inaccessible")
             } finally {
