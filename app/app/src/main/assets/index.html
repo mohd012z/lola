@@ -932,6 +932,14 @@ function refreshWorks(){
       const r=document.createElement('div');r.className='wfile';
       r.innerHTML='<span>📁 '+esc(f.name)+' <span class="sub">reference · read on demand</span></span>';
       const acts=document.createElement('span');acts.className='acts';
+      const resume=document.createElement('button');resume.textContent='↻ OCR';resume.title='Resume offline OCR for this folder';resume.className='btn tiny';
+      resume.onclick=()=>{
+        Lola.setActiveWork(w.id);
+        const result=Lola.resumeFolderOcr(f.folder_id);
+        $('folderOcrProgress').textContent=result;
+        refreshFolderOcrStatus();
+      };
+      acts.appendChild(resume);
       const scan=document.createElement('button');scan.textContent='🔎';scan.title='Offline folder inventory (filenames only; no OCR)';
       scan.onclick=()=>{
         Lola.setActiveWork(w.id);
@@ -939,7 +947,7 @@ function refreshWorks(){
         if(result.error){alert('Folder scan: '+result.error);return}
         const box=document.createElement('div');box.className='card';
         const heading=document.createElement('div');heading.className='sub';
-        heading.textContent='Offline inventory: '+result.total+' files. OCR not yet available. '+(result.truncated?'Results limited to 500 files.':'');
+        heading.textContent='Offline inventory: '+result.total+' files. OCR is available separately through ↻ OCR. '+(result.truncated?'Results limited to 500 files.':'');
         const input=document.createElement('input');input.placeholder='Filter filenames / paths';input.style.width='100%';
         const list=document.createElement('div');list.style.cssText='max-height:220px;overflow:auto;white-space:pre-wrap;font-size:.8rem';
         const render=()=>{const q=input.value.toLowerCase();list.textContent=(result.files||[]).filter(x=>x.path.toLowerCase().includes(q)).slice(0,100).map(x=>x.path).join('\\n')||'No matching filenames'};
