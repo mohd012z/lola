@@ -13,7 +13,7 @@ class CodeDoctorShellPathTests(unittest.TestCase):
             root = Path(directory)
             script = root / "app" / "build-local-apk.sh"
             script.parent.mkdir()
-            script.write_text("#!/usr/bin/env bash\\necho ready\\n", encoding="utf-8")
+            script.write_text("#!/usr/bin/env bash\necho ready\n", encoding="utf-8")
             previous = Path.cwd()
             try:
                 os.chdir(root)
@@ -29,7 +29,7 @@ class CodeDoctorShellPathTests(unittest.TestCase):
             root = Path(directory)
             script = root / "app" / "broken.sh"
             script.parent.mkdir()
-            script.write_text("#!/usr/bin/env bash\\nif then\\n", encoding="utf-8")
+            script.write_text("#!/usr/bin/env bash\nif then\n", encoding="utf-8")
             previous = Path.cwd()
             try:
                 os.chdir(root)
