@@ -19,7 +19,7 @@ class CodingBenchmarkTests(unittest.TestCase):
             evaluate(reference,trials=-1)
 
     def test_subprocess_isolation(self):
-        root = str(Path(__file__).resolve().parents[2])
+        root = str(Path(__file__).resolve().parents[1])
         name = __package__ + '.benchmark'
         program = ('import json,sys;sys.path.insert(0,sys.argv[1]);'
                    'from '+name+' import evaluate,reference;'
