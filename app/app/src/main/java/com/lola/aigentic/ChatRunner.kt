@@ -20,7 +20,9 @@ class ChatRunner(
     val template: () -> String,
     val workContext: () -> String,
     val statusLine: () -> String,
-    val onReply: (String) -> Unit = {}
+    val onReply: (String) -> Unit = {},
+    val hybrid: HybridChatAdapter = HybridChatAdapter(client),
+    val hybridSettings: HybridSettingsStore? = null
 ) {
     class ChatError(msg: String) : Exception(msg)
 
@@ -41,6 +43,12 @@ class ChatRunner(
         val msg = text.trim()
         if (msg.isEmpty()) return
         val sid = ensureSession()
+        hybridSettings?.load(sid)?.let { settings ->
+            hybrid.mode = settings.mode
+            hybrid.localOnly = settings.localOnly
+            hybrid.cloudConsent = settings.cloudConsent
+            hybrid.preferLocal = settings.preferLocal
+        }
         busy = true
         lastError = null
         lastChat = System.currentTimeMillis()
@@ -50,10 +58,14 @@ class ChatRunner(
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
             if (useAgent) {
+                val agentDecision = HybridInferencePolicy.choose(
+                    hybrid.mode, hybrid.localOnly, false, provider, hybrid.cloudConsent, hybrid.preferLocal
+                )
+                val agentProvider = if (agentDecision.route == HybridInferencePolicy.Route.CLOUD) provider else null
                 sessions.append(sid, ChatMessage(
-                    "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
+                    "agent", "agent run started (${if (agentProvider == null) "L0 local" else "L7 " + agentProvider.id})"))
                 try {
-                    val res = agentFactory().run(msg, workContext(), provider)
+                    val res = agentFactory().run(msg, workContext(), agentProvider)
                     res.plan.forEach { s ->
                         sessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }
@@ -67,7 +79,7 @@ class ChatRunner(
                     lastError = "agent error: " + e.message
                     reply = "[agent failed] " + e.message
                 }
-            } else if (provider == null) {
+            } else if (provider == null && hybrid.mode == HybridInferencePolicy.Mode.HYBRID && !hybrid.localOnly && hybrid.cloudConsent) {
                 reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no " +
                     "local GGUF inference engine (deferred). Add one in the drawer → Plugins: Ollama " +
                     "(http://<host>:11434/v1), a llama.cpp server (http://<host>:8080/v1), GitHub Copilot " +
@@ -80,7 +92,7 @@ class ChatRunner(
                     add(ChatMessage("user", msg))
                 }
                 try {
-                    reply = client.complete(provider, messages)
+                    reply = hybrid.complete(provider, messages)
                 } catch (e: Exception) {
                     lastError = "provider error: " + e.message
                     reply = "[L7 attempt failed] " + e.message + " — check the provider base URL / key / " +
