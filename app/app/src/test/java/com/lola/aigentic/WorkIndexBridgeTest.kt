@@ -16,6 +16,24 @@ class WorkIndexBridgeTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun closeClearsPreviouslyIndexedSearchResults() {
+        val root = Files.createTempDirectory("work-index-close-clear").toFile()
+        try {
+            val folder = root.resolve("work-a").apply { mkdirs() }
+            folder.resolve("a".repeat(64) + ".txt").writeText("SOURCE: content://a/doc.pdf\nPAGE 1\nPrivate document marker\n")
+            val index = WorkIndexBridge(root)
+            try {
+                assertTrue(index.rebuild("work-a"))
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (index.state("work-a").phase == "INDEXING" && System.nanoTime() < deadline) Thread.sleep(10)
+                assertEquals("READY", index.state("work-a").phase)
+                assertTrue(index.search("work-a", "marker").contains("Private document marker"))
+            } finally { index.close() }
+            assertFalse(index.search("work-a", "marker").contains("Private document marker"))
+            assertFalse(index.rebuild("work-a"))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun invalidWorkIdRejectedAfterClose() {
         val root = Files.createTempDirectory("work-index-invalid").toFile()
         try {
