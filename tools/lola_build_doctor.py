@@ -6,9 +6,9 @@ import re
 from pathlib import Path
 
 RULES = (
-    ("gradle_distribution_http_504", r"(?:Gradle distribution|gradle-8\\.7-bin\\.zip|Provision Gradle 8\\.7)[\\s\\S]{0,1500}(?:HTTP response(?: code)?:? 504|Unexpected HTTP response: 504)", "Gradle distribution endpoint unavailable; inspect cached or runner-installed Gradle before rerunning."),
-    ("gradle_distribution_http_504", r"(?:HTTP response(?: code)?:? 504|Unexpected HTTP response: 504)[\\s\\S]{0,1500}gradle", "Gradle distribution endpoint unavailable; inspect cached or runner-installed Gradle before rerunning."),
-    ("kotlin_compile", r"(?:^|\\n)(?:e: |.*\\berror: .*\\.kt:)", "Inspect Kotlin compiler diagnostics and fix the cited source line."),
+    ("gradle_distribution_http_504", r"(?:Gradle distribution|gradle-8\.7-bin\.zip|Provision Gradle 8\.7)[\s\S]{0,1500}(?:HTTP response(?: code)?:? 504|Unexpected HTTP response: 504)", "Gradle distribution endpoint unavailable; inspect cached or runner-installed Gradle before rerunning."),
+    ("gradle_distribution_http_504", r"(?:HTTP response(?: code)?:? 504|Unexpected HTTP response: 504)[\s\S]{0,1500}gradle", "Gradle distribution endpoint unavailable; inspect cached or runner-installed Gradle before rerunning."),
+    ("kotlin_compile", r"(?:^|\n)(?:e: |.*\berror: .*\.kt:)", "Inspect Kotlin compiler diagnostics and fix the cited source line."),
     ("android_sdk", r"(?:SDK location not found|Failed to find Platform SDK|Failed to install.*android)", "Verify Android SDK and build-tools provisioning."),
     ("tests", r"(?:[1-9][0-9]* failed,|There were failing tests|Execution failed for task .*testDebugUnitTest)", "Inspect individual failing assertions; do not retry deterministic failures."),
     ("apk_verification", r"(?:apksigner.*(?:ERROR|failed)|zipalign.*(?:FAILED|failed)|badging.*(?:failed|not found))", "Inspect APK packaging/signing output."),
