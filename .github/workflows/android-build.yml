@@ -23,6 +23,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Diagnose runner Gradle availability before downloading
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Runner: $(uname -a)"
+          echo "Java: $(java -version 2>&1 | head -1)"
+          echo "PATH gradle: $(command -v gradle || echo unavailable)"
+          if command -v gradle >/dev/null 2>&1; then gradle --version; fi
+          echo "Cached distributions:"
+          find "$HOME/.gradle/wrapper/dists" /opt/gradle /opt/hostedtoolcache -maxdepth 3 -iname "*gradle*8.7*" -print 2>/dev/null || true
       - name: Provision and cache Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
