@@ -61,7 +61,7 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
                     states[id] = State("READY", count, next.map { it.source to it.page }.distinct().size)
                 }
             } catch (_: Exception) {
-                synchronized(this) { states[id] = State("FAILED", 0, 0) }
+                synchronized(this) { states[id] = State(if (closed) "CLOSED" else "FAILED", 0, 0) }
             }
         } } catch (_: RejectedExecutionException) {
             states[id] = State("FAILED", 0, 0)
