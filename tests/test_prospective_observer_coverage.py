@@ -50,6 +50,7 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
                 "LOLA P0 Verification",
                 "LOLA P0-P3 Python Regression",
                 "LOLA V3 R1 Verification",
+                "LOLA Work Bridge APK Research",
                 "Lola Bot Health",
                 "Lola Code Doctor",
                 "Toolchain smoke check",
