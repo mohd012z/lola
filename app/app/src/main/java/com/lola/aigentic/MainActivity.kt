@@ -1432,7 +1432,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        @android.webkit.JavascriptInterface
         fun workIndexStatusJson(): String {
             val id = activeWork ?: return JSONObject().put("phase", "NO_WORK").toString()
             val state = workIndexBridge.state(id)
