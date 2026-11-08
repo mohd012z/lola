@@ -4,12 +4,14 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
 
 /** Offline, per-Work OCR index. Never opens a network connection. */
 class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
     data class State(val phase: String, val files: Int, val pages: Int)
     private data class Entry(val source: String, val page: Int, val text: String)
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    private var closed = false
     private val entries = mutableMapOf<String, List<Entry>>()
     private val states = mutableMapOf<String, State>()
     private val idRule = Regex("[A-Za-z0-9_-]{1,100}")
@@ -23,9 +25,9 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
 
     @Synchronized fun rebuild(id: String): Boolean {
         valid(id)
-        if (states[id]?.phase == "INDEXING") return false
+        if (closed || states[id]?.phase == "INDEXING") return false
         states[id] = State("INDEXING", 0, 0)
-        worker.execute {
+        try { worker.execute {
             try {
                 val next = ArrayList<Entry>()
                 var count = 0
@@ -61,6 +63,9 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
             } catch (_: Exception) {
                 synchronized(this) { states[id] = State("FAILED", 0, 0) }
             }
+        } } catch (_: RejectedExecutionException) {
+            states[id] = State("FAILED", 0, 0)
+            return false
         }
         return true
     }
@@ -80,5 +85,12 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
             "[LOCAL DOCUMENT SEARCH — not an AI-generated answer]\n" + hits.joinToString("\n\n")
     }
 
-    override fun close() { worker.shutdownNow() }
+    @Synchronized override fun close() {
+        if (closed) return
+        closed = true
+        worker.shutdownNow()
+        states.keys.toList().forEach { id ->
+            if (states[id]?.phase == "INDEXING") states[id] = State("CLOSED", 0, 0)
+        }
+    }
 }
