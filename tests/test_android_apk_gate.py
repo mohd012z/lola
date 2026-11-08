@@ -12,7 +12,7 @@ class AndroidApkGateTest(unittest.TestCase):
         for required in (
             'set -euo pipefail',
             'test -s "$APK"',
-            'aapt2" dump badging "$APK"',
+            'aapt" dump badging "$APK"',
             'grep -q "^package: name=',
             'grep -q "^sdkVersion:',
             'grep -q "^targetSdkVersion:',
