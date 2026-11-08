@@ -37,6 +37,20 @@ jobs:
           test -f app/app/src/main/java/com/lola/aigentic/WorkIndexBridge.kt
           test -f app/app/src/test/java/com/lola/aigentic/WorkIndexBridgeTest.kt
           test -f app/tests/work-manager-regression.test.js
+      - name: Provision Android SDK 34 and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          test -n "$SDKMANAGER"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-34" "build-tools;34.0.0"
+          test -x "$SDK_ROOT/build-tools/34.0.0/apksigner"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
       - name: JavaScript Work and OCR regression
         shell: bash
         run: node --test app/tests/work-manager-regression.test.js
@@ -64,7 +78,7 @@ jobs:
           "$BUILD_TOOLS/zipalign" -c 4 "$APK"
           sha256sum "$APK" | tee "$RUNNER_TEMP/lola-apk-sha256.txt"
           printf 'Commit: %s\nBranch: %s\n' "$GITHUB_SHA" "$GITHUB_REF" > "$RUNNER_TEMP/lola-build-provenance.txt"
-          cat "$RUNNER_TEMP/lola-badging.txt" | head -n 5
+          sed -n '1,5p' "$RUNNER_TEMP/lola-badging.txt"
       - name: Upload verified APK and evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
