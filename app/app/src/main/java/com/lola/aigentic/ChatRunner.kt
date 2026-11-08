@@ -22,7 +22,8 @@ class ChatRunner(
     val statusLine: () -> String,
     val onReply: (String) -> Unit = {},
     /** Work binding for a newly created chat, evaluated under the run lock. */
-    val newSessionWorkId: () -> String? = { null }
+    val newSessionWorkId: () -> String? = { null },
+    val localWorkSearch: (String, String?) -> String = { _, _ -> "[LOCAL DOCUMENT SEARCH] Unavailable" }
 ) {
     companion object {
         // Main activity, assistant panel and overlay are separate runners
@@ -108,7 +109,8 @@ class ChatRunner(
             lastError = null
             lastChat = System.currentTimeMillis()
             val sid = ensureSessionForRequest(selectedSession, newWorkId)
-            val resolvedProvider = resolveProviderForSession(sid)
+            val isLocalSearch = msg == "/search-work" || msg.startsWith("/search-work ", ignoreCase = true)
+            val resolvedProvider = if (isLocalSearch) null else resolveProviderForSession(sid)
             // A native egress confirmation binds to the entire provider
             // configuration, not merely its ID. A changed URL, key or model
             // must fail closed before any network request is attempted.
@@ -127,7 +129,12 @@ class ChatRunner(
             // Only verified new cloud responses become eligible for cloud
             // history. Old assistant entries have unknown provenance.
             var replyRole = "assistant_local"
-            if (useAgent) {
+            if (isLocalSearch) {
+                val query = msg.substringAfter(" ", "").trim()
+                reply = if (query.isBlank()) "[LOCAL DOCUMENT SEARCH] Usage: /search-work search terms"
+                else try { localWorkSearch(query, sessions.get(sid)?.workId) }
+                catch (_: Exception) { "[LOCAL DOCUMENT SEARCH] Search failed locally." }
+            } else if (useAgent) {
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
