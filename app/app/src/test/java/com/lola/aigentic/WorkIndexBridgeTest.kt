@@ -5,6 +5,25 @@ import org.junit.Test
 import java.nio.file.Files
 
 class WorkIndexBridgeTest {
+    @Test fun closedBridgeRejectsRebuildAndKeepsState() {
+        val root = Files.createTempDirectory("work-index-close").toFile()
+        try {
+            val index = WorkIndexBridge(root)
+            index.close()
+            index.close()
+            assertFalse(index.rebuild("work-a"))
+            assertEquals("NOT_INDEXED", index.state("work-a").phase)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun invalidWorkIdRejectedAfterClose() {
+        val root = Files.createTempDirectory("work-index-invalid").toFile()
+        try {
+            WorkIndexBridge(root).use { index ->
+                assertTrue(runCatching { index.rebuild("../escape") }.isFailure)
+            }
+        } finally { root.deleteRecursively() }
+    }
     @Test fun workIsolationAndReindex() {
         val root = Files.createTempDirectory("work-index-test").toFile()
         try {
