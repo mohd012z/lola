@@ -109,7 +109,7 @@ class ChatRunner(
             lastError = null
             lastChat = System.currentTimeMillis()
             val sid = ensureSessionForRequest(selectedSession, newWorkId)
-            val isLocalSearch = msg == "/search-work" || msg.startsWith("/search-work ", ignoreCase = true)
+            val isLocalSearch = msg.equals("/search-work", ignoreCase = true) || msg.startsWith("/search-work ", ignoreCase = true)
             val resolvedProvider = if (isLocalSearch) null else resolveProviderForSession(sid)
             // A native egress confirmation binds to the entire provider
             // configuration, not merely its ID. A changed URL, key or model
