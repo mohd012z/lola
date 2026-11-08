@@ -23,7 +23,8 @@ class ChatRunner(
     val onReply: (String) -> Unit = {},
     /** Work binding for a newly created chat, evaluated under the run lock. */
     val newSessionWorkId: () -> String? = { null },
-    val localWorkSearch: (String, String?) -> String = { _, _ -> "[LOCAL DOCUMENT SEARCH] Unavailable" }
+    val localWorkSearch: (String, String?) -> String = { _, _ -> "[LOCAL DOCUMENT SEARCH] Unavailable" },
+    val localInference: LocalInference = UnavailableLocalInference
 ) {
     companion object {
         // Main activity, assistant panel and overlay are separate runners
@@ -158,6 +159,13 @@ class ChatRunner(
                 } catch (e: Exception) {
                     lastError = "agent failed (${e.javaClass.simpleName})"
                     reply = "[agent failed] The agent encountered an error. Check the configured provider and retry."
+                }
+            } else if (provider == null && localInference.isReady()) {
+                reply = try {
+                    localInference.generate(msg)
+                } catch (e: Exception) {
+                    lastError = "local inference failed (${e.javaClass.simpleName})"
+                    "[LOCAL INFERENCE FAILED] Model generation unavailable. No network fallback was attempted."
                 }
             } else if (provider == null) {
                 reply = "[L0 · no provider enabled] LOLA is running offline deterministic tools, " +
