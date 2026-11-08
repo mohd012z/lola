@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           command -v gradle
           gradle --version
-          gradle --offline --no-daemon help
+          gradle --no-daemon help
       - name: Work Manager and OCR JS regression tests
         run: node --test app/tests/work-manager-regression.test.js
       - name: Install Android SDK platform + build tools
