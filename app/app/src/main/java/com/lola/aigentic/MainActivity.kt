@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Main WebView and voice share the audited JVM ChatRunner pipeline. */
+    private val workIndexBridge by lazy { WorkIndexBridge(File(filesDir, "work-ocr")) }
     private val chatRunner: ChatRunner by lazy {
         ChatRunner(
             store = providerStore,
@@ -77,6 +78,10 @@ class MainActivity : AppCompatActivity() {
             workContext = { workContext() },
             statusLine = { "" },
             newSessionWorkId = { activeWork },
+            localWorkSearch = { query, workId ->
+                if (workId == null) "[LOCAL DOCUMENT SEARCH] This chat is not bound to a Work."
+                else workIndexBridge.search(workId, query)
+            },
         )
     }
 
@@ -243,6 +248,7 @@ class MainActivity : AppCompatActivity() {
     private fun registerThermal() { /* pressureLevel() polls the OS directly */ }
 
     override fun onDestroy() {
+        runCatching { workIndexBridge.close() }
         runCatching { speechRecognizer?.destroy() }
         tts?.shutdown()
         if (live === this) live = null
@@ -643,6 +649,7 @@ class MainActivity : AppCompatActivity() {
                         folderOcrStatus = "Processed " + folderOcrCompleted + "/" + folderOcrTotal + " PDF files"
                     }
                 }
+                workIndexBridge.rebuild(workId)
                 if (pdfs.isEmpty()) folderOcrStatus = "No PDFs found in bounded folder scan"
                 else folderOcrStatus = "Finished: " + (folderOcrCompleted - failedPdfs) + "/" + folderOcrTotal + " cached; " + failedPdfs + " failed (all PDF pages attempted)"
             } catch (e: Exception) {
@@ -1422,6 +1429,20 @@ class MainActivity : AppCompatActivity() {
             if (!readable) return "Folder access expired; reselect the folder in Android Files"
             startFolderOcr(wid, uri)
             return "OCR scan started; previously completed PDF caches will be reused"
+        }
+
+        @android.webkit.JavascriptInterface
+        @android.webkit.JavascriptInterface
+        fun workIndexStatusJson(): String {
+            val id = activeWork ?: return JSONObject().put("phase", "NO_WORK").toString()
+            val state = workIndexBridge.state(id)
+            return JSONObject().put("phase", state.phase).put("files", state.files).put("pages", state.pages).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun rebuildWorkIndex(): String {
+            val id = activeWork ?: return "No active Work"
+            return if (workIndexBridge.rebuild(id)) "Indexing started" else "Index already running"
         }
 
         @android.webkit.JavascriptInterface
