@@ -33,16 +33,14 @@ jobs:
           if command -v gradle >/dev/null 2>&1; then gradle --version; fi
           echo "Cached distributions:"
           find "$HOME/.gradle/wrapper/dists" /opt/gradle /opt/hostedtoolcache -maxdepth 3 -iname "*gradle*8.7*" -print 2>/dev/null || true
-      - name: Provision and cache Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
-          cache-read-only: true
-      - name: Verify Gradle bootstrap
+      - name: Verify preinstalled Gradle and Android plugin compatibility
+        shell: bash
+        working-directory: app
         run: |
           set -euo pipefail
+          command -v gradle
           gradle --version
-          gradle --version | grep -F "Gradle 8.7"
+          gradle --offline --no-daemon help
       - name: Work Manager and OCR JS regression tests
         run: node --test app/tests/work-manager-regression.test.js
       - name: Install Android SDK platform + build tools
