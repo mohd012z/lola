@@ -26,6 +26,7 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
     @Synchronized fun rebuild(id: String): Boolean {
         valid(id)
         if (closed || states[id]?.phase == "INDEXING") return false
+        entries.remove(id)
         states[id] = State("INDEXING", 0, 0)
         try { worker.execute {
             try {
@@ -57,6 +58,7 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
                     } catch (_: Exception) { next.subList(checkpoint, next.size).clear() }
                 }
                 synchronized(this) {
+                    if (closed) return@execute
                     entries[id] = next.toList()
                     states[id] = State("READY", count, next.map { it.source to it.page }.distinct().size)
                 }
@@ -72,6 +74,7 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
 
     @Synchronized fun search(id: String, query: String): String {
         valid(id)
+        if (closed) return "[LOCAL DOCUMENT SEARCH] Index closed."
         val data = entries[id] ?: return "[LOCAL DOCUMENT SEARCH] Index not ready. Open Work and rebuild the index."
         val terms = Regex("[\\p{L}\\p{N}]{2,}").findAll(query.lowercase(Locale.ROOT)).map { it.value }.distinct().take(8).toList()
         if (terms.isEmpty()) return "[LOCAL DOCUMENT SEARCH] Enter a search term."
@@ -89,6 +92,7 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
         if (closed) return
         closed = true
         worker.shutdownNow()
+        entries.clear()
         states.keys.toList().forEach { id ->
             if (states[id]?.phase == "INDEXING") states[id] = State("CLOSED", 0, 0)
         }
