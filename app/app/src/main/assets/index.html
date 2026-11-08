@@ -259,6 +259,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <pre id="workOcrMatches" style="white-space:pre-wrap;max-height:220px;overflow:auto" aria-live="polite">Offline OCR search is local to this device.</pre>
     </div>
     <div id="folderOcrProgress" class="card sub" aria-live="polite">Folder OCR: idle</div>
+    <div class="card sub"><button class="btn tiny" onclick="Lola.rebuildWorkIndex();refreshFolderOcrStatus()">↻ Rebuild index</button> <span id="workIndexProgress" aria-live="polite">Index: not checked</span><div>Offline chat: /search-work CEET</div></div>
     <div id="ocrResult" class="card sub" style="white-space:pre-wrap;max-height:180px;overflow:auto" aria-live="polite">Offline PDF OCR: select a PDF, then tap View OCR after processing. Page 1 only.</div>
     <div id="workList"></div>
   </div>
@@ -898,7 +899,13 @@ function refreshFolderOcrStatus(){
     const state=JSON.parse(Lola.folderOcrStatusJson());
     $('folderOcrProgress').textContent='Folder OCR: '+state.message+
       (state.total?' ('+state.completed+'/'+state.total+')':'');
-    if(state.running && $('workCol').classList.contains('on')){
+    let indexing=false;
+    try {
+      const idx=JSON.parse(Lola.workIndexStatusJson());
+      indexing=idx.phase==='INDEXING';
+      $('workIndexProgress').textContent='Index: '+idx.phase+' · '+(idx.files||0)+' files · '+(idx.pages||0)+' pages';
+    } catch(e) { $('workIndexProgress').textContent='Index status unavailable'; }
+    if((state.running || indexing) && $('workCol').classList.contains('on')){
       setTimeout(refreshFolderOcrStatus,1500);
     }
   } catch(e) {
