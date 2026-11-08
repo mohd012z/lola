@@ -1,0 +1,79 @@
+name: LOLA Work Bridge APK Research
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lola-work-bridge-apk-research-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/research/lola-work-index-bridge-20261108'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout isolated research branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Configure Java 17
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validate repository and Gradle wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/research/lola-work-index-bridge-20261108"
+          test -f app/gradlew
+          test -f app/gradle/wrapper/gradle-wrapper.jar
+          test -f app/app/src/main/java/com/lola/aigentic/WorkIndexBridge.kt
+          test -f app/app/src/test/java/com/lola/aigentic/WorkIndexBridgeTest.kt
+          test -f app/tests/work-manager-regression.test.js
+      - name: JavaScript Work and OCR regression
+        shell: bash
+        run: node --test app/tests/work-manager-regression.test.js
+      - name: JVM tests and debug APK build
+        shell: bash
+        working-directory: app
+        run: |
+          set -euo pipefail
+          bash ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify APK identity, signature, alignment and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          test -x "$BUILD_TOOLS/aapt"
+          test -x "$BUILD_TOOLS/apksigner"
+          test -x "$BUILD_TOOLS/zipalign"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" > "$RUNNER_TEMP/lola-badging.txt"
+          grep -Fq "package: name='com.lola.aigentic'" "$RUNNER_TEMP/lola-badging.txt"
+          grep -Fq "sdkVersion:'24'" "$RUNNER_TEMP/lola-badging.txt"
+          grep -Fq "targetSdkVersion:'34'" "$RUNNER_TEMP/lola-badging.txt"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/lola-signature.txt"
+          "$BUILD_TOOLS/zipalign" -c 4 "$APK"
+          sha256sum "$APK" | tee "$RUNNER_TEMP/lola-apk-sha256.txt"
+          printf 'Commit: %s\nBranch: %s\n' "$GITHUB_SHA" "$GITHUB_REF" > "$RUNNER_TEMP/lola-build-provenance.txt"
+          cat "$RUNNER_TEMP/lola-badging.txt" | head -n 5
+      - name: Upload verified APK and evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lola-work-bridge-research-apk-${{ github.run_id }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            app/app/build/outputs/apk/debug/app-debug.apk
+            ${{ runner.temp }}/lola-apk-sha256.txt
+            ${{ runner.temp }}/lola-build-provenance.txt
+            ${{ runner.temp }}/lola-badging.txt
+            ${{ runner.temp }}/lola-signature.txt
