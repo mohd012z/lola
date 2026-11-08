@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,6 +23,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Provision and cache Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+          cache-read-only: true
+      - name: Verify Gradle bootstrap
+        run: |
+          set -euo pipefail
+          gradle --version
+          gradle --version | grep -F "Gradle 8.7"
       - name: Work Manager and OCR JS regression tests
         run: node --test app/tests/work-manager-regression.test.js
       - name: Install Android SDK platform + build tools
@@ -35,16 +45,10 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
       - name: JVM unit tests (incl. real-artifact GGUF cross-language test)
         working-directory: app
-        run: |
-          for attempt in 1 2; do
-            if ./gradlew testDebugUnitTest --no-daemon; then exit 0; fi
-            if [ "$attempt" -eq 2 ]; then exit 1; fi
-            echo "Gradle test invocation failed; retrying once after 10 seconds"
-            sleep 10
-          done
+        run: gradle testDebugUnitTest --no-daemon
       - name: Build debug APK
         working-directory: app
-        run: ./gradlew assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon
       - name: Verify APK (manifest, signature, alignment, checksum)
         run: |
           set -euo pipefail
