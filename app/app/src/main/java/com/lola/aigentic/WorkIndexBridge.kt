@@ -74,10 +74,10 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
             val text = item.text.lowercase(Locale.ROOT)
             terms.all { text.contains(it) }
         }.take(5).mapIndexed { n, item ->
-            "${n + 1}. Source: ${item.source.replace('\\n', ' ').take(200)} | page ${item.page}\\n${item.text.take(280)}"
+            "${n + 1}. Source: ${item.source.replace('\n', ' ').take(200)} | page ${item.page}\n${item.text.take(280)}"
         }.toList()
         return if (hits.isEmpty()) "[LOCAL DOCUMENT SEARCH] No matches in this Work." else
-            "[LOCAL DOCUMENT SEARCH — not an AI-generated answer]\\n" + hits.joinToString("\\n\\n")
+            "[LOCAL DOCUMENT SEARCH — not an AI-generated answer]\n" + hits.joinToString("\n\n")
     }
 
     override fun close() { worker.shutdownNow() }
