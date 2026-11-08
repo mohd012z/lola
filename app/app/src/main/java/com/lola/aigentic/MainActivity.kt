@@ -80,7 +80,10 @@ class MainActivity : AppCompatActivity() {
             newSessionWorkId = { activeWork },
             localWorkSearch = { query, workId ->
                 if (workId == null) "[LOCAL DOCUMENT SEARCH] This chat is not bound to a Work."
-                else workIndexBridge.search(workId, query)
+                else {
+                    if (workIndexBridge.state(workId).phase == "NOT_INDEXED") workIndexBridge.rebuild(workId)
+                    workIndexBridge.search(workId, query)
+                }
             },
         )
     }
