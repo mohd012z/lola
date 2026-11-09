@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#212121">
+<meta name="theme-color" content="#f8f9fb">
 <title>LOLA Aigentic</title>
 <style>
 :root{color-scheme:dark;--bg:#212121;--panel:#2f2f2f;--panel2:#171717;--line:#3a3a3a;--text:#ececec;--muted:#9b9b9b;--accent:#10a37f;--accent2:#1a7f64;--ok:#58d7a7;--warn:#ffc45e;--bad:#ff6b80;--fs:17px;--user:#2f3b52}
@@ -181,6 +181,26 @@ body.in-work #msgsWrap{min-height:0}
 #workManagerOpen{display:none}
 body.in-work #workManagerOpen{display:inline-flex}
 
+
+/* LOLA light workspace: responsive Chat / Work shell */
+:root{color-scheme:light;--bg:#f8f9fb;--panel:#eef0f3;--panel2:#fff;--line:#dfe3e8;--text:#17191c;--muted:#646c77;--accent:#137c68;--accent2:#0e6655;--ok:#0d926f;--warn:#a56a13;--bad:#bc344b;--user:#e9edf4}
+#top{background:var(--bg);border-bottom:1px solid var(--line)}
+#menuBtn,#assBtn{color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:50%}
+#segment{background:#e6e8eb}
+#segment button.on{background:#fff;color:#17191c;box-shadow:0 1px 4px #00000012}
+#topTitleTxt{color:var(--muted)}
+#chatCol,#workCol{background:var(--bg)}
+#drawer,#assPanel{background:var(--panel2);border-color:var(--line);box-shadow:0 12px 36px #00000018}
+#scrim{background:#0006}
+#empty .mark{background:#fff;border-color:var(--line)}
+#chips button,.model,.work{background:#fff;color:var(--text);border-color:var(--line)}
+#newChatBtn{background:var(--accent)}
+#miniBubble{box-shadow:0 4px 16px #0002}
+#miniPanel{background:#fff;border-color:var(--line)}
+.search{background:#fff;color:var(--text);border-color:var(--line)}
+#workCol{background:var(--bg)}
+@media(max-width:380px){#segment button{padding:6px 13px}#netDot span{display:none}}
+@media(prefers-reduced-motion:reduce){#drawer,#assPanel{transition:none}}
 </style>
 </head>
 <body>
