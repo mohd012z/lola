@@ -46,6 +46,10 @@ jobs:
         working-directory: app
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Run Android lint
+        working-directory: app
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
+
       - name: Build installable debug APK
         working-directory: app
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
@@ -55,11 +59,15 @@ jobs:
           set -euo pipefail
           APK=app/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
-          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" | head -8
+          BADGING="$("$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | sed -n '1,8p'
+          [[ "$BADGING" == *"package: name='com.lola.aigentic'"* ]] || { echo "Unexpected APK package identity" >&2; exit 1; }
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$APK"
           "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK"
           sha256sum "$APK" | tee apk-sha256.txt
           cp "$APK" lola-aigentic-provider-edit-debug.apk
+          cmp -s "$APK" lola-aigentic-provider-edit-debug.apk
+          sha256sum lola-aigentic-provider-edit-debug.apk | tee lola-aigentic-provider-edit-debug.sha256
 
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
@@ -68,5 +76,6 @@ jobs:
           path: |
             lola-aigentic-provider-edit-debug.apk
             apk-sha256.txt
+            lola-aigentic-provider-edit-debug.sha256
           retention-days: 14
           if-no-files-found: error
