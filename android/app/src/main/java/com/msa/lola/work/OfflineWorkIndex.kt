@@ -19,7 +19,13 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
 
     fun importTree(tree: Uri): Result {
         require(DocumentsContract.isTreeUri(tree)) { "Select a folder using Android's folder picker" }
-        root.mkdirs()
+        require(root.exists() || root.mkdirs()) { "Cannot create index directory" }
+        // Recover a previously interrupted activation before writing anything new.
+        val activeAtStart = File(root, "index")
+        val backupAtStart = File(root, "index-old")
+        if (!activeAtStart.exists() && backupAtStart.exists()) {
+            check(backupAtStart.renameTo(activeAtStart)) { "Cannot restore last known-good index" }
+        }
         val stage = File(root, "index-next")
         if (stage.exists()) require(stage.deleteRecursively()) { "Cannot clean staging directory" }
         require(stage.mkdirs()) { "Cannot create staging directory" }
@@ -80,13 +86,18 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
             }
             val active = File(root, "index")
             val old = File(root, "index-old")
-            old.deleteRecursively()
-            if (active.exists() && !active.renameTo(old)) error("Cannot stage previous index")
+            // Never discard a backup until the active index has been replaced.
+            if (old.exists() && !old.deleteRecursively()) error("Cannot clean previous backup")
+            val hadActive = active.exists()
+            if (hadActive && !active.renameTo(old)) error("Cannot stage previous index")
             if (!stage.renameTo(active)) {
-                old.renameTo(active)
+                if (hadActive) check(old.renameTo(active)) {
+                    "Activation and rollback failed; last known-good index is in index-old"
+                }
                 error("Cannot activate new index")
             }
-            old.deleteRecursively()
+            // Successful activation: stale backup cleanup is best-effort.
+            if (old.exists()) old.deleteRecursively()
             return Result(indexed, skipped, total)
         } finally {
             if (stage.exists()) stage.deleteRecursively()
