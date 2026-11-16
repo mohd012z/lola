@@ -36,6 +36,9 @@ data class ProviderConfig(
 class ProviderConfigRepository(private val context: Context) {
     private fun key(name: String) = stringPreferencesKey("provider.$name")
 
+    /** Emits for every DataStore configuration change, including edits to existing providers. */
+    val changes: Flow<Unit> = context.providerDataStore.data.map { Unit }
+
     /** All configured provider ids. */
     val ids: Flow<List<String>> = context.providerDataStore.data.map { p ->
         val result = mutableListOf<String>()
