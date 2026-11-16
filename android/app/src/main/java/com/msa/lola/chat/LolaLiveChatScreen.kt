@@ -39,6 +39,7 @@ fun LolaLiveChatScreen(
     // (local_answer -> on-device engine, recall -> memory). When on, sending
     // routes to bridge.submitAgent and the routing chips below are ignored.
     var agentMode by remember { mutableStateOf(false) }
+    var mseepeeMode by remember { mutableStateOf(false) }
     // Phase A: live agent progress line ("agent • round 2 • calling local_answer").
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -78,7 +79,7 @@ fun LolaLiveChatScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("LOLA", style = MaterialTheme.typography.headlineMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
+                Text(if (mseepeeMode) "MSEEPE" else if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { showSettings = true }) { Text("Provider") }
             }
@@ -99,7 +100,7 @@ fun LolaLiveChatScreen(
                 ) {
                     // Phase A: show live round/tool activity for an agent run
                     // instead of a bare dead spinner.
-                    if (agentMode && agentProgress.isNotEmpty()) {
+                    if ((agentMode || mseepeeMode) && agentProgress.isNotEmpty()) {
                         Text(agentProgress, style = MaterialTheme.typography.bodySmall)
                     }
                     CircularProgressIndicator()
@@ -142,8 +143,13 @@ fun LolaLiveChatScreen(
         // (the agent path is cloud-orchestrated with on-device tools).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
+                selected = mseepeeMode,
+                onClick = { mseepeeMode = !mseepeeMode; if (mseepeeMode) agentMode = false },
+                label = { Text("MSEEPE") },
+            )
+            FilterChip(
                 selected = agentMode,
-                onClick = { agentMode = !agentMode },
+                onClick = { agentMode = !agentMode; if (agentMode) mseepeeMode = false },
                 label = { Text("Agent") },
                 trailingIcon = {
                     Text(
@@ -154,7 +160,7 @@ fun LolaLiveChatScreen(
             )
             Spacer(Modifier.width(4.dp))
             Text(
-                "Cloud plans • lola tools execute",
+                if (mseepeeMode) "Coding • research • summaries (review first)" else "Cloud plans • lola tools execute",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.align(Alignment.CenterVertically),
             )
@@ -163,8 +169,8 @@ fun LolaLiveChatScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             RoutingMode.entries.forEach { item ->
                 FilterChip(
-                    selected = !agentMode && mode == item,
-                    enabled = !agentMode,
+                    selected = !agentMode && !mseepeeMode && mode == item,
+                    enabled = !agentMode && !mseepeeMode,
                     onClick = { mode = item },
                     label = { Text(item.name) },
                 )
@@ -177,7 +183,7 @@ fun LolaLiveChatScreen(
                 value = prompt,
                 onValueChange = { prompt = it },
                 modifier = Modifier.weight(1f),
-                label = { Text(if (agentMode) "Message (agent)" else "Message") },
+                label = { Text(if (mseepeeMode) "MSEEPE task" else if (agentMode) "Message (agent)" else "Message") },
                 enabled = !loading,
             )
             // P45 (thread P19E, §9 Concurrency): Stop mid-generation — the
@@ -194,9 +200,11 @@ fun LolaLiveChatScreen(
                         val submitted = prompt
                         stopRequested = false
                         state = ChatBridgeState.Loading
-                        agentProgress = if (agentMode) "agent • starting" else ""
+                        agentProgress = if (agentMode || mseepeeMode) "agent • starting" else ""
                         scope.launch {
-                            val next = if (agentMode) {
+                            val next = if (mseepeeMode) {
+                                bridge.submitMseepee(submitted)
+                            } else if (agentMode) {
                                 bridge.submitAgent(submitted)
                             } else {
                                 bridge.submit(submitted, mode)
@@ -208,7 +216,7 @@ fun LolaLiveChatScreen(
                         }
                     },
                     enabled = prompt.isNotBlank(),
-                ) { Text(if (agentMode) "Run" else "Send") }
+                ) { Text(if (agentMode || mseepeeMode) "Run" else "Send") }
             }
         }
     }
