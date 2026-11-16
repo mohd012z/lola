@@ -4,6 +4,9 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 
 /** Offline-only SAF text workspace. Never reads network or executes imported content. */
 class OfflineWorkIndex(private val resolver: ContentResolver, private val root: File) {
@@ -18,16 +21,18 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
         require(DocumentsContract.isTreeUri(tree)) { "Select a folder using Android's folder picker" }
         root.mkdirs()
         val stage = File(root, "index-next")
-        stage.deleteRecursively()
-        stage.mkdirs()
+        if (stage.exists()) require(stage.deleteRecursively()) { "Cannot clean staging directory" }
+        require(stage.mkdirs()) { "Cannot create staging directory" }
         var indexed = 0
         var skipped = 0
         var total = 0L
         val queue = ArrayDeque<Pair<Uri, Int>>()
         queue.add(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)) to 0)
         val seen = HashSet<String>()
+        var visited = 0
+        val maxVisited = 10_000
         try {
-            while (queue.isNotEmpty() && indexed < maxFiles) {
+            while (queue.isNotEmpty() && indexed < maxFiles && visited < maxVisited) {
                 val (dir, depth) = queue.removeFirst()
                 if (depth > 12 || !seen.add(dir.toString())) continue
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir))
@@ -37,7 +42,7 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
                     DocumentsContract.Document.COLUMN_MIME_TYPE,
                     DocumentsContract.Document.COLUMN_SIZE
                 ), null, null, null)?.use { cursor ->
-                    while (cursor.moveToNext() && indexed < maxFiles) {
+                    while (cursor.moveToNext() && indexed < maxFiles && visited++ < maxVisited) {
                         val id = cursor.getString(0) ?: continue
                         val name = cursor.getString(1) ?: continue
                         val mime = cursor.getString(2) ?: continue
@@ -60,7 +65,12 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
                             }
                         } catch (_: Exception) { null }
                         if (data == null || data.any { it == 0.toByte() }) { skipped++; continue }
-                        val text = data.toString(Charsets.UTF_8)
+                        val text = try {
+                            StandardCharsets.UTF_8.newDecoder()
+                                .onMalformedInput(CodingErrorAction.REPORT)
+                                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                                .decode(ByteBuffer.wrap(data)).toString()
+                        } catch (_: Exception) { skipped++; continue }
                         val target = File(stage, "%05d.txt".format(indexed))
                         target.writeText("SOURCE: " + name.replace('\n', ' ') + "\n" + text)
                         indexed++
@@ -88,6 +98,7 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
         if (term.length < 2) return emptyList()
         return File(root, "index").listFiles()?.asSequence()
             ?.filter { it.isFile && it.extension == "txt" }
+            ?.sortedBy { it.name }
             ?.mapNotNull { file ->
                 val text = file.readText()
                 val at = text.indexOf(term, ignoreCase = true)
