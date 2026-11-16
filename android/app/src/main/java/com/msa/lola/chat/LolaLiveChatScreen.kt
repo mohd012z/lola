@@ -3,6 +3,7 @@ package com.msa.lola.chat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -128,6 +129,10 @@ fun LolaLiveChatScreen(
                     CircularProgressIndicator()
                 }
                 ChatBridgeState.Stopped -> Text("Stopped.")
+                is ChatBridgeState.OfflineWorkResults -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("OFFLINE WORK • on-device results", style = MaterialTheme.typography.labelMedium)
+                    SelectionContainer { Text(current.text) }
+                }
                 is ChatBridgeState.Failed -> Card(Modifier.fillMaxWidth()) {
                     Text(current.message, Modifier.padding(16.dp))
                 }
@@ -229,7 +234,7 @@ fun LolaLiveChatScreen(
                                     val hits = withContext(Dispatchers.IO) {
                                         workIndex.search(submitted.removePrefix("/search-work "))
                                     }
-                                    ChatBridgeState.Failed(
+                                    ChatBridgeState.OfflineWorkResults(
                                         if (hits.isEmpty()) "No local indexed matches."
                                         else "OFFLINE WORK RESULTS (not sent to cloud):\n" +
                                             hits.joinToString("\n---\n").take(12000)
