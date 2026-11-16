@@ -10,6 +10,7 @@ sealed interface ChatBridgeState {
     data object Idle : ChatBridgeState
     data object Loading : ChatBridgeState
     data object Stopped : ChatBridgeState
+    data class OfflineWorkResults(val text: String) : ChatBridgeState
     data class Ready(
         val response: LolaResponseV1,
         val provider: String,
