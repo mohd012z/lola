@@ -50,6 +50,18 @@ class ActionsRunnerQuarantineTests(unittest.TestCase):
         for outcome in ("failure", "timed_out", "startup_failure", "action_required", "cancelled"):
             self.assertIn(f"conclusion == '{outcome}'", condition)
 
+    def test_observer_history_export_retries_and_fails_closed(self) -> None:
+        source = (WORKFLOWS / "prospective-holdout-observer.yml").read_text(encoding="utf-8")
+        self.assertIn("for attempt in 1 2 3; do", source)
+        self.assertIn('sleep "$((attempt * 5))"', source)
+        self.assertIn("prospective-workflow-runs-pages.tmp.json", source)
+        self.assertIn("python -m json.tool", source)
+        self.assertIn("mv prospective-workflow-runs-pages.tmp.json prospective-workflow-runs-pages.json", source)
+        self.assertIn("GitHub API rate limited; census remains incomplete", source)
+        self.assertIn("Non-transient GitHub API error; refusing incomplete census", source)
+        self.assertIn("history_complete=True", source)
+        self.assertNotIn("continue-on-error: true", source)
+
     def test_observer_remains_read_only_and_trusted(self) -> None:
         source = (WORKFLOWS / "prospective-holdout-observer.yml").read_text(encoding="utf-8")
         self.assertIn("  contents: read", source)
