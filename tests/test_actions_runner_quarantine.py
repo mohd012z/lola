@@ -68,10 +68,10 @@ class ActionsRunnerQuarantineTests(unittest.TestCase):
 
     def test_bot_health_artifact_quota_does_not_mask_strict_gate(self) -> None:
         source = (WORKFLOWS / "bot-health.yml").read_text(encoding="utf-8")
-        upload = source.split("      - name: Upload reports\\n", 1)
+        upload = source.split("      - name: Upload reports\n", 1)
         self.assertEqual(len(upload), 2)
         self.assertIn("continue-on-error: true", upload[1].split("      - name:", 1)[0])
-        strict = source.split("      - name: Final bot gate\\n", 1)
+        strict = source.split("      - name: Final bot gate\n", 1)
         self.assertEqual(len(strict), 2)
         self.assertIn('if not summary["green"]: raise SystemExit(1)', strict[1].split("      - name:", 1)[0])
         self.assertNotIn("continue-on-error: true", strict[1].split("      - name:", 1)[0])
