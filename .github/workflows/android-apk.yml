@@ -49,6 +49,10 @@ jobs:
           test -f "third_party/llama.cpp/CMakeLists.txt"
           echo "Pinned llama.cpp source was compiled through the Android native build."
           echo "::warning::Install, launch, real GGUF load/inference, lifecycle, and physical resource behavior require emulator/device evidence."
+      - name: Inspect available runner disk before emulator
+        run: |
+          df -h /home/runner /tmp
+          du -sh "$HOME/.gradle" android/.gradle android/app/build 2>/dev/null || true
       - name: Stage APKs for local emulator checks
         run: |
           mkdir -p /tmp/lola-apk /tmp/lola-androidtest-apk
@@ -59,6 +63,9 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
+          disk-size: 2048M
+          ram-size: 1536M
+          heap-size: 256M
           arch: x86_64
           profile: pixel_6
           disable-animations: true
@@ -86,6 +93,9 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
+          disk-size: 2048M
+          ram-size: 1536M
+          heap-size: 256M
           arch: x86_64
           profile: pixel_6
           disable-animations: true
