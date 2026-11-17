@@ -49,10 +49,15 @@ jobs:
           test -f "third_party/llama.cpp/CMakeLists.txt"
           echo "Pinned llama.cpp source was compiled through the Android native build."
           echo "::warning::Install, launch, real GGUF load/inference, lifecycle, and physical resource behavior require emulator/device evidence."
-      - name: Inspect available runner disk before emulator
+      - name: Reclaim generated build intermediates before emulator
         run: |
-          df -h /home/runner /tmp
-          du -sh "$HOME/.gradle" android/.gradle android/app/build 2>/dev/null || true
+          # Preserve the compiled app and androidTest APKs; remove only disposable build intermediates.
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -n "$(find app/build/outputs/apk -name '*androidTest*.apk' -print -quit)"
+          df -h . /tmp
+          du -sh app/build/intermediates .gradle "$HOME/.gradle/caches" 2>/dev/null || true
+          rm -rf app/build/intermediates .gradle
+          df -h . /tmp
       - name: Stage APKs for local emulator checks
         run: |
           mkdir -p /tmp/lola-apk /tmp/lola-androidtest-apk
