@@ -53,7 +53,26 @@ jobs:
               -H "Accept: application/vnd.github+json" \
               "/repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100" \
               > prospective-workflow-runs-pages.tmp.json 2> prospective-gh-api-error.log; then
-              python -m json.tool prospective-workflow-runs-pages.tmp.json > /dev/null
+              # A successful HTTP response is not proof of complete, valid history.
+              if ! python - <<'PY'
+          import json
+          from pathlib import Path
+          pages = json.loads(Path("prospective-workflow-runs-pages.tmp.json").read_text())
+          if not isinstance(pages, list) or not pages:
+              raise SystemExit("Missing workflow history pages")
+          for page in pages:
+              if not isinstance(page, dict) or not isinstance(page.get("workflow_runs"), list):
+                  raise SystemExit("Invalid workflow history page")
+              if not isinstance(page.get("total_count"), int):
+                  raise SystemExit("Missing workflow history total_count")
+          actual = sum(len(page["workflow_runs"]) for page in pages)
+          if actual != pages[0]["total_count"]:
+              raise SystemExit(f"Incomplete workflow history: {actual}/{pages[0]['total_count']}")
+          PY
+              then
+                echo "::error::Invalid or incomplete GitHub API history; refusing census."
+                exit 1
+              fi
               mv prospective-workflow-runs-pages.tmp.json prospective-workflow-runs-pages.json
               exit 0
             fi
