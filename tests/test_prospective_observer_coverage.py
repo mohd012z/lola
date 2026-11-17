@@ -44,6 +44,7 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
                 "Android APK",
                 "Android APK build",
                 "Android Real GGUF Smoke",
+                "Cloudflare Workers AI read-only verification",
                 "Groq Token Check",
                 "Hugging Face Token Check",
                 "LLM Guardrail CI",
