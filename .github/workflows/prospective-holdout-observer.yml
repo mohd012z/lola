@@ -46,10 +46,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate --slurp \
-            -H "Accept: application/vnd.github+json" \
-            "/repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100" \
-            > prospective-workflow-runs-pages.json
+          # A partial census is unsafe: retry transient server errors, but never
+          # pretend that rate-limited or incomplete history is complete.
+          for attempt in 1 2 3; do
+            if gh api --paginate --slurp \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100" \
+              > prospective-workflow-runs-pages.tmp.json 2> prospective-gh-api-error.log; then
+              python -m json.tool prospective-workflow-runs-pages.tmp.json > /dev/null
+              mv prospective-workflow-runs-pages.tmp.json prospective-workflow-runs-pages.json
+              exit 0
+            fi
+            if grep -Eiq 'rate limit|secondary rate limit|API rate limit|HTTP 403|HTTP 429' prospective-gh-api-error.log; then
+              echo "::error::GitHub API rate limited; census remains incomplete. Defer until reset."
+              exit 1
+            fi
+            if ! grep -Eiq 'HTTP 50[0-9]|HTTP 52[0-9]|Bad Gateway|Service Unavailable|Internal Server Error|502|503|504' prospective-gh-api-error.log; then
+              echo "::error::Non-transient GitHub API error; refusing incomplete census."
+              exit 1
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::GitHub API still unavailable after 3 attempts."
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
 
       - name: Expand watched workflow attempts without losing rerun failures
         env:
