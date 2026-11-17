@@ -80,7 +80,10 @@ jobs:
           if not summary["green"]: raise SystemExit(1)
           PY
       - name: Upload reports
+        # Evidence upload is best-effort under the GitHub-hosted artifact quota.
+        # Never weaken pytest, bot-health, or specialist gate failures.
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
           name: lola-bot-health-${{ github.sha }}
