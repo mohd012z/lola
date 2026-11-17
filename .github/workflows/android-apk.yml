@@ -57,6 +57,12 @@ jobs:
           df -h . /tmp
           du -sh app/build/intermediates .gradle "$HOME/.gradle/caches" 2>/dev/null || true
           rm -rf app/build/intermediates .gradle
+          # Gradle tasks are complete; this disposable dependency cache was 1.3 GiB
+          # in the failing run. Free it before AVD userdata allocation (~7.4 GB).
+          # Keep APK outputs and staged test APKs intact for strict emulator checks.
+          rm -rf "$HOME/.gradle/caches"
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -n "$(find app/build/outputs/apk -name '*androidTest*.apk' -print -quit)"
           df -h . /tmp
       - name: Stage APKs for local emulator checks
         run: |
