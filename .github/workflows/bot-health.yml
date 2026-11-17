@@ -80,7 +80,10 @@ jobs:
           if not summary["green"]: raise SystemExit(1)
           PY
       - name: Upload reports
+        # Artifact quota must not mask a successful strict test and bot gate.
+        # Keep the upload visible as a warning when storage is exhausted.
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
           name: lola-bot-health-${{ github.sha }}
