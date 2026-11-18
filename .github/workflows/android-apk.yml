@@ -49,34 +49,64 @@ jobs:
           test -f "third_party/llama.cpp/CMakeLists.txt"
           echo "Pinned llama.cpp source was compiled through the Android native build."
           echo "::warning::Install, launch, real GGUF load/inference, lifecycle, and physical resource behavior require emulator/device evidence."
-      - uses: actions/upload-artifact@v4
+      - name: Reclaim generated build intermediates before emulator
+        run: |
+          # Preserve the compiled app and androidTest APKs; remove only disposable build intermediates.
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -n "$(find app/build/outputs/apk -name '*androidTest*.apk' -print -quit)"
+          df -h . /tmp
+          du -sh app/build/intermediates .gradle "$HOME/.gradle/caches" 2>/dev/null || true
+          rm -rf app/build/intermediates .gradle
+          # Gradle tasks are complete; this disposable dependency cache was 1.3 GiB
+          # in the failing run. Free it before AVD userdata allocation (~7.4 GB).
+          # Keep APK outputs and staged test APKs intact for strict emulator checks.
+          rm -rf "$HOME/.gradle/caches"
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -n "$(find app/build/outputs/apk -name '*androidTest*.apk' -print -quit)"
+          df -h . /tmp
+      - name: Stage APKs for local emulator checks
+        run: |
+          mkdir -p /tmp/lola-apk /tmp/lola-androidtest-apk
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/lola-apk/app-debug.apk
+          find app/build/outputs/apk -name '*androidTest*.apk' -exec cp {} /tmp/lola-androidtest-apk/ \;
+          test -n "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' -print -quit)"
+      - name: Emulator install, launch and relaunch smoke
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: lola-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lola-debug-androidtest-apk
-          path: android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-
-  connected-check:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: lola-debug-apk
-          path: /tmp/lola-apk
-      - uses: actions/download-artifact@v4
-        with:
-          name: lola-debug-androidtest-apk
-          path: /tmp/lola-androidtest-apk
+          api-level: 35
+          disk-size: 2048M
+          ram-size: 1536M
+          heap-size: 256M
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -eu
+            test -f /tmp/lola-apk/app-debug.apk
+            adb install -r /tmp/lola-apk/app-debug.apk
+            adb logcat -c
+            adb shell am start -n com.msa.lola/.MainActivity
+            sleep 8
+            adb shell dumpsys activity activities > /tmp/activity-1.txt
+            adb logcat -d > /tmp/logcat-1.txt
+            grep -q "com.msa.lola/.MainActivity" /tmp/activity-1.txt
+            ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-1.txt
+            adb shell am force-stop com.msa.lola
+            adb logcat -c
+            adb shell am start -n com.msa.lola/.MainActivity
+            sleep 8
+            adb shell dumpsys activity activities > /tmp/activity-2.txt
+            adb logcat -d > /tmp/logcat-2.txt
+            grep -q "com.msa.lola/.MainActivity" /tmp/activity-2.txt
+            ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-2.txt
       - name: "P19H instrumentation adversarial suite (real Keystore + device timing; no model, no network)"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
+          disk-size: 2048M
+          ram-size: 1536M
+          heap-size: 256M
           arch: x86_64
           profile: pixel_6
           disable-animations: true
@@ -117,40 +147,17 @@ jobs:
             # purpose.)
             grep -q "OK (" /tmp/instr-adversarial.txt
             grep -q "OK (" /tmp/instr-credential.txt
-
-  runtime-smoke:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - id: apk_upload
+        continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
+        uses: actions/upload-artifact@v4
         with:
           name: lola-debug-apk
-          path: /tmp/lola-apk
-      - name: Emulator install, launch and relaunch smoke
-        uses: reactivecircus/android-emulator-runner@v2
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - id: test_upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
         with:
-          api-level: 35
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            set -eu
-            test -f /tmp/lola-apk/app-debug.apk
-            adb install -r /tmp/lola-apk/app-debug.apk
-            adb logcat -c
-            adb shell am start -n com.msa.lola/.MainActivity
-            sleep 8
-            adb shell dumpsys activity activities > /tmp/activity-1.txt
-            adb logcat -d > /tmp/logcat-1.txt
-            grep -q "com.msa.lola/.MainActivity" /tmp/activity-1.txt
-            ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-1.txt
-            adb shell am force-stop com.msa.lola
-            adb logcat -c
-            adb shell am start -n com.msa.lola/.MainActivity
-            sleep 8
-            adb shell dumpsys activity activities > /tmp/activity-2.txt
-            adb logcat -d > /tmp/logcat-2.txt
-            grep -q "com.msa.lola/.MainActivity" /tmp/activity-2.txt
-            ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-2.txt
+          name: lola-debug-androidtest-apk
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
