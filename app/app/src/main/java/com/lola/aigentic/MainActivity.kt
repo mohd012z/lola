@@ -544,10 +544,17 @@ class MainActivity : AppCompatActivity() {
             throw AgentTools.AgentToolsError(e.message ?: "bad path")
         }
         val u = node.uri ?: throw AgentTools.AgentToolsError("no uri for file")
+        // On-demand OCR only: an agent explicitly reads a PDF in a selected Work folder.
+        // The agent executes on a background worker; folder import never triggers OCR.
+        if (name.endsWith(".pdf", ignoreCase = true)) {
+            val text = OfflinePdfOcr.scanPages(this, Uri.parse(u), maxPages = 3)
+            return "E2 cited-local OCR: " + wf.name + "/" + name.trim() +
+                " (first 3 pages maximum, Latin OCR, recognition may be imperfect): " + text.take(4000)
+        }
         val content = contentResolver.openInputStream(Uri.parse(u))?.use { it.readBytes() }
-            ?: throw AgentTools.AgentToolsError("cannot read $name")
+            ?: throw AgentTools.AgentToolsError("cannot read " + name)
         val preview = content.decodeToString().take(4000)
-        return "E2 cited-local: \"${wf.name}/${name.trim()}\" (${content.size} bytes): " + preview
+        return "E2 cited-local: " + wf.name + "/" + name.trim() + " (" + content.size + " bytes): " + preview
     }
 
     // -- chat (multi-session + agent) ------------------------------------------------------------
