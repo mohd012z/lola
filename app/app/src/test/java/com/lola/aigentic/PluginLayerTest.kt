@@ -13,6 +13,27 @@ class PluginLayerTest {
         return d
     }
 
+    @Test
+    fun `chat transcript preserves multiline code tabs and unicode after reload`() {
+        val root = tempDir("multiline")
+        val store = ChatSessions(root)
+        val sid = store.create("Code", null)
+        val message = "fun main() {\\n\\tprintln(\\\"Hello 🌍\\\")\\n}\\n"
+            .replace("\\n", "\n").replace("\\t", "\t")
+        store.append(sid, ChatMessage("assistant", message))
+        assertEquals(message, ChatSessions(root).load(sid).single().content)
+        assertEquals(1, File(File(root, sid), "log.txt").readLines().size)
+    }
+
+    @Test
+    fun `legacy plain text transcript remains readable`() {
+        val root = tempDir("legacy_chat")
+        val store = ChatSessions(root)
+        val sid = store.create("Legacy", null)
+        File(File(root, sid), "log.txt").writeText("user\\tlegacy message\\n".replace("\\t", "\t").replace("\\n", "\n"))
+        assertEquals("legacy message", store.load(sid).single().content)
+    }
+
     // -- ChatSessions ------------------------------------------------------
 
     @Test
@@ -64,6 +85,33 @@ class PluginLayerTest {
         assertEquals(1, loaded.size)
         assertTrue(loaded[0].content.contains("line1 line2 tab") || loaded[0].content.contains("line1"))
         assertFalse(loaded[0].content.contains("\n"))
+    }
+
+    @Test
+    fun `selected conversation is shared across store instances and survives restart`() {
+        val root = tempDir("selected")
+        val activity = ChatSessions(root)
+        val overlay = ChatSessions(root)
+        val first = activity.create("Coding", null)
+        val second = activity.create("Maintenance", null)
+        activity.append(first, ChatMessage("user", "code"))
+        activity.append(second, ChatMessage("user", "repair"))
+        assertNull(activity.selectedId())
+        assertTrue(activity.select(first))
+        assertEquals(first, overlay.selectedId())
+        assertEquals(listOf("code"), overlay.load(first).map { it.content })
+
+        assertTrue(overlay.select(second))
+        assertEquals(second, activity.selectedId())
+        assertEquals(second, ChatSessions(root).selectedId())
+        assertEquals(listOf("repair"), activity.load(second).map { it.content })
+        assertFalse(activity.select("../bad"))
+        assertFalse(activity.select("not-a-session"))
+        assertEquals(second, overlay.selectedId())
+        assertTrue(overlay.delete(second))
+        assertNull(activity.selectedId()) // stale pointers do not resurrect removed chats
+        assertEquals(1, activity.list().size)
+        assertEquals("code", activity.load(first).single().content)
     }
 
     // -- per-chat model binding (multi-chat capability) ----------------------

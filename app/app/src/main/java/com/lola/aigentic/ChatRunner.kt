@@ -1,5 +1,20 @@
 package com.lola.aigentic
 
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/**
+ * One process-wide gate for the main WebView and system overlay. Both write
+ * into the same chat store and must never interleave user/assistant turns.
+ * The independently stored AI Assistant is intentionally outside this gate.
+ */
+internal object ChatSurfaceGate {
+    private val active = AtomicBoolean(false)
+    fun tryAcquire(): Boolean = active.compareAndSet(false, true)
+    fun release() { active.set(false) }
+}
+
+
 /**
  * Chat runner — the ONE chat pipeline shared by the main WebView UI and the
  * system-overlay mini chat (v0.2.5). Pure JVM: no Android imports, fully
@@ -25,13 +40,14 @@ class ChatRunner(
     class ChatError(msg: String) : Exception(msg)
 
     @Volatile var activeSession: String? = null
-    @Volatile var busy = false
+    private val running = AtomicBoolean(false)
+    val busy: Boolean get() = running.get()
     @Volatile var lastError: String? = null
     @Volatile var lastChat = 0L
 
     /** The provider this runner would use right now (session-bound or global). */
-    fun resolveProvider(): Provider? {
-        activeSession?.let { sid ->
+    fun resolveProvider(sessionId: String? = activeSession): Provider? {
+        sessionId?.let { sid ->
             sessions.get(sid)?.providerId
                 ?.takeIf { it.isNotBlank() }
                 ?.takeIf { pid -> store.get(pid) != null }
@@ -40,17 +56,80 @@ class ChatRunner(
         return store.active
     }
 
-    /** Blocking chat. Call from a worker thread (never the UI thread). */
-    fun run(text: String, useAgent: Boolean) {
-        if (busy) return
+    /**
+     * Reserve a single request before launching work. Explicitly pinned session
+     * IDs never fall back to another conversation when deleted or malformed.
+     */
+    private fun acquireSession(message: String, sessionId: String?): String? {
+        if (message.isBlank() || !running.compareAndSet(false, true)) return null
+        if (!ChatSurfaceGate.tryAcquire()) {
+            running.set(false)
+            return null
+        }
+        return try {
+            val resolved = if (sessionId == null) ensureSession()
+                else runCatching { sessions.get(sessionId)?.id }.getOrNull()
+            if (resolved == null) {
+                running.set(false)
+                ChatSurfaceGate.release()
+            }
+            resolved
+        } catch (e: Exception) {
+            running.set(false)
+            ChatSurfaceGate.release()
+            lastError = "session error: " + e.message
+            null
+        }
+    }
+
+    /** Blocking chat. Returns false when input is empty, busy or session missing. */
+    fun run(text: String, useAgent: Boolean, sessionId: String? = null): Boolean {
         val msg = text.trim()
-        if (msg.isEmpty()) return
-        val sid = ensureSession()
-        busy = true
+        val sid = acquireSession(msg, sessionId) ?: return false
+        try {
+            execute(msg, useAgent, sid)
+        } finally {
+            running.set(false)
+            ChatSurfaceGate.release()
+        }
+        return true
+    }
+
+    /**
+     * Nonblocking send for UI callers. The reservation happens BEFORE returning
+     * so the composer may only be cleared for an accepted request.
+     */
+    fun runAsync(text: String, useAgent: Boolean, sessionId: String? = null): Boolean {
+        val msg = text.trim()
+        val sid = acquireSession(msg, sessionId) ?: return false
+        return try {
+            thread(name = "lola-chat-request") {
+                try {
+                    execute(msg, useAgent, sid)
+                } catch (e: Exception) {
+                    lastError = "runtime error: " + e.message
+                    runCatching {
+                        sessions.append(sid, ChatMessage("assistant",
+                            "[chat failed] " + (e.message ?: "internal error")))
+                    }
+                } finally {
+                    running.set(false)
+                    ChatSurfaceGate.release()
+                }
+            }
+            true
+        } catch (e: Exception) {
+            lastError = "worker start error: " + e.message
+            running.set(false)
+            ChatSurfaceGate.release()
+            false
+        }
+    }
+
+    private fun execute(msg: String, useAgent: Boolean, sid: String) {
         lastError = null
         lastChat = System.currentTimeMillis()
-        try {
-            val provider = resolveProvider()
+        val provider = resolveProvider(sid)
             val history = sessions.load(sid).takeLast(31)
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
@@ -94,14 +173,19 @@ class ChatRunner(
             }
             sessions.append(sid, ChatMessage("assistant", reply))
             onReply(reply)
-        } finally {
-            busy = false
-        }
     }
 
+    @Synchronized
     fun ensureSession(): String {
-        activeSession?.let { sid -> if (sessions.get(sid) != null) return sid }
+        sessions.selectedId()?.let { sid -> activeSession = sid; return sid }
+        activeSession?.let { sid ->
+            if (sessions.get(sid) != null) {
+                sessions.select(sid)
+                return sid
+            }
+        }
         val sid = sessions.create("Chat", null)
+        sessions.select(sid)
         activeSession = sid
         return sid
     }

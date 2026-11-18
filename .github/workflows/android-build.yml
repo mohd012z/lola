@@ -31,6 +31,23 @@ jobs:
           mv /tmp/ct/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+      - name: Verify embedded multi-chat JavaScript syntax and controls
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          html = pathlib.Path("app/app/src/main/assets/index.html").read_text()
+          match = re.search(r"<script>(.*?)</script>", html, re.S)
+          assert match, "embedded WebView script missing"
+          pathlib.Path("/tmp/lola-embedded.js").write_text(match.group(1))
+          for control in ("chatThreads", "miniThread", "assThread", "assThreadRow"):
+              assert 'id="' + control + '"' in html, control + " UI missing"
+          for handler in ("openChatThread", "assSwitch", "assNewChat", "miniNewChat",
+                          "syncMainDrafts", "syncAssistantDraft"):
+              assert "function " + handler + "(" in html, handler + " handler missing"
+          assert "miniBubble').addEventListener('click'" not in html, "double-toggle tap regression"
+          assert "b.addEventListener('pointerup'" in html, "bubble gesture missing"
+          PY
+          node --check /tmp/lola-embedded.js
       - name: JVM unit tests (incl. real-artifact GGUF cross-language test)
         working-directory: app
         run: ./gradlew testDebugUnitTest --no-daemon
@@ -43,6 +60,7 @@ jobs:
           test -f "$APK"
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | head -5
           "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK" && echo "zipalign OK"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$APK" && echo "APK signature OK"
           ls -lh "$APK"
           sha256sum "$APK"
       - name: Upload APK artifact

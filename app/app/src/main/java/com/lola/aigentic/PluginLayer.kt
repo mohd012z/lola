@@ -379,6 +379,21 @@ class ChatSessions(private val dir: File) {
     private fun dirOf(id: String) = File(dir, id)
     private fun metaOf(id: String) = File(dirOf(id), "meta.json")
     private fun logOf(id: String) = File(dirOf(id), "log.txt")
+    private val selectedFile get() = File(dir, ".active-session")
+
+    /** The active conversation is shared by MainActivity and the system overlay. */
+    @Synchronized
+    fun select(id: String): Boolean {
+        if (runCatching { get(id) }.getOrNull() == null) return false
+        dir.mkdirs()
+        selectedFile.writeText(id)
+        return true
+    }
+
+    fun selectedId(): String? {
+        val id = runCatching { selectedFile.readText().trim() }.getOrNull() ?: return null
+        return runCatching { get(id)?.id }.getOrNull()
+    }
 
     /** Strictly-monotonic created_at: never <= any existing session's value, so
      *  `list()`'s `sortedByDescending { createdAt }` stays deterministic even
@@ -473,7 +488,9 @@ class ChatSessions(private val dir: File) {
         val d = dirOf(id)
         if (!d.exists()) return false
         d.listFiles()?.forEach { it.delete() }
-        return d.delete()
+        val removed = d.delete()
+        if (removed && selectedId() == null) selectedFile.delete()
+        return removed
     }
 
     fun load(id: String): List<ChatMessage> {
@@ -483,14 +500,24 @@ class ChatSessions(private val dir: File) {
         return f.readLines().mapNotNull { line ->
             val t = line.indexOf('\t')
             if (t <= 0) return@mapNotNull null
-            ChatMessage(line.substring(0, t), line.substring(t + 1))
+            val raw = line.substring(t + 1)
+            // New records use Base64 to preserve multiline code and tabs.
+            // Legacy records remain readable without migration.
+            val content = if (raw.startsWith("b64:")) {
+                runCatching {
+                    String(java.util.Base64.getDecoder().decode(raw.substring(4)), Charsets.UTF_8)
+                }.getOrElse { raw }
+            } else raw
+            ChatMessage(line.substring(0, t), content)
         }
     }
 
     fun append(id: String, msg: ChatMessage) {
         validateId(id)
         dirOf(id).mkdirs()
-        logOf(id).appendText(msg.role + "\t" + msg.content.replace("\r", " ").replace("\n", " ") + "\n")
+        val encoded = java.util.Base64.getEncoder()
+            .encodeToString(msg.content.toByteArray(Charsets.UTF_8))
+        logOf(id).appendText(msg.role + "\t" + "b64:" + encoded + "\n")
     }
 
     /** Clear = drop the session's messages; the session no longer appears in

@@ -4,6 +4,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class ChatRunnerTest {
 
@@ -31,7 +34,7 @@ class ChatRunnerTest {
         readFolderFile = { _, _ -> "E2 cited-local: f" }
     )
 
-    private fun makeRunner(dir: File, store: ProviderStore, sessions: ChatSessions, client: CapturingClient): ChatRunner =
+    private fun makeRunner(dir: File, store: ProviderStore, sessions: ChatSessions, client: ChatClient): ChatRunner =
         ChatRunner(
             store = store,
             sessions = sessions,
@@ -98,6 +101,119 @@ class ChatRunnerTest {
 
         runner.run("hi", false)
         assertEquals("bound", client.lastProvider?.id)
+    }
+
+    @Test
+    fun `an overlay request stays in its originating chat when selection changes`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("global", "g", enabled = true))
+        store.save(prov("coding", "c", enabled = false))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val coding = sessions.create("coding", null)
+        val maintenance = sessions.create("maintenance", null)
+        sessions.bindProvider(coding, "coding")
+        sessions.select(coding)
+        val client = CapturingClient("done")
+        val runner = makeRunner(dir, store, sessions, client)
+        runner.activeSession = maintenance // UI changed after user tapped Send
+        sessions.select(maintenance)
+        runner.run("compile this", false, coding)
+        assertEquals("coding", client.lastProvider?.id)
+        assertEquals("compile this", sessions.load(coding).first().content)
+        assertEquals("done", sessions.load(coding).last().content)
+        assertTrue(sessions.load(maintenance).isEmpty())
+        assertEquals(maintenance, sessions.selectedId())
+        assertEquals("global", runner.resolveProvider(maintenance)?.id)
+    }
+
+    @Test
+    fun `rapid async sends accept only one request and preserve the correct transcript`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("ready", "ready", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val sid = sessions.create("Parallel", null)
+        sessions.select(sid)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val completed = AtomicInteger(0)
+        val client = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                started.countDown()
+                check(release.await(5, TimeUnit.SECONDS)) { "first response timed out" }
+                completed.incrementAndGet()
+                return "reply"
+            }
+        }
+        val runner = makeRunner(dir, store, sessions, client)
+        try {
+            assertTrue(runner.runAsync("first", false, sid))
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assertTrue(runner.busy)
+            assertFalse(runner.runAsync("second", false, sid))
+            assertFalse(runner.run("third", false, sid))
+        } finally {
+            release.countDown()
+        }
+        val deadline = System.currentTimeMillis() + 5000
+        while (runner.busy && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertFalse("async runner never released busy guard", runner.busy)
+        assertEquals(1, completed.get())
+        assertEquals(listOf("first", "reply"), sessions.load(sid).map { it.content })
+        assertTrue(runner.run("fourth", false, sid))
+        assertEquals(2, completed.get())
+    }
+
+    @Test
+    fun `main and overlay runners share one generation gate`() {
+        val root = tmp()
+        val store = ProviderStore(File(root, "providers"))
+        store.save(prov("active", "active", enabled = true))
+        val sessions = ChatSessions(File(root, "chat"))
+        val mainChat = sessions.create("main", null)
+        val bubbleChat = sessions.create("bubble", null)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = object : ChatClient() {
+            override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return "first answer"
+            }
+        }
+        val first = makeRunner(root, store, sessions, slow)
+        val second = makeRunner(root, store, ChatSessions(File(root, "chat")), CapturingClient())
+        try {
+            assertTrue(first.runAsync("first", false, mainChat))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse("second runner must not interleave turns", second.runAsync("second", false, bubbleChat))
+            assertTrue(sessions.load(bubbleChat).isEmpty())
+        } finally {
+            release.countDown()
+        }
+        val deadline = System.currentTimeMillis() + 5000
+        while (first.busy && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertFalse(first.busy)
+        assertTrue(second.run("second", false, bubbleChat))
+        assertEquals(listOf("first", "first answer"), sessions.load(mainChat).map { it.content })
+        assertEquals(2, sessions.load(bubbleChat).size)
+    }
+
+    @Test
+    fun `deleted or invalid pinned session cannot redirect the reply`() {
+        val root = tmp()
+        val sessions = ChatSessions(File(root, "chat"))
+        val fresh = sessions.create("Fresh", null)
+        val removed = sessions.create("Removed", null)
+        sessions.select(fresh)
+        assertTrue(sessions.delete(removed))
+        val runner = makeRunner(root, ProviderStore(File(root, "prov")), sessions, CapturingClient())
+        assertFalse(runner.run("lost?", false, removed))
+        assertFalse(runner.run("unsafe?", false, "../traversal"))
+        assertFalse(runner.busy)
+        assertTrue(sessions.load(fresh).isEmpty())
+        assertEquals(1, sessions.list().size)
     }
 
     @Test

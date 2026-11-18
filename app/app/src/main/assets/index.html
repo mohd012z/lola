@@ -181,6 +181,15 @@ body.in-work #msgsWrap{min-height:0}
 #workManagerOpen{display:none}
 body.in-work #workManagerOpen{display:inline-flex}
 
+/* Multi-chat selectors: compact enough for narrow phone screens. */
+.threadRow{display:flex;align-items:center;gap:5px;min-width:0}
+.threadRow select{flex:1;min-width:0;max-width:100%;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:9px;padding:6px;font:inherit;font-size:.72rem}
+.threadRow button{flex:0 0 auto;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:8px;padding:5px 8px;font-size:.78rem;cursor:pointer}
+#mainThreadRow{max-width:760px;margin:0 auto 6px}
+#mainThreadRow select{max-width:185px}
+#assThreadRow{padding:7px 10px;border-bottom:1px solid var(--line)}
+#miniThreadRow{padding:5px 10px;border-bottom:1px solid var(--line)}
+#assHead select{max-width:100px}
 </style>
 </head>
 <body>
@@ -217,6 +226,11 @@ body.in-work #workManagerOpen{display:inline-flex}
     <div id="typing">LOLA is thinking…</div>
   </div>
   <div id="composerZone">
+    <div id="mainThreadRow" class="threadRow">
+      <select id="chatThreads" aria-label="Main chat conversation" onchange="openChatThread(this.value)"></select>
+      <button onclick="doNewChat()" title="New independent chat">＋ Chat</button>
+      <button onclick="openDrawer()" title="All chat history">History</button>
+    </div>
     <button id="workManagerOpen" class="btn tiny" onclick="openWorkManager()" style="margin:0 0 6px 12px">🗂 Manage Works · Files · OCR</button>
     <div id="contextBar">
       <span class="ctx" id="ctxAgent" onclick="toggleAgent()">⚡ Agent</span>
@@ -383,8 +397,13 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div id="assHead">
     <b>🧩 AI assistant</b>
     <select id="assProv" onchange="assBind(this.value)" title="model for this assistant"></select>
-    <button onclick="assClear()" title="clear this assistant chat">↺</button>
+    <button onclick="assNewChat()" title="New assistant chat">＋</button>
     <button onclick="toggleAssistant(false)" title="close">✕</button>
+  </div>
+  <div id="assThreadRow" class="threadRow">
+    <select id="assThread" aria-label="Assistant conversation" onchange="assSwitch(this.value)"></select>
+    <button onclick="assRename()" title="Rename assistant chat">✎</button>
+    <button onclick="assDelete()" title="Delete assistant chat">🗑</button>
   </div>
   <div id="assMsgs"></div>
   <div id="assFoot">
@@ -405,10 +424,14 @@ body.in-work #workManagerOpen{display:inline-flex}
 </div>
 
 <!-- ================= MINI CHAT OVERLAY ================= -->
-<div id="miniBubble" title="Mini chat">💬</div>
+<div id="miniBubble" title="Mini chat" role="button" tabindex="0" aria-label="Open LOLA mini chat">💬</div>
 <div id="miniPanel">
   <div id="miniResize" title="Drag to resize">◢</div>
   <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button onclick="toggleAssistant(true)" title="AI Assistant">🤖 AI</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
+  <div id="miniThreadRow" class="threadRow">
+    <select id="miniThread" aria-label="Mini chat conversation" onchange="openChatThread(this.value)"></select>
+    <button onclick="miniNewChat()" title="New mini chat">＋ New</button>
+  </div>
   <div id="miniMsgs"></div>
   <div id="miniFoot">
     <input id="miniInput" placeholder="Quick message…">
@@ -585,10 +608,54 @@ function tickImport(){
   return j;
 }
 /* ---------- sessions ---------- */
+/* Drafts are scoped to session IDs. Changing main, mini or overlay selection
+ * never silently carries an unsent prompt into another conversation. */
+const mainDrafts=new Map();
+let mainDraftSession=null;
+function syncMainDrafts(active){
+  if(active===mainDraftSession)return;
+  if(mainDraftSession===null && !mainDrafts.has(active)){
+    // First poll after a send must not erase a freshly typed follow-up.
+    mainDraftSession=active;return;
+  }
+  if(mainDraftSession!==null){
+    mainDrafts.set(mainDraftSession,{chat:$('chatInput').value,mini:$('miniInput').value});
+  }
+  const previous=mainDrafts.get(active)||{chat:'',mini:''};
+  $('chatInput').value=previous.chat||'';
+  $('miniInput').value=previous.mini||'';
+  mainDraftSession=active;
+}
+function fillThreadSelect(id,sessions,active){
+  const el=$(id);if(!el)return;
+  const signature=(sessions||[]).map(s=>s.id+'|'+s.title+'|'+s.messages).join('\n');
+  if(el.dataset.signature!==signature){
+    el.replaceChildren();
+    if(!sessions.length){const opt=document.createElement('option');opt.value='';opt.textContent='No conversations';el.appendChild(opt)}
+    (sessions||[]).forEach(s=>{
+      const opt=document.createElement('option');opt.value=s.id;
+      opt.textContent=s.title+(s.messages?' · '+s.messages:'');
+      el.appendChild(opt);
+    });
+    el.dataset.signature=signature;
+  }
+  if(el.value!==(active||''))el.value=active||'';
+}
+function openChatThread(id){
+  if(!id)return;
+  try{
+    if(!Lola.openSession(id))throw Error('conversation not found');
+    syncMainDrafts(id);tickImport();refreshSessions();
+  }
+  catch(e){$('statusLine').textContent='⚠ switch chat: '+e.message}
+}
+function miniNewChat(){doNewChat();toggleMini(true)}
 function refreshSessions(){
   let j;try{j=JSON.parse(Lola.sessionsJson())}catch(e){return}
   const root=$('sessList');root.innerHTML='';
   if(!(j.sessions||[]).length){root.innerHTML='<div class="sub" style="padding:8px 6px">No chats yet — send a message to start.</div>'}
+  fillThreadSelect('chatThreads',j.sessions||[],j.active_session);
+  fillThreadSelect('miniThread',j.sessions||[],j.active_session);
   (j.sessions||[]).forEach(s=>{
     const d=document.createElement('div');d.className='sess'+(s.active?' on':'');
     const t=document.createElement('div');t.className='t';
@@ -602,12 +669,12 @@ function refreshSessions(){
     const rn=document.createElement('button');rn.textContent='✎';rn.title='Rename';
     rn.onclick=e=>{e.stopPropagation();const tt=prompt('Rename session:');if(tt!==null&&tt.trim())Lola.renameSession(s.id,tt.trim());refreshSessions()};
     const sh=document.createElement('button');sh.textContent='⇪';sh.title='Share';
-    sh.onclick=e=>{e.stopPropagation();Lola.openSession(s.id);Lola.shareChat();closeDrawer()};
+    sh.onclick=e=>{e.stopPropagation();if(Lola.openSession(s.id)){syncMainDrafts(s.id);Lola.shareChat();closeDrawer()}};
     const dl=document.createElement('button');dl.textContent='🗑';dl.title='Delete';
-    dl.onclick=e=>{e.stopPropagation();if(confirm('Delete this chat?')){Lola.deleteSession(s.id);refreshSessions();tickImport()}};
+    dl.onclick=e=>{e.stopPropagation();if(confirm('Delete this chat?')){if(!Lola.deleteSession(s.id))alert('Cannot delete while a chat is responding.');refreshSessions();tickImport()}};
     acts.appendChild(bd);acts.appendChild(rn);acts.appendChild(sh);acts.appendChild(dl);
     d.appendChild(t);d.appendChild(acts);
-    d.onclick=()=>{Lola.openSession(s.id);goHome();tickImport()};
+    d.onclick=()=>{if(Lola.openSession(s.id)){syncMainDrafts(s.id);goHome();tickImport()}};
     root.appendChild(d);
   });
   const gp=$('globalProv');
@@ -625,7 +692,8 @@ function refreshSessions(){
 }
 function setGlobalProvider(id){try{Lola.providerEnabled(id)}catch(e){}}
 function bindSession(s){
-  Lola.openSession(s.id);
+  if(!Lola.openSession(s.id))return;
+  syncMainDrafts(s.id);
   let provs=[];try{provs=JSON.parse(Lola.providersJson()).providers}catch(e){}
   const names=['(follow active provider)'].concat(provs.map(p=>p.name||p.id));
   const pick=prompt('Model for this chat:\n\n'+names.map((n,i)=>i+'. '+n).join('\n')+'\n\nEnter number:', s.provider_id?'2':'1');
@@ -636,10 +704,14 @@ function bindSession(s){
   Lola.bindProviderForSession(pid||'');
   refreshSessions();
 }
-function doNewChat(){Lola.newChat('Chat');agentMode=false;syncAgent();goHome();tickImport()}
+function doNewChat(){
+  const sid=Lola.newChat('');
+  syncMainDrafts(sid);agentMode=false;syncAgent();goHome();tickImport();refreshSessions()
+}
 function workChat(workId){
   const sid=Lola.workChat(workId);
   if(!sid){alert('Work chat: no works found');return}
+  syncMainDrafts(sid);
   agentMode=true;syncAgent();
   goHome();tickImport();
   $('statusLine').textContent='📁 Work chat started — this session is bound to the work';
@@ -742,7 +814,14 @@ function attachFolder(f){
 function send(){
   const t=$('chatInput').value.trim();if(!t)return;
   try{
-    Lola.sendChat(t,agentMode);
+    if(JSON.parse(Lola.chatState()).chat_pending){
+      $('statusLine').textContent='LOLA is responding — your unsent message is preserved.';
+      return;
+    }
+    if(!Lola.sendChat(t,agentMode)){
+      $('statusLine').textContent='LOLA cannot accept this message yet. Your draft is preserved.';
+      return;
+    }
     $('chatInput').value='';$('chatInput').style.height='auto';
     tickImport();
   }catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
@@ -957,7 +1036,11 @@ function toggleMini(open){
   p.classList.toggle('on',open);
   if(open)tickImport();
 }
-$('miniBubble').addEventListener('click',()=>toggleMini());
+// Pointer-up handles taps and drags; an additional click handler would
+// toggle twice for one physical tap on Android WebView.
+$('miniBubble').addEventListener('keydown',e=>{
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();toggleMini()}
+});
 (()=>{
   const b=$('miniBubble');let sx=0,sy=0,ox=0,oy=0,dragging=false,moved=false;
   b.addEventListener('pointerdown',e=>{
@@ -974,10 +1057,12 @@ $('miniBubble').addEventListener('click',()=>toggleMini());
     b.style.right='auto';b.style.bottom='auto';
   });
   b.addEventListener('pointerup',e=>{
+    if(!dragging)return;
     dragging=false;
     try{localStorage.setItem('lolaMiniPos',b.style.left+'|'+b.style.top)}catch(err){}
     if(!moved)toggleMini();
   });
+  b.addEventListener('pointercancel',()=>{dragging=false});
   try{const pos=localStorage.getItem('lolaMiniPos');if(pos){const[x,y]=pos.split('|');if(x&&y){b.style.left=x;b.style.top=y;b.style.right='auto';b.style.bottom='auto'}}}catch(e){}
   /* never auto-open the panel on load — tapping the bubble opens it. */
 })();
@@ -1030,12 +1115,61 @@ function miniOpenFull(){toggleMini(false);seg('chat')}
 })();
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
-  try{Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
+  try{
+    if(JSON.parse(Lola.chatState()).chat_pending){
+      $('statusLine').textContent='LOLA is responding — mini chat message preserved.';
+      return;
+    }
+    if(!Lola.sendChat(t,agentMode)){
+      $('statusLine').textContent='LOLA is busy. Mini-chat draft preserved.';
+      return;
+    }
+    $('miniInput').value='';tickImport()}
   catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
 /* ---------- AI assistant panel (separate session + provider) ---------- */
-let assLast=-1;
+let assLast='';
+const assistantDrafts=new Map();
+let assistantDraftSession=null;
+function syncAssistantDraft(active){
+  if(active===assistantDraftSession)return;
+  if(assistantDraftSession===null && !assistantDrafts.has(active)){
+    assistantDraftSession=active;return;
+  }
+  if(assistantDraftSession!==null)assistantDrafts.set(assistantDraftSession,$('assInput').value);
+  $('assInput').value=assistantDrafts.get(active)||'';
+  assistantDraftSession=active;
+}
+function refreshAssThreads(){
+  let j;try{j=JSON.parse(Lola.assistantSessionsJson())}catch(e){return}
+  fillThreadSelect('assThread',j.sessions||[],j.active_session);
+  syncAssistantDraft(j.active_session);
+  return j;
+}
+function assNewChat(){
+  try{Lola.assistantNewChat('');assLast='';refreshAssThreads();toggleAssistant(true);pollAssistant()}
+  catch(e){$('statusLine').textContent='⚠ assistant new chat: '+e.message}
+}
+function assSwitch(id){
+  if(!id)return;
+  try{if(!Lola.assistantOpenSession(id))throw Error('conversation not found');
+      assLast='';toggleAssistant(true);pollAssistant()}
+  catch(e){$('statusLine').textContent='⚠ assistant switch: '+e.message}
+}
+function assRename(){
+  const j=refreshAssThreads();if(!j||!j.active_session)return;
+  const selected=(j.sessions||[]).find(s=>s.id===j.active_session);
+  const title=prompt('Rename assistant chat:',selected?selected.title:'');
+  if(title!==null&&title.trim()){Lola.assistantRenameSession(j.active_session,title.trim());refreshAssThreads()}
+}
+function assDelete(){
+  const j=refreshAssThreads();if(!j||!j.active_session)return;
+  if(confirm('Delete this assistant conversation and its history?')){
+    if(!Lola.assistantDeleteSession(j.active_session)){alert('Cannot delete a conversation while the assistant is responding.');return}
+    assLast='';refreshAssThreads();toggleAssistant(true);pollAssistant();
+  }
+}
 function toggleAssistant(open){
   const p=$('assPanel');
   if(open===undefined)open=!p.classList.contains('on');
@@ -1045,6 +1179,7 @@ function toggleAssistant(open){
     let provs=[],bound=null;
     try{const pj=JSON.parse(Lola.providersJson());provs=pj.providers;
       const st=JSON.parse(Lola.assistantState());bound=st.provider}catch(e){}
+    refreshAssThreads();
     const sel=$('assProv');sel.innerHTML='';
     const d0=document.createElement('option');d0.value='';d0.textContent='(follow active)';sel.appendChild(d0);
     provs.forEach(p2=>{const o=document.createElement('option');o.value=p2.id;o.textContent=p2.name||p2.id;sel.appendChild(o)});
@@ -1053,17 +1188,24 @@ function toggleAssistant(open){
   }
 }
 function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('statusLine').textContent='⚠ assistant: '+e.message}}
-function assClear(){try{Lola.assistantClear()}catch(e){}assLast=-1;pollAssistant()}
+function assClear(){try{Lola.assistantClear()}catch(e){}assLast='';refreshAssThreads();pollAssistant()}
 function assSend(){
   const t=$('assInput').value.trim();if(!t)return;
-  try{Lola.assistantChat(t);$('assInput').value='';pollAssistant()}
+  try{
+    if(JSON.parse(Lola.assistantState()).pending)return;
+    if(!Lola.assistantChat(t))return;
+    $('assInput').value='';pollAssistant()}
   catch(e){alert('assistant: '+e.message)}
 }
 function pollAssistant(){
   let st;try{st=JSON.parse(Lola.assistantState())}catch(e){return}
   const msgs=st.messages||[];
-  if(msgs.length===assLast)return;
-  assLast=msgs.length;
+  refreshAssThreads();
+  $('assInput').disabled=!!st.pending;
+  $('assInput').placeholder=st.pending?'Assistant is thinking…':'Ask the assistant…';
+  const signature=(st.active_session||'')+':'+msgs.length+':'+(msgs[msgs.length-1]?.content||'');
+  if(signature===assLast)return;
+  assLast=signature;
   const root=$('assMsgs');root.innerHTML='';
   if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Uses the provider bound above (or the active one).<br>Its history is independent of your main chats.</div>'}
   msgs.forEach(m=>{
@@ -1073,14 +1215,12 @@ function pollAssistant(){
     root.appendChild(d);
   });
   root.scrollTop=root.scrollHeight;
-  $('assInput').disabled=!!st.pending;
-  $('assInput').placeholder=st.pending?'Assistant is thinking…':'Ask the assistant…';
 }
 $('assInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();assSend()}});
 /* ---------- main poll ---------- */
 function tick(){
   const j=tickImport();
-  if(j)renderMsgs(j);
+  if(j){syncMainDrafts(j.active_session);renderMsgs(j)}
   refreshEnvelope();
   if($('sheet-models').classList.contains('on'))refreshModels();
   if($('sheet-plugins').classList.contains('on'))refreshProviders();
@@ -1090,6 +1230,8 @@ function tick(){
     const sj=JSON.parse(Lola.sessionsJson());
     const cur=(sj.sessions||[]).find(s=>s.id===j.active_session);
     $('topTitleTxt').textContent=cur?cur.title:'New chat';
+    fillThreadSelect('chatThreads',sj.sessions||[],sj.active_session);
+    fillThreadSelect('miniThread',sj.sessions||[],sj.active_session);
   }catch(e){}
   if($('drawer').classList.contains('on'))refreshSessions();
   /* active work chip */

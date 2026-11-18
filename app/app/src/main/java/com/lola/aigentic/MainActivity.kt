@@ -182,7 +182,8 @@ class MainActivity : AppCompatActivity() {
         providerStore = ProviderStore(File(filesDir, "providers"))
         worksStore = WorksStore(File(filesDir, "works"))
         chatSessions = ChatSessions(File(filesDir, "chat"))
-        activeSession = chatSessions.list().firstOrNull()?.id
+        activeSession = chatSessions.selectedId() ?: chatSessions.list().firstOrNull()?.id
+        activeSession?.let { chatSessions.select(it) }
         prefs = loadPrefs()
         // API 33+: ask once for the notification the overlay service shows.
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -552,9 +553,19 @@ class MainActivity : AppCompatActivity() {
 
     // -- chat (multi-session + agent) ------------------------------------------------------------
 
+    private fun selectedChat(): String? {
+        val selected = chatSessions.selectedId()
+            ?: activeSession?.takeIf { chatSessions.get(it) != null }
+            ?: chatSessions.list().firstOrNull()?.id
+        activeSession = selected
+        if (selected != null && chatSessions.selectedId() != selected) chatSessions.select(selected)
+        return selected
+    }
+
     private fun ensureSession(): String {
-        activeSession?.let { sid -> if (chatSessions.get(sid) != null) return sid }
+        selectedChat()?.let { return it }
         val sid = chatSessions.create("Chat", activeWork)
+        chatSessions.select(sid)
         activeSession = sid
         return sid
     }
@@ -612,15 +623,26 @@ class MainActivity : AppCompatActivity() {
         return "work \"${w["name"]}\" with files: ${files.ifEmpty { "(none)" }}"
     }
 
-    private fun runChat(text: String, useAgent: Boolean) {
-        if (chatPending) return
+    @Synchronized
+    private fun runChat(text: String, useAgent: Boolean): Boolean {
+        // Both the WebView and overlay append to the same persisted chat log.
+        // Reserve the process-wide gate BEFORE launching a worker.
+        if (chatPending) return false
         val msg = text.trim()
-        if (msg.isEmpty()) return
-        val sid = ensureSession()
+        if (msg.isEmpty() || !ChatSurfaceGate.tryAcquire()) return false
+        val sid = try {
+            ensureSession()
+        } catch (e: Exception) {
+            chatError = "session open failed: " + e.message
+            ChatSurfaceGate.release()
+            return false
+        }
         chatPending = true
         chatError = null
         lastChat = System.currentTimeMillis()
+        try {
         Thread {
+          try {
             val bound = chatSessions.get(sid)?.providerId
                 ?.takeIf { it != null && it.isNotBlank() }
                 ?.takeIf { pid -> providerStore.get(pid) != null }
@@ -663,8 +685,24 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             chatSessions.append(sid, ChatMessage("assistant", reply))
+          } catch (e: Exception) {
+            chatError = "chat runtime error: " + e.message
+            runCatching {
+                chatSessions.append(sid, ChatMessage("assistant",
+                    "[chat failed] " + (e.message ?: "internal error")))
+            }
+          } finally {
             chatPending = false
+            ChatSurfaceGate.release()
+          }
         }.start()
+        } catch (e: Exception) {
+            chatError = "chat worker start failed: " + e.message
+            chatPending = false
+            ChatSurfaceGate.release()
+            return false
+        }
+        return true
     }
 
     /** Deterministic local tool observations for the agent (evidence-labeled). */
@@ -965,7 +1003,7 @@ class MainActivity : AppCompatActivity() {
         /** Polled by the UI: current session log + import/chat pending state. */
         @android.webkit.JavascriptInterface
         fun chatState(): String {
-            val sid = activeSession
+            val sid = selectedChat()
             val arr = JSONArray()
             if (sid != null) chatSessions.load(sid).takeLast(80).forEach {
                 arr.put(JSONObject().put("role", it.role).put("content", it.content))
@@ -1011,6 +1049,7 @@ class MainActivity : AppCompatActivity() {
             saveActiveWork(workId)
             val sid = chatSessions.create("Work chat · ${w["name"]}", workId)
             activeSession = sid
+            chatSessions.select(sid)
             return sid
         }
 
@@ -1021,16 +1060,71 @@ class MainActivity : AppCompatActivity() {
         @Volatile private var assistantPending = false
         @Volatile private var assistantError: String? = null
 
+        private fun assistantSelected(): String? {
+            val selected = assistantSessions.selectedId()
+                ?: assistantSession?.takeIf { runCatching { assistantSessions.get(it) != null }.getOrDefault(false) }
+                ?: assistantSessions.list().firstOrNull()?.id
+            assistantSession = selected
+            if (selected != null && assistantSessions.selectedId() != selected) assistantSessions.select(selected)
+            return selected
+        }
+
         private fun assistantEnsure(): String {
-            assistantSession?.let { if (assistantSessions.get(it) != null) return it }
+            assistantSelected()?.let { return it }
             val sid = assistantSessions.create("AI assistant", null)
+            assistantSessions.select(sid)
             assistantSession = sid
             return sid
         }
 
         @android.webkit.JavascriptInterface
+        fun assistantSessionsJson(): String {
+            val active = assistantSelected()
+            val arr = JSONArray()
+            assistantSessions.list().take(100).forEach { item ->
+                arr.put(JSONObject().put("id", item.id).put("title", item.title)
+                    .put("provider_id", item.providerId ?: JSONObject.NULL)
+                    .put("messages", assistantSessions.load(item.id).size)
+                    .put("active", item.id == active))
+            }
+            return JSONObject().put("sessions", arr)
+                .put("active_session", active ?: JSONObject.NULL).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantNewChat(title: String): String {
+            val sid = assistantSessions.create(
+                title.ifBlank { "AI chat " + (assistantSessions.list().size + 1) }, null)
+            assistantSessions.select(sid)
+            assistantSession = sid
+            return sid
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantOpenSession(id: String): Boolean {
+            if (!assistantSessions.select(id)) return false
+            assistantSession = id
+            return true
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantRenameSession(id: String, title: String): Boolean =
+            runCatching { assistantSessions.rename(id, title) }.isSuccess
+
+        @android.webkit.JavascriptInterface
+        @Synchronized
+        fun assistantDeleteSession(id: String): Boolean {
+            // An in-flight reply must never resurrect a deleted thread.
+            if (assistantPending) return false
+            val removed = assistantSessions.delete(id)
+            if (removed && assistantSession == id) assistantSession = null
+            assistantSelected()
+            return removed
+        }
+
+        @android.webkit.JavascriptInterface
         fun assistantState(): String {
-            val sid = assistantSession
+            val sid = assistantSelected()
             val arr = JSONArray()
             if (sid != null) assistantSessions.load(sid).takeLast(60).forEach {
                 arr.put(JSONObject().put("role", it.role).put("content", it.content))
@@ -1038,6 +1132,7 @@ class MainActivity : AppCompatActivity() {
             val prov = if (sid != null) assistantSessions.get(sid)?.providerId else null
             return JSONObject()
                 .put("messages", arr)
+                .put("active_session", sid ?: JSONObject.NULL)
                 .put("pending", assistantPending)
                 .put("error", assistantError ?: JSONObject.NULL)
                 .put("provider", prov ?: JSONObject.NULL)
@@ -1045,15 +1140,35 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantChat(text: String) {
+        @Synchronized
+        fun assistantChat(text: String): Boolean {
             val msg = text.trim()
-            if (msg.isEmpty() || assistantPending) return
+            if (msg.isEmpty() || assistantPending) return false
             val sid = assistantEnsure()
-            val provider = assistantProviders.list().firstOrNull { it.enabled }
+            val provider = assistantSessions.get(sid)?.providerId
+                ?.let { assistantProviders.get(it) }
+                ?: assistantProviders.active
             assistantPending = true
             assistantError = null
-            assistantSessions.append(sid, ChatMessage("user", msg))
+            // Snapshot the originating thread BEFORE appending the current turn.
+            // The provider receives exactly one copy of the new user message.
+            val priorHistory = try {
+                assistantSessions.load(sid).takeLast(30)
+            } catch (e: Exception) {
+                assistantError = "history error: " + e.message
+                assistantPending = false
+                return false
+            }
+            try {
+                assistantSessions.append(sid, ChatMessage("user", msg))
+            } catch (e: Exception) {
+                assistantError = "save error: " + e.message
+                assistantPending = false
+                return false
+            }
+            try {
             Thread {
+              try {
                 var reply: String
                 if (provider == null) {
                     reply = "[L0 · no model bound] This assistant has no enabled provider. " +
@@ -1061,10 +1176,10 @@ class MainActivity : AppCompatActivity() {
                         "this panel will use it for real AI replies."
                 } else {
                     try {
-                        val history = assistantSessions.load(sid).takeLast(31)
                         val messages = buildList {
                             add(ChatMessage("system", prefs.template))
-                            addAll(history)
+                            addAll(priorHistory)
+                            add(ChatMessage("user", msg))
                         }
                         reply = chatClient.complete(provider, messages)
                     } catch (e: Exception) {
@@ -1073,8 +1188,20 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 assistantSessions.append(sid, ChatMessage("assistant", reply))
+              } catch (e: Exception) {
+                assistantError = "assistant runtime error: " + e.message
+                runCatching { assistantSessions.append(sid, ChatMessage("assistant",
+                    "[assistant failed] " + (e.message ?: "internal error"))) }
+              } finally {
                 assistantPending = false
+              }
             }.start()
+            } catch (e: Exception) {
+                assistantError = "worker start error: " + e.message
+                assistantPending = false
+                return false
+            }
+            return true
         }
 
         @android.webkit.JavascriptInterface
@@ -1082,18 +1209,17 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantEnsure()
             val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
             assistantSessions.bindProvider(sid, id)
-            if (id != null) {
-                assistantProviders.list().filter { it.enabled }.forEach { p ->
-                    if (p.id != id) assistantProviders.save(p.copy(enabled = false))
-                }
-            }
+            // Per-thread selection never changes global enabled-provider state.
         }
 
         @android.webkit.JavascriptInterface
+        @Synchronized
         fun assistantClear() {
-            assistantSession?.let { assistantSessions.delete(it) }
+            if (assistantPending) return
+            assistantSelected()?.let { assistantSessions.delete(it) }
             assistantSession = null
-            assistantPending = false
+            assistantSelected()
+            assistantError = null
         }
 
         @android.webkit.JavascriptInterface
@@ -1209,52 +1335,67 @@ class MainActivity : AppCompatActivity() {
         // -- chat (multi-session) --------------------------------------------------
 
         @android.webkit.JavascriptInterface
-        fun sendChat(text: String, useAgent: Boolean) { runChat(text, useAgent) }
+        fun sendChat(text: String, useAgent: Boolean): Boolean = runChat(text, useAgent)
 
         @android.webkit.JavascriptInterface
         fun newChat(title: String): String {
             val sid = chatSessions.create(title.ifBlank { "Chat " + (chatSessions.list().size + 1) }, activeWork)
             activeSession = sid
+            chatSessions.select(sid)
             return sid
         }
 
         @android.webkit.JavascriptInterface
         fun openSession(id: String): Boolean {
-            if (chatSessions.get(id) != null) { activeSession = id; return true }
+            if (chatSessions.select(id)) { activeSession = id; return true }
             return false
         }
 
         @android.webkit.JavascriptInterface
         fun renameSession(id: String, title: String): Boolean {
-            runCatching { chatSessions.rename(id, title) }
-            return true
+            return runCatching { chatSessions.rename(id, title) }.isSuccess
         }
 
         @android.webkit.JavascriptInterface
         fun deleteSession(id: String): Boolean {
-            val ok = chatSessions.delete(id)
-            if (ok) {
-                activeSession = if (activeSession == id) chatSessions.list().firstOrNull()?.id else activeSession
+            // Deleting while another surface reserves inference can resurrect
+            // a partially written thread. Mutations must hold the same gate.
+            if (!ChatSurfaceGate.tryAcquire()) return false
+            try {
+                val ok = chatSessions.delete(id)
+                if (ok) {
+                    activeSession = if (activeSession == id)
+                        chatSessions.list().firstOrNull()?.id else activeSession
+                    activeSession?.let { chatSessions.select(it) }
+                }
+                return ok
+            } finally {
+                ChatSurfaceGate.release()
             }
-            return ok
         }
 
         @android.webkit.JavascriptInterface
         fun clearChat() {
-            val sid = activeSession
-            if (sid != null) {
-                chatSessions.clear(sid)
-                val fresh = chatSessions.create("Chat", activeWork)
-                activeSession = fresh
+            if (!ChatSurfaceGate.tryAcquire()) return
+            try {
+                val sid = selectedChat()
+                if (sid != null) {
+                    chatSessions.clear(sid)
+                    val fresh = chatSessions.create("Chat", activeWork)
+                    activeSession = fresh
+                    chatSessions.select(fresh)
+                }
+                chatError = null
+            } finally {
+                ChatSurfaceGate.release()
             }
-            chatError = null
         }
 
         /** Bind the active session to a provider ("" or null = follow the
          *  globally active provider). Feature: per-chat model. */
         @android.webkit.JavascriptInterface
         fun bindProviderForSession(providerId: String): Boolean {
-            val sid = activeSession ?: return false
+            val sid = selectedChat() ?: return false
             return runCatching {
                 chatSessions.bindProvider(sid, providerId.ifBlank { null })
             }.isSuccess
@@ -1397,16 +1538,17 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun sessionsJson(): String {
             val arr = JSONArray()
-            chatSessions.list().take(40).forEach { s ->
+            val selected = selectedChat()
+            chatSessions.list().take(100).forEach { s ->
                 arr.put(JSONObject().put("id", s.id).put("title", s.title)
                     .put("work_id", s.workId ?: JSONObject.NULL)
                     .put("provider_id", s.providerId ?: JSONObject.NULL)
                     .put("created_at", s.createdAt)
                     .put("messages", chatSessions.load(s.id).size)
-                    .put("active", s.id == activeSession))
+                    .put("active", s.id == selected))
             }
             return JSONObject().put("sessions", arr)
-                .put("active_session", activeSession ?: JSONObject.NULL).toString()
+                .put("active_session", selected ?: JSONObject.NULL).toString()
         }
 
         // -- providers ---------------------------------------------------------------
