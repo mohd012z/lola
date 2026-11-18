@@ -1,0 +1,107 @@
+'use strict';
+// Offline smoke tests: mocked SDK/Gradle commands; no APK or device claim.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const scriptSource = path.resolve(__dirname, '..', 'build-local-apk.sh');
+
+function put(file, content, executable = false) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, { mode: executable ? 0o755 : 0o644 });
+}
+
+function withFixture(versions, options, check) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lola-build-check-'));
+  const sdk = path.join(root, 'sdk');
+  const log = path.join(root, 'mock.log');
+  try {
+    put(path.join(root, 'build-local-apk.sh'), fs.readFileSync(scriptSource));
+    put(path.join(root, 'gradle/wrapper/gradle-wrapper.jar'), 'mock wrapper');
+    put(path.join(sdk, 'platforms/android-34/android.jar'), 'mock platform');
+    put(path.join(root, 'gradlew'), [
+      '#!/usr/bin/env bash',
+      'printf "gradle:%s\\n" "$1" >> "$MOCK_LOG"',
+      'if [[ "${MOCK_FAIL_TASK:-}" == "$1" ]]; then exit 21; fi',
+      'if [[ "$1" == ":app:assembleDebug" ]]; then',
+      '  mkdir -p app/build/outputs/apk/debug',
+      '  printf "mock output, not a real APK\\n" > app/build/outputs/apk/debug/app-debug.apk',
+      'fi',
+      'exit 0',
+      ''
+    ].join('\n'), true);
+    for (const version of versions) {
+      const dir = path.join(sdk, 'build-tools', version);
+      put(path.join(dir, 'apksigner'), [
+        '#!/usr/bin/env bash',
+        'printf "sign:%s\\n" "$1" >> "$MOCK_LOG"',
+        'if [[ "${MOCK_FAIL_TOOL:-}" == "sign" ]]; then exit 22; fi',
+        'exit 0', ''
+      ].join('\n'), true);
+      put(path.join(dir, 'zipalign'), [
+        '#!/usr/bin/env bash',
+        'printf "align:%s\\n" "$1" >> "$MOCK_LOG"',
+        'if [[ "${MOCK_FAIL_TOOL:-}" == "align" ]]; then exit 23; fi',
+        'exit 0', ''
+      ].join('\n'), true);
+    }
+    const env = { ...process.env, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk,
+      MOCK_LOG: log, MOCK_FAIL_TASK: options.failTask || '',
+      MOCK_FAIL_TOOL: options.failTool || '', LOLA_VERIFY_INSTALL: '0' };
+    const run = spawnSync('bash', [path.join(root, 'build-local-apk.sh')], {
+      cwd: root, env, encoding: 'utf8', timeout: 15000
+    });
+    assert.equal(run.error, undefined, run.error?.message);
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+    check({ run, root, calls });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('prefers build-tools 34.0.0 and checks tests, lint, build, signature and alignment', () => {
+  withFixture(['35.0.0', '34.0.0'], {}, ({ run, root, calls }) => {
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, /build-tools\/34\.0\.0/);
+    assert.deepEqual(calls, ['gradle::app:testDebugUnitTest', 'gradle::app:lintDebug',
+      'gradle::app:assembleDebug', 'sign:verify', 'align:-c']);
+    assert.equal(fs.existsSync(path.join(root, 'out/lola-aigentic-debug.sha256')), true);
+    assert.match(run.stdout, /DEVICE INSTALL NOT VERIFIED/);
+  });
+});
+
+test('accepts version 35 when the phone SDK has no 34.0.0 verifier pair', () => {
+  withFixture(['35.0.0'], {}, ({ run, calls }) => {
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, /build-tools\/35\.0\.0/);
+    assert.equal(calls.length, 5);
+  });
+});
+
+test('rejects unsupported build-tools before starting Gradle', () => {
+  withFixture(['33.0.2'], {}, ({ run, calls }) => {
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /34\.0\.0 or newer/);
+    assert.deepEqual(calls, []);
+  });
+});
+
+test('fails closed on lint error: no APK is built or announced', () => {
+  withFixture(['34.0.0'], { failTask: ':app:lintDebug' }, ({ run, root, calls }) => {
+    assert.notEqual(run.status, 0);
+    assert.deepEqual(calls, ['gradle::app:testDebugUnitTest', 'gradle::app:lintDebug']);
+    assert.equal(fs.existsSync(path.join(root, 'out/lola-aigentic-debug.apk')), false);
+  });
+});
+
+test('fails closed when signature validation fails', () => {
+  withFixture(['34.0.0'], { failTool: 'sign' }, ({ run, root, calls }) => {
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /signature verification failed/);
+    assert.equal(calls.at(-1), 'sign:verify');
+    assert.equal(fs.existsSync(path.join(root, 'out/lola-aigentic-debug.apk')), false);
+  });
+});

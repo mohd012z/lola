@@ -9,8 +9,9 @@ package com.lola.aigentic
  * models, network, human, budget). Protocol / memory / evidence invariants
  * are identical — "same kernel" is checkable, not asserted.
  *
- *   - portable  (Android):  offline floor; L5/L6 appear only when a GGUF is
- *                           imported; L7 only with network.
+ *   - portable  (Android): local deterministic tools; importing GGUF does
+ *                           NOT make inference executable. An enabled provider
+ *                           and network allow a remote request attempt.
  *   - universal (Web):      full protocol surface over network.
  *   - heavy     (Desktop):  everything + largest budget.
  */
@@ -50,6 +51,12 @@ object Envelope {
         val budgetTokens: Int,
         val localModelCount: Int,
         val activeModel: String? = null,
+        /** Whether an executable local generation adapter is actually registered. */
+        val nativeInferenceReady: Boolean = false,
+        /** Whether routing for the selected chat has an explicitly enabled provider. */
+        val remoteProviderConfigured: Boolean = false,
+        /** This means a remote CALL can be attempted, not that it succeeded. */
+        val remoteAttemptReady: Boolean = false,
         val protocol: String = PROTOCOL_VERSION,
         val memoryModel: String = MEMORY_MODEL,
         val evidenceClasses: List<String> = EVIDENCE_CLASSES
@@ -69,7 +76,15 @@ object Envelope {
                 append(",\"human_available\":").append(humanAvailable)
                 append(",\"budget_tokens\":").append(budgetTokens)
                 append(",\"local_model_count\":").append(localModelCount)
-            append(",\"active_model\":").append(activeModel?.let { "\"$it\"" } ?: "null")
+                append(",\"native_inference_ready\":").append(nativeInferenceReady)
+                append(",\"remote_provider_configured\":").append(remoteProviderConfigured)
+                append(",\"remote_attempt_ready\":").append(remoteAttemptReady)
+                append(",\"remote_provider_status\":\"").append(when {
+                    !remoteProviderConfigured -> "not_enabled"
+                    !hasNetwork -> "network_unavailable"
+                    else -> "configured_unverified"
+                }).append('\"')
+                append(",\"active_model\":").append(activeModel?.let { "\"$it\"" } ?: "null")
                 append(",\"protocol\":\"").append(protocol).append('"')
                 append(",\"memory_model\":\"").append(memoryModel).append('"')
                 append(",\"evidence_classes\":[").append(arr(evidenceClasses)).append("]")
@@ -81,9 +96,11 @@ object Envelope {
     /**
      * [models] is model id -> total params (null when the header had no dims;
      * such models are treated as the small rung — the conservative choice).
-     * [activeModelId] selects WHICH imported model the local rungs bind to
-     * (the user's explicit activation). Null = fall back to "any imported"
-     * (documented in reasons as fallback binding).
+     * [activeModelId] selects WHICH imported model is stored/selected.
+     * [nativeInferenceReady] must be true before L5/L6 can represent an
+     * executable local model. The Aigentic WebView module supplies false.
+     * [remoteProviderConfigured] is true only if the selected chat can route
+     * to an explicitly enabled provider; it does not imply response success.
      */
     fun build(
         runtime: String,
@@ -91,6 +108,8 @@ object Envelope {
         hasNetwork: Boolean = runtime != RUNTIME_ANDROID,
         humanAvailable: Boolean = true,
         activeModelId: String? = null,
+        nativeInferenceReady: Boolean = runtime != RUNTIME_ANDROID,
+        remoteProviderConfigured: Boolean = runtime != RUNTIME_ANDROID,
         budgetTokens: Int = when (runtime) {
             RUNTIME_WEB -> BASE_BUDGET_WEB
             RUNTIME_DESKTOP -> BASE_BUDGET_DESKTOP
@@ -115,7 +134,12 @@ object Envelope {
         val small = scoped.filter { it.value == null || it.value!! < TINY_PARAM_CUTOFF }.keys
         val large = scoped.filter { it.value != null && it.value!! >= TINY_PARAM_CUTOFF }.keys
 
-        if (small.isNotEmpty() || large.isNotEmpty()) {
+        if (!nativeInferenceReady) {
+            excluded += "L5"; excluded += "L6"
+            reasons += if (models.isNotEmpty())
+                "L5/L6 excluded: GGUF files stored, but no executable local inference adapter"
+            else "L5/L6 excluded: no executable local inference adapter (GGUF not required)"
+        } else if (small.isNotEmpty() || large.isNotEmpty()) {
             if (small.isNotEmpty()) {
                 tiers += ModelTier("tiny_local", "L5", TINY_COST_RANK, "gguf:" + small.first())
                 reasons += "L5 available: ${small.size} small GGUF imported"
@@ -135,12 +159,14 @@ object Envelope {
             reasons += "L5/L6 excluded: no GGUF imported into this runtime's store"
         }
 
-        if (hasNetwork) {
-            tiers += ModelTier("remote_optional", "L7", REMOTE_COST_RANK, "remote")
-            reasons += "L7 available: network present"
+        val remoteAttemptReady = hasNetwork && remoteProviderConfigured
+        if (remoteAttemptReady) {
+            tiers += ModelTier("remote_configured", "L7", REMOTE_COST_RANK, "remote")
+            reasons += "L7 request possible: enabled provider and network; endpoint response not verified"
         } else {
             excluded += "L7"
-            reasons += "L7 excluded: no network"
+            reasons += if (!hasNetwork) "L7 excluded: network unavailable"
+                else "L7 excluded: no enabled provider for selected chat"
         }
 
         if (!humanAvailable) {
@@ -167,7 +193,10 @@ object Envelope {
             humanAvailable = humanAvailable,
             budgetTokens = budgetTokens,
             localModelCount = models.size,
-            activeModel = activeModelId?.takeIf { models.containsKey(it) }
+            activeModel = activeModelId?.takeIf { models.containsKey(it) },
+            nativeInferenceReady = nativeInferenceReady,
+            remoteProviderConfigured = remoteProviderConfigured,
+            remoteAttemptReady = remoteAttemptReady
         )
     }
 }
