@@ -133,9 +133,7 @@ jobs:
           fi
 
       - name: Upload diagnostic report
-        # Artifact quota must not override the authoritative test and health gates.
         if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
           name: lola-code-doctor-report
