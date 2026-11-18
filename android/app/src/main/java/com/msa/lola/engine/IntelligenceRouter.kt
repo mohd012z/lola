@@ -56,6 +56,10 @@ class IntelligenceRouter(
             )
             val advisory = try {
                 adviser.generate(request, cancellation)
+            } catch (e: Cancelled) {
+                throw e // Stop must not be converted into a successful hybrid answer.
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e // Preserve coroutine/transport cancellation.
             } catch (_: Throwable) {
                 return first.copy(
                     evidenceState = "SINGLE_SOURCE",
@@ -99,6 +103,8 @@ class IntelligenceRouter(
                 return c.generate(request, cancellation)
             } catch (e: Cancelled) {
                 throw e // P45: a Stop is not a provider to fail over — propagate it
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e // Coroutine cancellation must never trigger cloud-provider failover.
             } catch (e: ProviderFailure) {
                 last = e
             } catch (e: Throwable) {

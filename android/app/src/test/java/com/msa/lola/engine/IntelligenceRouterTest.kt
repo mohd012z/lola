@@ -83,4 +83,83 @@ class IntelligenceRouterTest {
         assertEquals(listOf("local"), result.provenance)
         assertTrue(result.needsRecheck)
     }
+    @Test fun hybridAdvisoryCancellationPropagates() = runTest {
+        val cancelling = object : AIProvider {
+            override val id = "cloud"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw Cancelled("user stopped")
+            }
+        }
+        val router = IntelligenceRouter(FakeLocal(true), listOf(cancelling))
+        assertThrows(Cancelled::class.java) {
+            kotlinx.coroutines.runBlocking {
+                router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+            }
+        }
+    }
+
+    @Test fun hybridAdvisoryOrdinaryFailureStillDegradesToLocal() = runTest {
+        val failing = object : AIProvider {
+            override val id = "cloud"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw ServerFailure("temporary outage")
+            }
+        }
+        val result = IntelligenceRouter(FakeLocal(true), listOf(failing))
+            .generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+        assertEquals("SINGLE_SOURCE", result.evidenceState)
+        assertTrue(result.needsRecheck)
+    }
+
+    @Test fun autoCoroutineCancellationDoesNotTryNextProvider() = runTest {
+        var fallbackCalls = 0
+        val cancelledProvider = object : AIProvider {
+            override val id = "cancelled"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw java.util.concurrent.CancellationException("stop")
+            }
+        }
+        val fallback = object : AIProvider {
+            override val id = "fallback"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                fallbackCalls++
+                return GenerateResult("should not execute", id, false)
+            }
+        }
+        val router = IntelligenceRouter(FakeLocal(false), listOf(cancelledProvider, fallback))
+        try {
+            router.generate(GenerateRequest("hello"), RoutingMode.AUTO)
+            fail("AUTO must propagate cancellation without trying another provider")
+        } catch (_: java.util.concurrent.CancellationException) {
+            // Expected: cancellation is not a recoverable provider failure.
+        }
+        assertEquals(0, fallbackCalls)
+    }
+
+    @Test fun hybridCoroutineCancellationDoesNotReturnLocalSuccess() = runTest {
+        val cancelledProvider = object : AIProvider {
+            override val id = "cancelled"
+            override val isLocal = false
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                throw java.util.concurrent.CancellationException("stop")
+            }
+        }
+        val router = IntelligenceRouter(FakeLocal(true), listOf(cancelledProvider))
+        try {
+            router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)
+            fail("HYBRID must not return a successful local response after cancellation")
+        } catch (_: java.util.concurrent.CancellationException) {
+            // Expected: cancellation must propagate.
+        }
+    }
+
 }
