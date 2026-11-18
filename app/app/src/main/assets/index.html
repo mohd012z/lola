@@ -248,12 +248,9 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div class="row">
         <button class="btn ghost" onclick="pickWorkFiles()">📄 Add files (copy)</button>
         <button class="btn ghost" onclick="pickWorkFolder()">📁 Add folder (reference)</button>
-        <button class="btn ghost" onclick="Lola.pickOfflinePdfOcr();$('ocrResult').textContent='Choose a PDF in Android Files, then tap View OCR.'">🔎 OCR PDF (offline)</button>
-        <button class="btn ghost" onclick="showOfflineOcr()">View OCR</button>
       </div>
-      <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
+      <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). PDF OCR runs automatically in the background only when an agent requests PDF content (up to 3 pages per request). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
     </div>
-    <div id="ocrResult" class="card sub" style="white-space:pre-wrap;max-height:180px;overflow:auto" aria-live="polite">Offline PDF OCR: select a PDF, then tap View OCR after processing. Page 1 only.</div>
     <div id="workList"></div>
   </div>
 </div>
