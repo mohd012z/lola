@@ -621,10 +621,12 @@ class MainActivity : AppCompatActivity() {
         chatError = null
         lastChat = System.currentTimeMillis()
         Thread {
-            val bound = chatSessions.get(sid)?.providerId
-                ?.takeIf { it != null && it.isNotBlank() }
-                ?.takeIf { pid -> providerStore.get(pid) != null }
-            val provider = bound?.let { providerStore.get(it) } ?: providerStore.active
+            // An explicitly bound, now-disabled provider MUST NOT be used or
+            // silently replaced with another billable endpoint.
+            val provider = ProviderRoutingPolicy.resolve(
+                providerStore.list(),
+                chatSessions.get(sid)?.providerId,
+            )
             val history = chatSessions.load(sid).takeLast(31)
             chatSessions.append(sid, ChatMessage("user", msg))
             var reply: String
@@ -1049,7 +1051,10 @@ class MainActivity : AppCompatActivity() {
             val msg = text.trim()
             if (msg.isEmpty() || assistantPending) return
             val sid = assistantEnsure()
-            val provider = assistantProviders.list().firstOrNull { it.enabled }
+            val provider = ProviderRoutingPolicy.resolve(
+                assistantProviders.list(),
+                assistantSessions.get(sid)?.providerId,
+            )
             assistantPending = true
             assistantError = null
             assistantSessions.append(sid, ChatMessage("user", msg))
@@ -1082,11 +1087,9 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantEnsure()
             val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
             assistantSessions.bindProvider(sid, id)
-            if (id != null) {
-                assistantProviders.list().filter { it.enabled }.forEach { p ->
-                    if (p.id != id) assistantProviders.save(p.copy(enabled = false))
-                }
-            }
+            // Binding a provider in this panel must not toggle its global
+            // enabled state. Enable/Disable in Plugins is the only consent
+            // control for starting new cloud requests.
         }
 
         @android.webkit.JavascriptInterface
@@ -1423,15 +1426,19 @@ class MainActivity : AppCompatActivity() {
         fun saveProvider(json: String): Boolean {
             return try {
                 val j = JSONObject(json)
-                val existing = j.optString("id", "").let { if (it.isBlank()) null else providerStore.get(it) }
-                val p = Provider(
+                val requestedId = j.optString("id", "")
+                val existing = requestedId.takeIf { it.isNotBlank() }?.let { providerStore.get(it) }
+                require(requestedId.isBlank() || existing != null) { "Provider no longer exists." }
+                val draft = Provider(
                     id = existing?.id ?: "p" + System.currentTimeMillis().toString(36),
                     name = j.optString("name", "provider"),
                     baseUrl = j.optString("base_url").trimEnd('/'),
                     apiKey = j.optString("api_key"),
                     model = j.optString("model"),
-                    enabled = j.optBoolean("enabled", false)
+                    enabled = j.optBoolean("enabled", false),
+                    format = j.optString("format", existing?.format ?: "openai"),
                 )
+                val p = ProviderEditPolicy.merge(existing, draft)
                 providerStore.save(p)
                 if (p.enabled) disableOtherProviders(p.id)
                 true
@@ -1450,6 +1457,20 @@ class MainActivity : AppCompatActivity() {
             providerStore.save(p.copy(enabled = true))
             disableOtherProviders(id)
             return true
+        }
+
+        /** Disconnect this provider for future requests without deleting the credential.
+         *  A request already in flight may finish; the app does not cancel it here.
+         */
+        @android.webkit.JavascriptInterface
+        fun providerDisabled(id: String): Boolean {
+            val p = providerStore.get(id) ?: return false
+            return try {
+                providerStore.save(p.copy(enabled = false))
+                true
+            } catch (e: Exception) {
+                false
+            }
         }
 
         private fun disableOtherProviders(keepId: String) {

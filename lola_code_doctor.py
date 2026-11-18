@@ -53,7 +53,7 @@ def inspect(path,fix=False):
     elif ext in (".js",".mjs",".cjs") and shutil.which("node"):
         checks.append(_run(["node","--check",str(path)],path.parent))
     elif ext==".sh" and shutil.which("bash"):
-        checks.append(_run(["bash","-n",str(path)],path.parent))
+        checks.append(_run(["bash","-n",str(path.resolve())],path.parent))
     elif ext in (".xml",".svg"):
         try:
             import xml.etree.ElementTree as ET

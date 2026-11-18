@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 
 class PluginLayerTest {
 
@@ -178,6 +179,26 @@ class PluginLayerTest {
         // delete
         assertTrue(ps2.remove("gpt"))
         assertNull(ps2.active)
+    }
+
+    @Test
+    fun `provider secret file is not readable or writable by other users`() {
+        val dir = tempDir("provider_perms")
+        val store = ProviderStore(dir)
+        store.save(Provider("private", "OpenAI", "https://api.openai.com",
+            "test-secret-not-real", "gpt-4o-mini", true))
+        val path = File(dir, "private.json").toPath()
+        val perms = try {
+            Files.getPosixFilePermissions(path)
+        } catch (_: UnsupportedOperationException) {
+            return // Host filesystem has no POSIX mode bits (for example Windows).
+        }
+        assertTrue("owner should be able to read", PosixFilePermission.OWNER_READ in perms)
+        assertTrue("owner should be able to write", PosixFilePermission.OWNER_WRITE in perms)
+        for (bit in listOf(
+            PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_WRITE,
+            PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_WRITE,
+        )) assertFalse("provider secret exposed via $bit", bit in perms)
     }
 
     @Test

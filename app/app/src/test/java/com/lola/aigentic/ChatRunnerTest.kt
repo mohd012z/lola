@@ -84,11 +84,11 @@ class ChatRunnerTest {
     }
 
     @Test
-    fun `session bound provider wins over global active`() {
+    fun `enabled session bound provider wins over global active`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "prov"))
         store.save(prov("global", "g", enabled = true))
-        store.save(prov("bound", "b", enabled = false))
+        store.save(prov("bound", "b", enabled = true))
         val sessions = ChatSessions(File(dir, "chat"))
         val client = CapturingClient()
         val runner = makeRunner(dir, store, sessions, client)
@@ -98,6 +98,44 @@ class ChatRunnerTest {
 
         runner.run("hi", false)
         assertEquals("bound", client.lastProvider?.id)
+    }
+
+    @Test
+    fun `disabled session binding cannot bypass API disconnect or fall back to another endpoint`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("global", "g", enabled = true))
+        store.save(prov("bound", "b", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val client = CapturingClient()
+        val runner = makeRunner(dir, store, sessions, client)
+        val sid = runner.ensureSession()
+        sessions.bindProvider(sid, "bound")
+        store.save(prov("bound", "b", enabled = false))
+
+        runner.run("avoid charges", false)
+        assertNull(client.lastProvider)
+        assertNull(client.lastMessages)
+        assertTrue(sessions.load(sid).last().content.contains("L0"))
+    }
+
+    @Test
+    fun `removed session provider does not silently route to an enabled provider`() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("global", "g", enabled = true))
+        store.save(prov("bound", "b", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val client = CapturingClient()
+        val runner = makeRunner(dir, store, sessions, client)
+        val sid = runner.ensureSession()
+        sessions.bindProvider(sid, "bound")
+        store.remove("bound")
+
+        runner.run("avoid unintended endpoint", false)
+        assertNull(client.lastProvider)
+        assertNull(client.lastMessages)
+        assertTrue(sessions.load(sid).last().content.contains("L0"))
     }
 
     @Test

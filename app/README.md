@@ -46,6 +46,77 @@ export ANDROID_HOME=/path/to/android-sdk
 Or on GitHub: the `android-build` workflow builds on push and publishes the
 APK as a workflow artifact (download link lives on the PR page).
 
+## Build without paid GitHub Actions minutes
+
+You can build this Aigentic APK locally even when the repository's GitHub Actions
+runner budget is exhausted. You need a laptop/desktop (Linux, macOS, or Windows
+with Bash), JDK 17+, and the Android SDK platform **34** plus build tools
+**34.0.0**. The command uses Gradle dependencies and may need internet on first
+run; it does not call the OpenAI API or consume GitHub Actions minutes.
+
+```bash
+cd app
+export ANDROID_HOME="$HOME/Android/Sdk"  # replace with your SDK location
+bash build-local-apk.sh
+```
+
+The script runs `:app:testDebugUnitTest`, `:app:assembleDebug`, verifies the
+debug APK's cryptographic signature with `apksigner`, checks its zip alignment,
+and copies it to:
+
+```text
+app/out/lola-aigentic-debug.apk
+app/out/lola-aigentic-debug.sha256
+```
+
+No APK is announced as verified unless **all** these gates pass. A debug APK
+is appropriate for on-device testing, not public production distribution.
+If you already installed LOLA under another signing key, Android may reject
+`adb install -r`; do not uninstall your current app without first backing up
+any app-local data you want to preserve.
+
+### Billing boundaries
+
+- **GitHub Actions**: The repository owner can configure spending limits in
+  GitHub billing. Standard hosted runners for eligible private projects use
+  the plan's included minutes first; builds can stop when quota is exhausted.
+  Local builds do not consume those minutes.
+- **OpenAI API**: The ChatGPT subscription is not API credit. A model request
+  needs available API credit or a billable API account, and can incur charges.
+  There is no client-side toggle that makes a paid API model unlimited/free.
+- **Offline**: Importing GGUF weights is distinct from executing inference.
+  Aigentic's Kotlin/WebView runtime does not yet provide native GGUF
+  text generation; a configured local Ollama/llama.cpp server is an alternative
+  without OpenAI API calls. The separate native Android LOLA module has its
+  own inference implementation and build pipeline.
+- Never commit, paste into an issue, or place an API key into a build workflow.
+  Keep API use opt-in and inspect the provider settings before sending prompts.
+
+## Connect OpenAI while keeping GitHub spending off
+
+1. Open **LOLA Aigentic → ☰ → Plugins (providers)**.
+2. Select **OpenAI (ChatGPT API)**. The preset provides the correct host root
+   `https://api.openai.com` and model `gpt-4o-mini`.
+3. Enter your **OpenAI Platform API key** locally on the device. Do not put the
+   key into GitHub secrets, source code, commit messages, or this README.
+4. **Save provider**. The OpenAI preset is intentionally **disabled** on first
+   creation: you must tap **Enable** in Plugins to allow new API requests.
+5. When you no longer want LOLA to initiate cloud requests, tap **Disable**.
+   New chat/agent/mini-chat requests bound to that disabled provider fall back
+   to labeled local L0 status, rather than sending to another paid provider.
+   Already-running network calls can still complete.
+
+**Billing separation:** GitHub Actions spending can remain disabled.
+This does not grant OpenAI API credits: API model requests still require
+available credits or paid API billing. A ChatGPT subscription alone is not
+the same as OpenAI Platform API billing.
+
+**Offline limitation:** The `app/` Aigentic APK currently cannot execute
+imported GGUF weights on-device. Disabling cloud providers only gives the
+limited deterministic L0 fallback, not fully offline LLM chat. Real local
+inference is implemented in the separate `android/` module or can be
+provided by a user-configured local model server.
+
 ## Install on the phone
 
 ```
