@@ -78,9 +78,10 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
+          emulator-boot-timeout: 900
           profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 3072
           script: |
             # NOTE: the emulator-runner executes each line in its OWN `sh -c`, so
             # shell state does NOT persist across lines — no variables, no
@@ -132,9 +133,10 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
+          emulator-boot-timeout: 900
           profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 3072
           script: |
             set -eu
             test -f /tmp/lola-apk/app-debug.apk

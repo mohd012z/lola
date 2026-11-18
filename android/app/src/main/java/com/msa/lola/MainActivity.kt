@@ -1,6 +1,18 @@
 package com.msa.lola
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.app.AppOpsManager
+import android.os.Process
+import android.content.pm.PackageManager
+import android.Manifest
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import com.msa.lola.roast.RoastBubbleService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
@@ -24,6 +36,25 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private fun startRoastBubble() {
+        if (!Settings.canDrawOverlays(this)) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+        val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+        val allowed = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+        if (!allowed) {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7315)
+            return
+        }
+        startForegroundService(Intent(this, RoastBubbleService::class.java))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // P40: the runtime controller is the governing composition boundary —
@@ -56,7 +87,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                    Box(Modifier.fillMaxSize()) {
+                        LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                        Button(onClick = { startRoastBubble() }, modifier = Modifier.align(Alignment.TopEnd)) {
+                            Text("🔥 Roast")
+                        }
+                    }
                 }
             }
         }
