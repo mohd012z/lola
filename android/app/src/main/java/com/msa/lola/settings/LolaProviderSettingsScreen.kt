@@ -1,5 +1,6 @@
 package com.msa.lola.settings
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -12,6 +13,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.msa.lola.cloud.FreeLlmPresets
 import com.msa.lola.cloud.MindaProviderDefaults
 import com.msa.lola.cloud.ProviderFactory
 import com.msa.lola.cloud.ProviderProbe
@@ -75,6 +77,28 @@ fun LolaProviderSettingsScreen(
             )
             IconButton(onClick = { showToken = !showToken }) {
                 Text(if (showToken) "HIDE" else "SHOW", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+
+        // P49: free-tier one-tap prefills (Minda pattern — fills the form;
+        // Save is still an explicit action). The preset also seeds the
+        // in-app quota pacing for that provider (FreeLlmPresets.quotaFor).
+        Text("Presets (one tap fills the form):", style = MaterialTheme.typography.labelMedium)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FreeLlmPresets.ALL.forEach { preset ->
+                FilterChip(
+                    selected = id == preset.id,
+                    onClick = {
+                        id = preset.id
+                        baseUrl = preset.baseUrl
+                        model = preset.model
+                        status = preset.note
+                    },
+                    label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
+                )
             }
         }
 

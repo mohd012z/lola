@@ -11,6 +11,8 @@ import com.msa.lola.engine.Cancelled
 import com.msa.lola.engine.GenerateRequest
 import com.msa.lola.engine.GenerateResult
 import com.msa.lola.engine.IntelligenceRouter
+import com.msa.lola.engine.QuotaGuard
+import com.msa.lola.cloud.FreeLlmPresets
 import com.msa.lola.engine.FailureKind
 import com.msa.lola.engine.LocalEngine
 import com.msa.lola.engine.NoProviderAvailable
@@ -104,9 +106,23 @@ class LolaRuntimeController(
      * P19C injection seam: atomically replace the registered cloud providers.
      * Called by the composition root (later: ProviderFactory output); the
      * router is derived, so the next submit already sees the new set.
+     *
+     * P49: a provider id that is one of the known free tiers gets its
+     * [QuotaGuard] registered (preset pacing); ids leaving the set are
+     * FORGOTTEN (their penalty/quota state does not outlive the config).
      */
     fun registerProviders(providers: List<AIProvider>) {
-        external = providers.filter { it.id.isNotBlank() }
+        val kept = providers.filter { it.id.isNotBlank() }
+        external.forEach { p ->
+            if (p.id !in kept.map { it.id }) IntelligenceRouter.forget(p.id)
+        }
+        kept.forEach { p ->
+            val quota = FreeLlmPresets.quotaFor(p.id)?.let { (rpm, tpm) ->
+                QuotaGuard(rpm = rpm, tpm = tpm)
+            }
+            if (quota != null) IntelligenceRouter.noteQuota(p.id, quota)
+        }
+        external = kept
     }
 
     val registeredProviders: List<String>
