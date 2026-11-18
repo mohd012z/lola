@@ -13,6 +13,24 @@ import java.util.concurrent.TimeUnit
 
 /** Offline OCR of one PDF page; call on a worker thread. Page numbers start at 1. */
 internal object OfflinePdfOcr {
+    /** Bounded, demand-driven OCR. Never runs when a folder is merely attached. */
+    fun scanPages(context: Context, uri: Uri, maxPages: Int = 3): String {
+        require(maxPages in 1..10) { "Page limit must be 1..10" }
+        val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
+            ?: error("Cannot open selected PDF")
+        val pageCount = descriptor.use { PdfRenderer(it).use { renderer -> renderer.pageCount } }
+        val count = minOf(pageCount, maxPages)
+        val result = StringBuilder()
+        for (page in 1..count) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("OCR cancelled")
+            val text = scan(context, uri, page).ifBlank { "(No Latin text detected)" }
+            result.append("[Page ").append(page).append("]\n").append(text.take(4000)).append("\\n")
+        }
+        if (pageCount > count) result.append("[Remaining ").append(pageCount - count)
+            .append(" pages not scanned; bounded on-demand preview]")
+        return result.toString()
+    }
+
     fun scan(context: Context, uri: Uri, pageNumber: Int): String {
         require(pageNumber > 0) { "Page must be 1 or greater" }
         val fd = context.contentResolver.openFileDescriptor(uri, "r")
