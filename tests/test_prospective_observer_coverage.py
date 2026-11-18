@@ -52,6 +52,7 @@ class ProspectiveObserverCoverageTests(unittest.TestCase):
                 "LOLA V3 R1 Verification",
                 "Lola Bot Health",
                 "Lola Code Doctor",
+                "Runner provisioning probe",
                 "Toolchain smoke check",
             ],
         )

@@ -1,0 +1,30 @@
+name: Runner provisioning probe
+
+# Isolated from Android builds: determines whether GitHub can start even a
+# minimal hosted job. A failure before the first step is NOT an Android failure.
+on:
+  push:
+    branches:
+      - fix/repair-audit-20261020
+    paths:
+      - .github/workflows/runner-provisioning-probe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hosted-runner-probe:
+    name: Hosted runner allocation (no checkout)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm job steps can execute
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "RUNNER_PROBE_STARTED"
+          echo "OS=${RUNNER_OS}"
+          echo "ARCH=${RUNNER_ARCH}"
+          echo "EVENT=${GITHUB_EVENT_NAME}"
+          echo "RUNNER_PROBE_PASSED"
