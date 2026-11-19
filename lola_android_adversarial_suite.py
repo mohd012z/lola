@@ -65,7 +65,7 @@ def run_android_adversarial_suite_smoke(root: Path | None = None) -> dict:
     # 4. the workflow: build compiles + uploads the androidTest APK, connected-check runs it
     checks.append(("workflow_builds_androidtest_apk", "assembleDebugAndroidTest" in yml))
     checks.append(("workflow_uploads_androidtest_apk", "lola-debug-androidtest-apk" in yml))
-    checks.append(("workflow_connected_check_job", "Stage APKs for local emulator checks" in yml and yml.count("reactivecircus/android-emulator-runner@v2") == 2 and "adb install -r" in yml))
+    checks.append(("workflow_connected_check_job", "Stage APKs for local emulator checks" in yml and yml.count("reactivecircus/android-emulator-runner@v2") == 1 and "adb install -r" in yml))
     checks.append(("workflow_instruments_adversarial", "am instrument" in yml
                    and "AdversarialControllerInstrumentedTest" in yml
                    and "CredentialAtRestInstrumentedTest" in yml
