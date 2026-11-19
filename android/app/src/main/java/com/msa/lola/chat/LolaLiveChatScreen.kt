@@ -45,6 +45,8 @@ fun LolaLiveChatScreen(
     // routes to bridge.submitAgent and the routing chips below are ignored.
     var agentMode by remember { mutableStateOf(false) }
     var mseepeeMode by remember { mutableStateOf(false) }
+    var selectedSpecialist by remember { mutableStateOf<LolaSpecialist?>(null) }
+    var specialistMenuOpen by remember { mutableStateOf(false) }
     // Phase A: live agent progress line ("agent • round 2 • calling local_answer").
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -96,7 +98,7 @@ fun LolaLiveChatScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("LOLA", style = MaterialTheme.typography.headlineMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (mseepeeMode) "MSEEPE" else if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
+                Text(if (selectedSpecialist != null) selectedSpecialist!!.title else if (mseepeeMode) "MSEEPE" else if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { showSettings = true }) { Text("Provider") }
             }
@@ -123,7 +125,7 @@ fun LolaLiveChatScreen(
                 ) {
                     // Phase A: show live round/tool activity for an agent run
                     // instead of a bare dead spinner.
-                    if ((agentMode || mseepeeMode) && agentProgress.isNotEmpty()) {
+                    if ((agentMode || mseepeeMode || selectedSpecialist != null) && agentProgress.isNotEmpty()) {
                         Text(agentProgress, style = MaterialTheme.typography.bodySmall)
                     }
                     CircularProgressIndicator()
@@ -166,17 +168,46 @@ fun LolaLiveChatScreen(
             }
         }
 
+        // Selection alone does not start an agent.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                OutlinedButton(onClick = { specialistMenuOpen = true },
+                    enabled = state !is ChatBridgeState.Loading) {
+                    Text(selectedSpecialist?.title ?: "Choose specialist (off)")
+                }
+                DropdownMenu(expanded = specialistMenuOpen,
+                    onDismissRequest = { specialistMenuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Off — normal chat") }, onClick = {
+                        selectedSpecialist = null
+                        specialistMenuOpen = false
+                    })
+                    LolaSpecialist.entries.forEach { specialist ->
+                        DropdownMenuItem(text = { Text(specialist.title) }, onClick = {
+                            selectedSpecialist = specialist
+                            agentMode = false
+                            mseepeeMode = false
+                            specialistMenuOpen = false
+                        })
+                    }
+                }
+            }
+        }
+        if (selectedSpecialist != null) {
+            Text("On demand only. Run may use your configured online provider; do not include private files.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+
         // Phase A: agent toggle. When on, it supersedes the routing chips
         // (the agent path is cloud-orchestrated with on-device tools).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
                 selected = mseepeeMode,
-                onClick = { mseepeeMode = !mseepeeMode; if (mseepeeMode) agentMode = false },
+                onClick = { mseepeeMode = !mseepeeMode; if (mseepeeMode) { agentMode = false; selectedSpecialist = null } },
                 label = { Text("MSEEPE") },
             )
             FilterChip(
                 selected = agentMode,
-                onClick = { agentMode = !agentMode; if (agentMode) mseepeeMode = false },
+                onClick = { agentMode = !agentMode; if (agentMode) { mseepeeMode = false; selectedSpecialist = null } },
                 label = { Text("Agent") },
                 trailingIcon = {
                     Text(
@@ -196,8 +227,8 @@ fun LolaLiveChatScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             RoutingMode.entries.forEach { item ->
                 FilterChip(
-                    selected = !agentMode && !mseepeeMode && mode == item,
-                    enabled = !agentMode && !mseepeeMode,
+                    selected = selectedSpecialist == null && !agentMode && !mseepeeMode && mode == item,
+                    enabled = selectedSpecialist == null && !agentMode && !mseepeeMode,
                     onClick = { mode = item },
                     label = { Text(item.name) },
                 )
@@ -210,7 +241,7 @@ fun LolaLiveChatScreen(
                 value = prompt,
                 onValueChange = { prompt = it },
                 modifier = Modifier.weight(1f),
-                label = { Text(if (mseepeeMode) "MSEEPE task" else if (agentMode) "Message (agent)" else "Message") },
+                label = { Text(if (selectedSpecialist != null) "Specialist task" else if (mseepeeMode) "MSEEPE task" else if (agentMode) "Message (agent)" else "Message") },
                 enabled = !loading,
             )
             // P45 (thread P19E, §9 Concurrency): Stop mid-generation — the
@@ -227,9 +258,12 @@ fun LolaLiveChatScreen(
                         val submitted = prompt
                         stopRequested = false
                         state = ChatBridgeState.Loading
-                        agentProgress = if (agentMode || mseepeeMode) "agent • starting" else ""
+                        agentProgress = if (agentMode || mseepeeMode || selectedSpecialist != null) "agent • starting" else ""
                         scope.launch {
-                            val next = if (mseepeeMode) {
+                            val specialistAtSubmit = selectedSpecialist
+                            val next = if (specialistAtSubmit != null) {
+                                bridge.submitSpecialist(specialistAtSubmit, submitted)
+                            } else if (mseepeeMode) {
                                 if (submitted.startsWith("/search-work ")) {
                                     val hits = withContext(Dispatchers.IO) {
                                         workIndex.search(submitted.removePrefix("/search-work "))
@@ -252,7 +286,7 @@ fun LolaLiveChatScreen(
                         }
                     },
                     enabled = prompt.isNotBlank(),
-                ) { Text(if (agentMode || mseepeeMode) "Run" else "Send") }
+                ) { Text(if (selectedSpecialist != null || agentMode || mseepeeMode) "Run" else "Send") }
             }
         }
     }
