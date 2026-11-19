@@ -150,6 +150,24 @@ Report using PLAN, IMPLEMENTED, VERIFIED, PENDING. User task:
     }
 
     /**
+     * Explicitly invoked specialist. Uses the existing bounded agent runtime,
+     * not an independent unrestricted tool executor. Cloud routing may occur
+     * according to the configured provider; UI must disclose that before Run.
+     */
+    suspend fun submitSpecialist(specialist: LolaSpecialist, task: String): ChatBridgeState {
+        val clean = task.trim()
+        if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a specialist task.")
+        val instruction = """You are LOLA's ${specialist.title} specialist.
+Role: ${specialist.instruction}
+Only use tools that are actually available and authorized. Do not claim
+execution, tests, source access or deployment without evidence.
+Do not send private files to a remote provider without explicit consent.
+Return FACT, EVIDENCE, UNKNOWN, NEXT ACTION. User request:
+""" + clean
+        return submitAgent(instruction)
+    }
+
+    /**
      * P45 (thread P19E): stop the in-flight generation. Returns false when
      * nothing is running (a double-Stop is a no-op). The transport aborts the
      * connection; the session becomes CANCELLED.
