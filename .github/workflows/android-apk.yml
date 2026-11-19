@@ -49,6 +49,14 @@ jobs:
           test -f "third_party/llama.cpp/CMakeLists.txt"
           echo "Pinned llama.cpp source was compiled through the Android native build."
           echo "::warning::Install, launch, real GGUF load/inference, lifecycle, and physical resource behavior require emulator/device evidence."
+      - name: Publish compiled debug APK before emulator checks
+        id: early_apk_upload
+        continue-on-error: true # Artifact quota does not conceal build/emulator results
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
       - name: Reclaim generated build intermediates before emulator
         run: |
           # Preserve the compiled app and androidTest APKs; remove only disposable build intermediates.
@@ -70,7 +78,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk /tmp/lola-apk/app-debug.apk
           find app/build/outputs/apk -name '*androidTest*.apk' -exec cp {} /tmp/lola-androidtest-apk/ \;
           test -n "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' -print -quit)"
-      - name: Emulator install, launch and relaunch smoke
+      - name: Emulator smoke and P19H instrumentation (single boot)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -100,18 +108,7 @@ jobs:
             adb logcat -d > /tmp/logcat-2.txt
             grep -q "com.msa.lola/.MainActivity" /tmp/activity-2.txt
             ! grep -E "FATAL EXCEPTION.*com.msa.lola|ANR in com.msa.lola" /tmp/logcat-2.txt
-      - name: "P19H instrumentation adversarial suite (real Keystore + device timing; no model, no network)"
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          disk-size: 2048M
-          ram-size: 1536M
-          heap-size: 256M
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
+            # Run instrumentation on the same emulator instance.
             # NOTE: the emulator-runner executes each line in its OWN `sh -c`, so
             # shell state does NOT persist across lines — no variables, no
             # backslash continuations; `;`/`&&` keep a compound on ONE line.
@@ -147,13 +144,6 @@ jobs:
             # purpose.)
             grep -q "OK (" /tmp/instr-adversarial.txt
             grep -q "OK (" /tmp/instr-credential.txt
-      - id: apk_upload
-        continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
       - id: test_upload
         continue-on-error: true
         uses: actions/upload-artifact@v4
