@@ -14,7 +14,7 @@ def test_gradle_cache_reclaimed_after_build_before_emulator():
     cleanup = source.index("- name: Reclaim generated build intermediates before emulator")
     cache_delete = source.index('rm -rf "$HOME/.gradle/caches"')
     stage = source.index("- name: Stage APKs for local emulator checks")
-    emulator = source.index("- name: Emulator install, launch and relaunch smoke")
+    emulator = source.index("- name: Emulator smoke and P19H instrumentation (single boot)")
     assert build < cleanup < cache_delete < stage < emulator
     cleanup_block = source[cleanup:stage]
     assert "test -s app/build/outputs/apk/debug/app-debug.apk" in cleanup_block
