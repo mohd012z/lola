@@ -78,21 +78,31 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk /tmp/lola-apk/app-debug.apk
           find app/build/outputs/apk -name '*androidTest*.apk' -exec cp {} /tmp/lola-androidtest-apk/ \;
           test -n "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' -print -quit)"
+      - name: Enable KVM when available
+        run: |
+          if [ -c /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+            test -r /dev/kvm && test -w /dev/kvm
+          else
+            echo "::warning::KVM unavailable; software emulation requires longer service readiness."
+          fi
       - name: Emulator smoke and P19H instrumentation (single boot)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           disk-size: 2048M
-          ram-size: 1536M
+          ram-size: 3072M
           heap-size: 256M
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             set -eu
             test -f /tmp/lola-apk/app-debug.apk
-            adb install -r /tmp/lola-apk/app-debug.apk
+            for i in $(seq 1 30); do if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ] && timeout 15 adb shell cmd package path android 2>/dev/null | grep -q "^package:" && timeout 15 adb shell dumpsys activity activities >/dev/null 2>&1; then echo "Android package and activity services ready"; exit 0; fi; sleep 5; done; adb devices -l; exit 1
+            for i in 1 2 3; do if timeout 120 adb install -r /tmp/lola-apk/app-debug.apk; then exit 0; fi; sleep 10; done; exit 1
             adb logcat -c
             adb shell am start -n com.msa.lola/.MainActivity
             sleep 8
@@ -115,8 +125,8 @@ jobs:
             test -n "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
             test -n "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
             find /tmp/lola-apk /tmp/lola-androidtest-apk -name '*.apk' -print
-            adb install -r "$(find /tmp/lola-apk -name 'app-debug.apk' | head -1)"
-            adb install -r "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"
+            adb shell pm path com.msa.lola | grep -q "^package:"
+            for i in 1 2 3; do if timeout 120 adb install -r "$(find /tmp/lola-androidtest-apk -name '*androidTest*.apk' | head -1)"; then exit 0; fi; sleep 10; done; exit 1
             # Pre-compile the app AND test dex on THIS unaccelerated x86_64
             # emulator (a cold instrumented process would otherwise dex2oat under
             # the ~20s process-startup ANR window -> "failed to complete startup"
