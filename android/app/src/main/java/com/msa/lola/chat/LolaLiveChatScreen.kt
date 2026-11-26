@@ -114,6 +114,8 @@ fun LolaLiveChatScreen(
             Text(workStatus, style = MaterialTheme.typography.bodySmall)
         }
 
+        com.msa.lola.hermes.HermesPanel(enabled = state !is ChatBridgeState.Loading)
+
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (val current = state) {
                 ChatBridgeState.Idle -> Text("Ask LOLA anything.")
