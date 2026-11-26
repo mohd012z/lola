@@ -52,7 +52,7 @@ fun DatabasePanel(bridge: LolaChatBridge, enabled: Boolean) {
         busy=true;status="Working…"
         job=scope.launch {
             try{block()}catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?.take(180) ?: "Operation failed"}
-            finally{busy=false}
+            finally{busy=false;job=null}
         }
     }
     val restorePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri ->
@@ -93,27 +93,27 @@ fun DatabasePanel(bridge: LolaChatBridge, enabled: Boolean) {
                 Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     Text(status,style=MaterialTheme.typography.bodySmall)
                     if(backupMode) {
-                        Text("Chat text only. No imported files, API keys or model files. Telegram uploads are manual. Keep the recovery password separately.")
-                        OutlinedTextField(token,{token=it.trim().take(150)},label={Text("Replacement bot token")},visualTransformation=PasswordVisualTransformation(),enabled=!busy)
-                        OutlinedTextField(group,{group=it.trim().take(24)},label={Text("Negative group ID")},enabled=!busy)
+                        Text("Chat text only; imported files, model files and the credential store are excluded. Secrets pasted into chats are included. Telegram uploads are manual. Keep the recovery password separately.")
+                        OutlinedTextField(token,{token=it.trim().take(150)},label={Text("Replacement bot token")},visualTransformation=PasswordVisualTransformation(),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password),enabled=!busy && confirm!="upload")
+                        OutlinedTextField(group,{group=it.trim().take(24)},label={Text("Negative group ID")},enabled=!busy && confirm!="upload")
                         Text("To discover: send /lola_pair@Loladbbot in Myloladb, then tap Discover.")
                         Row {
-                            TextButton(enabled=!busy && token.isNotBlank(),onClick={val t=token;runTask{
+                            TextButton(enabled=!busy && confirm!="upload" && token.isNotBlank(),onClick={val t=token;runTask{
                                 val ids=withContext(Dispatchers.IO){TelegramBackup(t).discover()}
                                 if(ids.size==1){group=ids.single().toString();status="Group found; verify before upload"}
                                 else status="No unique matching group. Check pairing command or enter ID manually."
                             }}){Text("Discover")}
-                            TextButton(enabled=!busy && token.isNotBlank() && group.toLongOrNull()!=null,onClick={val t=token;val id=group.toLong();runTask{
+                            TextButton(enabled=!busy && confirm!="upload" && token.isNotBlank() && group.toLongOrNull()!=null,onClick={val t=token;val id=group.toLong();runTask{
                                 val g=withContext(Dispatchers.IO){TelegramBackup(t).verify(id)}
                                 status="Bot and Myloladb verified • forum="+g.forum+" • manage topics="+g.manageTopics
                             }}){Text("Verify")}
                         }
-                        OutlinedTextField(password,{password=it.take(256)},label={Text("Recovery password (16+ characters)")},visualTransformation=PasswordVisualTransformation(),enabled=!busy)
-                        TextButton(enabled=!busy && password.length>=16,onClick={exportPicker.launch("lola-backup.lolabk")}){Text("Export encrypted backup")}
-                        TextButton(enabled=!busy && password.length>=16,onClick={restorePicker.launch(arrayOf("*/*"))}){Text("Restore downloaded backup")}
-                        Button(enabled=!busy && password.length>=16 && token.isNotBlank() && group.toLongOrNull()!=null,onClick={confirm="upload"}){Text("Back up to Myloladb")}
+                        OutlinedTextField(password,{password=it.take(256)},label={Text("Recovery password (16+ characters)")},visualTransformation=PasswordVisualTransformation(),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password),enabled=!busy && confirm!="upload")
+                        TextButton(enabled=!busy && confirm!="upload" && password.length>=16,onClick={exportPicker.launch("lola-backup.lolabk")}){Text("Export encrypted backup")}
+                        TextButton(enabled=!busy && confirm!="upload" && password.length>=16,onClick={restorePicker.launch(arrayOf("*/*"))}){Text("Restore downloaded backup")}
+                        Button(enabled=!busy && confirm!="upload" && password.length>=16 && token.isNotBlank() && group.toLongOrNull()!=null,onClick={confirm="upload"}){Text("Back up to Myloladb")}
                         if(confirm=="upload") {
-                            Text("Upload all saved chat text as one encrypted document? No automatic retries. If interrupted, check the group before retrying.")
+                            Text("Upload all saved chat text as one encrypted document to Myloladb ($group)? No automatic retries. If interrupted, check the group before retrying.")
                             Row{
                                 TextButton(onClick={confirm=""}){Text("Cancel")}
                                 Button(onClick={
@@ -133,12 +133,12 @@ fun DatabasePanel(bridge: LolaChatBridge, enabled: Boolean) {
                         }
                     }else {
                         Row{
-                            Button(enabled=!busy,onClick={runTask{val id=withContext(Dispatchers.IO){database(context){it.create("New chat")}};refresh(id);status="New chat"}}){Text("New chat")}
+                            Button(enabled=!busy,onClick={confirm="";text="";runTask{val id=withContext(Dispatchers.IO){database(context){it.create("New chat")}};refresh(id);status="New chat"}}){Text("New chat")}
                             TextButton(enabled=!busy,onClick={backupMode=true;confirm=""}){Text("Backup")}
                         }
                         Text("Select a chat • local inference only")
                         for(chat in chats) {
-                            TextButton(enabled=!busy,onClick={runTask{refresh(chat.id);status="Chat opened"}}){Text((if(chat.id==active)"● " else "")+chat.title)}
+                            TextButton(enabled=!busy,onClick={confirm="";text="";runTask{refresh(chat.id);status="Chat opened"}}){Text((if(chat.id==active)"● " else "")+chat.title)}
                         }
                         if(active!=null) {
                             OutlinedTextField(title,{title=it.take(120)},label={Text("Chat title")},enabled=!busy)
