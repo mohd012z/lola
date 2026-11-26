@@ -1,46 +1,8 @@
 name: Lola Code Doctor
 
+# Temporary containment for issue #231; run manually only after RM0 capacity is confirmed.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "**.py"
-      - "**.js"
-      - "**.mjs"
-      - "**.cjs"
-      - "**.ts"
-      - "**.tsx"
-      - "**.java"
-      - "**.kt"
-      - "**.kts"
-      - "**.c"
-      - "**.h"
-      - "**.cpp"
-      - "**.hpp"
-      - "**.cs"
-      - "**.vb"
-      - "**.vbs"
-      - "**.sh"
-      - "**.ps1"
-      - "**.mq4"
-      - "**.mq5"
-      - "**.smali"
-      - "**.json"
-      - "**.xml"
-      - "**.svg"
-      - "**.css"
-      - "**.html"
-      - "**.yml"
-      - "**.yaml"
-      - "lola_code_doctor.py"
-      - "lola_bot_health.py"
-      - "lola_code_specialists.py"
-      - "lola_ex_fallback_bots.py"
-      - "lola_extractor_dispatcher.py"
-      - "lola_extractor_library.py"
-      - ".github/workflows/code-doctor.yml"
-  schedule:
-    - cron: "17 2 * * *"
 
 permissions:
   contents: write

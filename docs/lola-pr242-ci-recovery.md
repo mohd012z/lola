@@ -1,0 +1,9 @@
+# PR 242 conflict-resolution candidate
+
+Base: LOLA database/Hermes feature commit ace44e1393ff1e13ec20c2ae4d98740f44a8dbd1. Original PR head: 6178c4d9a716ae7fe23f5a9ad1a3e866897f47ef. Reconcile only PR 242's four-file intent: retain latest bot-health (already has optional artifact upload), manual-only Code Doctor, opt-in observer, bounded retry with strict history validation, and updated tests. Preserve current Android and all unrelated sources. Original PR ref and main remain unchanged.
+
+Issue #231 remains open. Latest Code Doctor job 139735310080 (run 45768540058) had no runner assigned, zero steps and log 404 BlobNotFound. Billing cause remains unknown. Fourteen workflow definitions inspected; the observer watches thirteen upstream names (not itself). Other PR/push workflows still exist: containment is targeted, not a global Actions shutdown. Do not enable paid usage, dispatch CI, or open a PR that could trigger other workflows until free allowance and overage settings are confirmed.
+
+The minimal runner probe is manual only, defaults to false, uses a single shell step, no checkout, secrets, external actions, artifacts or network calls. Its two-minute timeout does not guarantee zero cost: the account owner must confirm included compute and disabled paid overage. GitHub requires the workflow to be present on the default branch to dispatch through normal UI; the isolated branch cannot fix that without an authorized reviewed integration. Never merge simply to bypass that restriction. A local supported build host remains an alternative.
+
+Verification: nine local Python tests for the exact history helper and one local diagnostic shell smoke. Further workflow checks are static, not hosted CI. The stricter history count and unique IDs reject inconsistent pagination rather than claim completeness; a changing API census can fail closed and require a later authorized retry. No actual Android APK or runner recovery is claimed.
