@@ -9,11 +9,13 @@ import java.net.URL
 import java.util.UUID
 
 /** Fixed Telegram origin, no credentials in logs or exception messages; no automatic retries. */
-class TelegramBackup(private val token: String) {
+class TelegramBackup internal constructor(private val token: String, private val mockRequest: ((String, ByteArray, String) -> Any)? ) {
+    constructor(token: String) : this(token, null)
     init { require(Regex("[0-9]{5,20}:[A-Za-z0-9_-]{20,100}").matches(token)) { "Invalid bot token format" } }
     data class Group(val id: Long, val forum: Boolean, val manageTopics: Boolean)
     data class Receipt(val messageId: Long, val fileId: String)
     private fun call(method: String, body: ByteArray, type: String): Any {
+        mockRequest?.let { return it(method, body, type) }
         var c: HttpURLConnection?=null
         try {
             val connection=URL("https://api.telegram.org/bot"+token+"/"+method).openConnection() as HttpURLConnection
@@ -33,15 +35,13 @@ class TelegramBackup(private val token: String) {
     }
     private fun json(method: String, data: JSONObject=JSONObject()): Any = call(method,data.toString().toByteArray(Charsets.UTF_8),"application/json")
     fun verify(id: Long): Group {
-        require(id<0) { "Use the negative group chat ID" }
+        TelegramBackupRules.requireGroupId(id)
         val me=json("getMe") as JSONObject
-        require(me.optString("username").equals("Loladbbot",true)) { "Unexpected bot; use the dedicated LOLA bot" }
+        TelegramBackupRules.requireBot(me.optString("username"),me.optBoolean("is_bot"))
         val chat=json("getChat",JSONObject().put("chat_id",id)) as JSONObject
-        require(chat.getLong("id")==id && chat.optString("type") in setOf("group","supergroup") &&
-            chat.optString("title")=="Myloladb" && chat.optString("username").isBlank() &&
-            (chat.optJSONArray("active_usernames")?.length() ?: 0)==0) { "Target is not the expected non-public Myloladb group" }
+        TelegramBackupRules.requireDestination(id,chat.getLong("id"),chat.optString("type"),chat.optString("title"),chat.optString("username"),chat.optJSONArray("active_usernames")?.length() ?: 0)
         val member=json("getChatMember",JSONObject().put("chat_id",id).put("user_id",me.getLong("id"))) as JSONObject
-        require(member.optString("status") in setOf("administrator","creator")) { "Bot is not an administrator" }
+        TelegramBackupRules.requireAdmin(member.optString("status"),member.getJSONObject("user").getLong("id"),me.getLong("id"))
         return Group(id,chat.optBoolean("is_forum"),member.optBoolean("can_manage_topics"))
     }
     /** Inspect unconfirmed updates only, never advance offset or change webhooks. */
@@ -54,15 +54,14 @@ class TelegramBackup(private val token: String) {
             val msg=updates.optJSONObject(i)?.optJSONObject("message") ?: continue
             val chat=msg.optJSONObject("chat") ?: continue
             val command=msg.optString("text").trim()
-            if(command in setOf("/lola_pair","/lola_pair@Loladbbot") && chat.optString("title")=="Myloladb" && chat.optLong("id")<0)
+            if(TelegramBackupRules.pairingCommand(command) && chat.optString("title")=="Myloladb" && chat.optLong("id")<0)
                 ids.add(chat.getLong("id"))
         }
         return ids.filter { runCatching { verify(it) }.isSuccess }
     }
     /** Caller must obtain explicit consent for each upload. Re-check destination every time. */
     fun upload(id: Long, encrypted: ByteArray): Receipt {
-        require(encrypted.size in 52..BackupCipher.MAX_ENVELOPE &&
-            encrypted.copyOfRange(0,8).contentEquals("LOLABK01".toByteArray(Charsets.US_ASCII))) { "Only encrypted backup envelopes allowed" }
+        TelegramBackupRules.requireEnvelope(encrypted)
         verify(id)
         val boundary="lola-"+UUID.randomUUID()
         val out=ByteArrayOutputStream()
@@ -72,8 +71,11 @@ class TelegramBackup(private val token: String) {
         write("--"+boundary+"\r\nContent-Disposition: form-data; name=\"document\"; filename=\"lola-"+System.currentTimeMillis()+".lolabk\"\r\nContent-Type: application/octet-stream\r\n\r\n")
         out.write(encrypted);write("\r\n--"+boundary+"--\r\n")
         val result=call("sendDocument",out.toByteArray(),"multipart/form-data; boundary="+boundary) as JSONObject
-        require(result.getJSONObject("chat").getLong("id")==id)
-        return Receipt(result.getLong("message_id"),result.getJSONObject("document").getString("file_id"))
+        val actual=result.getJSONObject("chat").getLong("id")
+        val messageId=result.getLong("message_id")
+        val fileId=result.getJSONObject("document").getString("file_id")
+        TelegramBackupRules.requireReceipt(id,actual,messageId,fileId)
+        return Receipt(messageId,fileId)
     }
     companion object {
         fun bounded(input: InputStream, limit: Int): ByteArray {

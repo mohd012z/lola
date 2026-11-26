@@ -143,7 +143,7 @@ fun DatabasePanel(bridge: LolaChatBridge, enabled: Boolean) {
                         if(active!=null) {
                             OutlinedTextField(title,{title=it.take(120)},label={Text("Chat title")},enabled=!busy)
                             Row{
-                                TextButton(enabled=!busy && title.isNotBlank(),onClick={val id=active!!;val name=title;runTask{withContext(Dispatchers.IO){database(context){it.rename(id,name)}};refresh(id);status="Renamed"}}){Text("Rename")}
+                                TextButton(enabled=!busy && confirm!="delete" && title.isNotBlank(),onClick={val id=active!!;val name=title;runTask{withContext(Dispatchers.IO){database(context){it.rename(id,name)}};refresh(id);status="Renamed"}}){Text("Rename")}
                                 TextButton(enabled=!busy,onClick={confirm="delete"}){Text("Delete")}
                             }
                             if(confirm=="delete"){
@@ -155,7 +155,7 @@ fun DatabasePanel(bridge: LolaChatBridge, enabled: Boolean) {
                             }
                             SelectionContainer{Column{messages.forEach{Text(it.role.uppercase()+": "+it.text)}}}
                             OutlinedTextField(text,{text=it.take(4000)},label={Text("Message to local AI")},enabled=!busy)
-                            Button(enabled=!busy && text.isNotBlank(),onClick={
+                            Button(enabled=!busy && confirm!="delete" && text.isNotBlank(),onClick={
                                 val id=active!!;val submitted=text.trim()
                                 runTask {
                                     val previous=withContext(Dispatchers.IO){database(context){

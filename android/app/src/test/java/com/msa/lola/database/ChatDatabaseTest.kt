@@ -43,6 +43,24 @@ class ChatDatabaseTest {
         assertTrue(runCatching{db.restore(snapshot)}.isFailure)
         assertEquals("changed",db.chats().single().title)
     }
+    @Test fun conflictRollsBackEarlierInsertedChat(){
+        val a=db.create("First");db.append(a,"user","alpha")
+        Thread.sleep(2)
+        val b=db.create("Second");db.append(b,"user","beta")
+        val snapshot=db.snapshot()
+        // Snapshot order is newest first; first insert then conflict with older chat.
+        db.deleteChat(b);db.rename(a,"Changed")
+        assertTrue(runCatching{db.restore(snapshot)}.isFailure)
+        assertEquals(listOf(a),db.chats().map{it.id})
+    }
+    @Test fun contextIsBoundedToSelectedConversation(){
+        val a=db.create("A");val b=db.create("B")
+        db.append(a,"user","alpha");db.append(b,"user","private beta")
+        val prompt=ChatDatabase.context(db.messages(a),"current")
+        assertTrue(prompt.contains("alpha"))
+        assertFalse(prompt.contains("private beta"))
+        assertTrue(prompt.endsWith("current"))
+    }
     @Test fun foreignKeyPreventsOrphans(){
         assertTrue(runCatching{db.append("missing","user","text")}.isFailure)
     }

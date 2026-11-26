@@ -1,5 +1,12 @@
 name: Android APK
 on:
+  workflow_dispatch:
+    inputs:
+      free_quota_confirmed:
+        description: "Confirm available included Actions minutes and artifact quota; no paid usage"
+        required: true
+        type: boolean
+        default: false
   push:
     branches: [ "feat/android-native-hybrid-local-ai", "feat/android-local-inference" ]
     paths: [ "android/**", ".github/workflows/android-apk.yml" ]
@@ -9,6 +16,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -160,4 +168,54 @@ jobs:
         with:
           name: lola-debug-androidtest-apk
           path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  arm64_manual:
+    if: github.event_name == 'workflow_dispatch' && inputs.free_quota_confirmed == true && github.ref == 'refs/heads/feat/hermes-offline-inspector-20261126'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Provision pinned native engine
+        run: |
+          rm -rf third_party/llama.cpp
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
+          git -C third_party/llama.cpp checkout d81235049384534c167caea52b85a694f6103d14
+          test "$(git -C third_party/llama.cpp rev-parse HEAD)" = d81235049384534c167caea52b85a694f6103d14
+      - name: Run unit tests including SQLite and mock Telegram
+        run: gradle -PlolaArm64Only=true :app:testDebugUnitTest --stacktrace
+      - name: Assemble ARM64 debug APK
+        run: gradle -PlolaArm64Only=true :app:assembleDebug --stacktrace
+      - name: Verify signature, ABI, package and checksum
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/lola-signature.txt
+          "$TOOLS/aapt" dump badging "$APK" | tee /tmp/lola-badging.txt
+          grep -q "package: name='com.msa.lola'" /tmp/lola-badging.txt
+          unzip -Z1 "$APK" > /tmp/lola-entries.txt
+          grep -q '^lib/arm64-v8a/liblola_llama.so$' /tmp/lola-entries.txt
+          if grep -q '^lib/\(x86\|x86_64\|armeabi-v7a\)/' /tmp/lola-entries.txt; then exit 1; fi
+          mkdir -p verified
+          cp "$APK" verified/lola-arm64-debug.apk
+          cp /tmp/lola-signature.txt /tmp/lola-badging.txt verified/
+          printf '%s\n' "$GITHUB_SHA" > verified/commit.txt
+          (cd verified && sha256sum lola-arm64-debug.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lola-arm64-verified
+          path: android/verified/
+          retention-days: 3
           if-no-files-found: error

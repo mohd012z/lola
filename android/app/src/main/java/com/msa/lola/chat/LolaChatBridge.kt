@@ -75,6 +75,8 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
                 provider = result.provider,
                 local = result.local,
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (t: Throwable) {
             ChatBridgeState.Failed(t.message ?: "No AI provider available")
         }
@@ -124,6 +126,8 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
                 local = res.via == "local",
                 agent = AgentInfo(res.via, res.status, res.rounds, trace),
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (t: Throwable) {
             ChatBridgeState.Failed(t.message ?: "Agent unavailable")
         }
