@@ -22,6 +22,7 @@ import com.msa.lola.settings.LolaProviderSettingsScreen
 import androidx.compose.ui.unit.dp
 import com.msa.lola.engine.RoutingMode
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 
 @Composable
 fun LolaLiveChatScreen(
@@ -59,6 +60,41 @@ fun LolaLiveChatScreen(
                 "Indexed ${result.indexed} text/code files; skipped ${result.skipped}"
             } catch (e: Exception) { "Index failed: ${e.message ?: "unknown"}" }
         }
+    }
+    val fileLibrary = remember { com.msa.lola.work.OfflineFileLibrary(java.io.File(context.filesDir, "offline-file-library")) }
+    var fileStatus by remember { mutableStateOf("Import text or code files") }
+    var fileBusy by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty() && !fileBusy && state !is ChatBridgeState.Loading) {
+            fileBusy = true
+            scope.launch {
+                try {
+                    fileStatus = withContext(Dispatchers.IO) {
+                        val jobContext = kotlin.coroutines.coroutineContext
+                        var added = 0; var duplicate = 0; var skipped = 0
+                        for (uri in uris.take(20)) {
+                            jobContext.ensureActive()
+                            try {
+                                val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                                    if (it.moveToFirst()) it.getString(0) else null
+                                } ?: "unknown"
+                                val ok = context.contentResolver.openInputStream(uri)?.use { input ->
+                                    fileLibrary.add(name, input) { jobContext.ensureActive() }
+                                } ?: error("Cannot read file")
+                                if (ok) added++ else duplicate++
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { skipped++ }
+                        }
+                        "Added $added • duplicate $duplicate • skipped ${skipped + (uris.size - 20).coerceAtLeast(0)} • ${fileLibrary.count()} stored"
+                    }
+                } finally { fileBusy = false }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        val n = withContext(Dispatchers.IO) { fileLibrary.count() }
+        if (!fileBusy) fileStatus = "$n files stored • local only"
     }
     var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -114,7 +150,29 @@ fun LolaLiveChatScreen(
             Text(workStatus, style = MaterialTheme.typography.bodySmall)
         }
 
-        com.msa.lola.hermes.HermesPanel(enabled = state !is ChatBridgeState.Loading)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(enabled = !fileBusy && state !is ChatBridgeState.Loading,
+                onClick = { filePicker.launch(arrayOf("*/*")) }) { Text("Import files") }
+            TextButton(enabled = !fileBusy && state !is ChatBridgeState.Loading,
+                onClick = { confirmClear = true }) { Text("Clear") }
+            com.msa.lola.hermes.HermesPanel(enabled = !fileBusy && state !is ChatBridgeState.Loading)
+        }
+        Text(fileStatus, style = MaterialTheme.typography.bodySmall)
+        Text("/find-files keyword • /ask-files question (local only)", style = MaterialTheme.typography.labelSmall)
+        if (confirmClear) AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear private file copies?") },
+            text = { Text("Original documents will not be deleted.") },
+            confirmButton = { TextButton(onClick = {
+                confirmClear = false; fileBusy = true
+                scope.launch {
+                    try { fileStatus = withContext(Dispatchers.IO) { "Removed ${fileLibrary.clear()} private copies" } }
+                    catch (e: Exception) { fileStatus = "Clear failed: ${e.message}" }
+                    finally { fileBusy = false }
+                }
+            }) { Text("Clear copies") } },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
+        )
 
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (val current = state) {
@@ -231,7 +289,33 @@ fun LolaLiveChatScreen(
                         state = ChatBridgeState.Loading
                         agentProgress = if (agentMode || mseepeeMode) "agent • starting" else ""
                         scope.launch {
-                            val next = if (mseepeeMode) {
+                            val next = if (submitted.trim().startsWith("/find-files") || submitted.trim().startsWith("/ask-files")) {
+                                val command = submitted.trim()
+                                val ask = command.startsWith("/ask-files")
+                                val prefix = if (ask) "/ask-files" else "/find-files"
+                                val question = command.removePrefix(prefix).trim()
+                                if (question.isBlank()) ChatBridgeState.OfflineWorkResults("Enter a keyword or question after $prefix.")
+                                else try {
+                                    val hits = withContext(Dispatchers.IO) {
+                                        val jobContext = kotlin.coroutines.coroutineContext
+                                        fileLibrary.search(question) { jobContext.ensureActive() }
+                                    }
+                                    if (stopRequested) ChatBridgeState.Stopped
+                                    else if (hits.isEmpty()) ChatBridgeState.OfflineWorkResults("No matching local excerpts. Try another keyword or import files.")
+                                    else if (!ask) ChatBridgeState.OfflineWorkResults(com.msa.lola.work.OfflineFileLibrary.evidence(hits))
+                                    else {
+                                        val evidence = com.msa.lola.work.OfflineFileLibrary.evidence(hits)
+                                        val answer = bridge.submit(com.msa.lola.work.OfflineFileLibrary.prompt(question, hits), RoutingMode.LOCAL_ONLY)
+                                        when (answer) {
+                                            is ChatBridgeState.Ready -> if (answer.local) ChatBridgeState.OfflineWorkResults(
+                                                "LOCAL AI (unverified interpretation):\n" + answer.response.answer.lead + "\n\nSOURCE EXCERPTS:\n" + evidence
+                                            ) else ChatBridgeState.Failed("Non-local response rejected")
+                                            else -> ChatBridgeState.OfflineWorkResults("Local AI unavailable; source excerpts:\n" + evidence)
+                                        }
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (e: Exception) { ChatBridgeState.Failed("Local file analysis failed: ${e.message}") }
+                            } else if (mseepeeMode) {
                                 if (submitted.startsWith("/search-work ")) {
                                     val hits = withContext(Dispatchers.IO) {
                                         workIndex.search(submitted.removePrefix("/search-work "))
@@ -253,7 +337,7 @@ fun LolaLiveChatScreen(
                             if (state is ChatBridgeState.Ready) prompt = ""
                         }
                     },
-                    enabled = prompt.isNotBlank(),
+                    enabled = prompt.isNotBlank() && !fileBusy,
                 ) { Text(if (agentMode || mseepeeMode) "Run" else "Send") }
             }
         }
