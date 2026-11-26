@@ -4,6 +4,8 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
@@ -17,7 +19,7 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
     private val maxFileBytes = 1024L * 1024L
     private val maxTotalBytes = 16L * 1024L * 1024L
 
-    fun importTree(tree: Uri): Result {
+    @Synchronized fun importTree(tree: Uri): Result {
         require(DocumentsContract.isTreeUri(tree)) { "Select a folder using Android's folder picker" }
         require(root.exists() || root.mkdirs()) { "Cannot create index directory" }
         // Recover a previously interrupted activation before writing anything new.
@@ -66,8 +68,7 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
                         val remaining = minOf(maxFileBytes, maxTotalBytes - total)
                         val data = try {
                             resolver.openInputStream(uri)?.use { input ->
-                                val bytes = input.readNBytes((remaining + 1).toInt())
-                                if (bytes.size.toLong() > remaining) null else bytes
+                                readBounded(input, remaining.toInt())
                             }
                         } catch (_: Exception) { null }
                         if (data == null || data.any { it == 0.toByte() }) { skipped++; continue }
@@ -104,7 +105,19 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
         }
     }
 
-    fun search(query: String, limit: Int = 8): List<String> {
+    // Avoid InputStream.readNBytes, which is unavailable on older Android APIs.
+    private fun readBounded(input: InputStream, limit: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val n = input.read(buffer, 0, minOf(buffer.size, limit - out.size() + 1))
+            if (n < 0) return out.toByteArray()
+            if (n == 0 || n > limit - out.size()) return null
+            out.write(buffer, 0, n)
+        }
+    }
+
+    @Synchronized fun search(query: String, limit: Int = 8): List<String> {
         val term = query.trim()
         if (term.length < 2) return emptyList()
         return File(root, "index").listFiles()?.asSequence()
@@ -113,7 +126,7 @@ class OfflineWorkIndex(private val resolver: ContentResolver, private val root: 
             ?.mapNotNull { file ->
                 val text = file.readText()
                 val at = text.indexOf(term, ignoreCase = true)
-                if (at < 0) null else text.substring(maxOf(0, at - 120), minOf(text.length, at + 360))
+                if (at < 0) null else text.substringBefore('\n') + "\n" + text.substring(maxOf(0, at - 120), minOf(text.length, at + 360))
             }?.take(limit.coerceIn(1, 20))?.toList() ?: emptyList()
     }
 }

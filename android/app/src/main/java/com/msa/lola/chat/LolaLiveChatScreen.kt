@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.msa.lola.engine.RoutingMode
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 
 @Composable
 fun LolaLiveChatScreen(
@@ -40,6 +41,8 @@ fun LolaLiveChatScreen(
     var prompt by remember { mutableStateOf("") }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var stopRequested by remember { mutableStateOf(false) }
+    var sendEpoch by remember { mutableStateOf(0L) }
+    var sendJob by remember { mutableStateOf<Job?>(null) }
     var mode by remember { mutableStateOf(RoutingMode.AUTO) }
     // Phase A: agent mode — the cloud orchestrates with lola's real tools
     // (local_answer -> on-device engine, recall -> memory). When on, sending
@@ -52,16 +55,22 @@ fun LolaLiveChatScreen(
     val context = LocalContext.current
     val workIndex = remember { OfflineWorkIndex(context.contentResolver, java.io.File(context.filesDir, "mseepee-work")) }
     var workStatus by remember { mutableStateOf("No offline folder indexed") }
+    var folderBusy by remember { mutableStateOf(false) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) scope.launch {
-            workStatus = "Indexing offline folder…"
-            workStatus = try {
-                val result = withContext(Dispatchers.IO) { workIndex.importTree(uri) }
-                "Indexed ${result.indexed} text/code files; skipped ${result.skipped}"
-            } catch (e: Exception) { "Index failed: ${e.message ?: "unknown"}" }
+        if (uri != null && !folderBusy && state !is ChatBridgeState.Loading) {
+            folderBusy = true
+            scope.launch {
+                workStatus = "Indexing offline folder…"
+                try {
+                    val result = withContext(Dispatchers.IO) { workIndex.importTree(uri) }
+                    workStatus = "Indexed ${result.indexed} text/code files; skipped ${result.skipped}"
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { workStatus = "Index failed: ${e.message ?: "unknown"}" }
+                finally { folderBusy = false }
+            }
         }
     }
-    val fileLibrary = remember { com.msa.lola.work.OfflineFileLibrary(java.io.File(context.filesDir, "offline-file-library")) }
+    val fileLibrary = remember { com.msa.lola.work.OfflineFileLibrary(java.io.File(context.noBackupFilesDir, "offline-file-library")) }
     var fileStatus by remember { mutableStateOf("Import text or code files") }
     var fileBusy by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -145,7 +154,7 @@ fun LolaLiveChatScreen(
         }
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { folderPicker.launch(null) }) { Text("Import Work folder") }
+            OutlinedButton(enabled = !folderBusy && !fileBusy && state !is ChatBridgeState.Loading, onClick = { folderPicker.launch(null) }) { Text("Import Work folder") }
             Spacer(Modifier.width(8.dp))
             Text(workStatus, style = MaterialTheme.typography.bodySmall)
         }
@@ -279,19 +288,24 @@ fun LolaLiveChatScreen(
             if (loading) {
                 Button(onClick = {
                     stopRequested = true
-                    if (!bridge.stopCurrent()) state = ChatBridgeState.Stopped
+                    sendEpoch++
+                    bridge.stopCurrent()
+                    sendJob?.cancel()
+                    state = ChatBridgeState.Stopped
                 }) { Text("Stop") }
             } else {
                 Button(
                     onClick = {
                         val submitted = prompt
                         stopRequested = false
+                        val requestEpoch = ++sendEpoch
                         state = ChatBridgeState.Loading
                         agentProgress = if (agentMode || mseepeeMode) "agent • starting" else ""
-                        scope.launch {
-                            val next = if (submitted.trim().startsWith("/find-files") || submitted.trim().startsWith("/ask-files")) {
+                        sendJob = scope.launch {
+                            val verb = submitted.trim().takeWhile { !it.isWhitespace() }
+                            val next = if (verb == "/find-files" || verb == "/ask-files") {
                                 val command = submitted.trim()
-                                val ask = command.startsWith("/ask-files")
+                                val ask = verb == "/ask-files"
                                 val prefix = if (ask) "/ask-files" else "/find-files"
                                 val question = command.removePrefix(prefix).trim()
                                 if (question.isBlank()) ChatBridgeState.OfflineWorkResults("Enter a keyword or question after $prefix.")
@@ -333,11 +347,13 @@ fun LolaLiveChatScreen(
                             }
                             // P45: a late completion after the user pressed Stop
                             // updates nothing — Stopped wins (no stale state).
-                            state = if (stopRequested) ChatBridgeState.Stopped else next
-                            if (state is ChatBridgeState.Ready) prompt = ""
+                            if (requestEpoch == sendEpoch) {
+                                state = if (stopRequested) ChatBridgeState.Stopped else next
+                                if (state is ChatBridgeState.Ready) prompt = ""
+                            }
                         }
                     },
-                    enabled = prompt.isNotBlank() && !fileBusy,
+                    enabled = prompt.isNotBlank() && !fileBusy && !folderBusy && sendJob?.isActive != true,
                 ) { Text(if (agentMode || mseepeeMode) "Run" else "Send") }
             }
         }
