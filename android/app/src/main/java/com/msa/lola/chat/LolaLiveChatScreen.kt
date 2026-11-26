@@ -166,6 +166,7 @@ fun LolaLiveChatScreen(
                 onClick = { confirmClear = true }) { Text("Clear") }
             com.msa.lola.hermes.HermesPanel(enabled = !fileBusy && !folderBusy && state !is ChatBridgeState.Loading)
         }
+        com.msa.lola.database.DatabasePanel(bridge, enabled = !fileBusy && !folderBusy && sendJob == null && state !is ChatBridgeState.Loading)
         Text(fileStatus, style = MaterialTheme.typography.bodySmall)
         Text("/find-files keyword • /ask-files question (local only)", style = MaterialTheme.typography.labelSmall)
         if (confirmClear) AlertDialog(
