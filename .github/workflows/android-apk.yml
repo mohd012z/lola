@@ -35,12 +35,14 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
+      - name: Verify native configuration policy
+        run: python3 tools/check_native_config.py app/src/main/cpp/CMakeLists.txt
       - name: Run Android unit tests
-        run: gradle :app:testDebugUnitTest --stacktrace
+        run: gradle -PlolaRequireLlama=true :app:testDebugUnitTest --stacktrace
       - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle -PlolaRequireLlama=true :app:assembleDebug --stacktrace
       - name: Build debug androidTest APK (P19H instrumentation)
-        run: gradle :app:assembleDebugAndroidTest --stacktrace
+        run: gradle -PlolaRequireLlama=true :app:assembleDebugAndroidTest --stacktrace
       - name: Locate the androidTest APK
         run: |
           find app/build/outputs/apk -name "*androidTest*.apk" -print
@@ -192,6 +194,8 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
           git -C third_party/llama.cpp checkout d81235049384534c167caea52b85a694f6103d14
           test "$(git -C third_party/llama.cpp rev-parse HEAD)" = d81235049384534c167caea52b85a694f6103d14
+      - name: Verify native configuration policy
+        run: python3 tools/check_native_config.py app/src/main/cpp/CMakeLists.txt
       - name: Run unit tests including SQLite and mock Telegram
         run: gradle -PlolaArm64Only=true :app:testDebugUnitTest --stacktrace
       - name: Assemble ARM64 debug APK

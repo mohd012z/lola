@@ -22,6 +22,9 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DGGML_NATIVE=OFF", "-DGGML_OPENMP=OFF", "-DGGML_LLAMAFILE=OFF", "-DLLAMA_OPENSSL=OFF")
+                if (providers.gradleProperty("lolaArm64Only").orNull == "true" || providers.gradleProperty("lolaRequireLlama").orNull == "true") {
+                    arguments += "-DLOLA_REQUIRE_LLAMA=ON"
+                }
             }
         }
     }
