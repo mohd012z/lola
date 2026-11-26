@@ -75,7 +75,7 @@ fun LolaLiveChatScreen(
     var fileBusy by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty() && !fileBusy && state !is ChatBridgeState.Loading) {
+        if (uris.isNotEmpty() && !fileBusy && !folderBusy && state !is ChatBridgeState.Loading) {
             fileBusy = true
             scope.launch {
                 try {
@@ -160,11 +160,11 @@ fun LolaLiveChatScreen(
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(enabled = !fileBusy && state !is ChatBridgeState.Loading,
+            OutlinedButton(enabled = !fileBusy && !folderBusy && state !is ChatBridgeState.Loading,
                 onClick = { filePicker.launch(arrayOf("*/*")) }) { Text("Import files") }
-            TextButton(enabled = !fileBusy && state !is ChatBridgeState.Loading,
+            TextButton(enabled = !fileBusy && !folderBusy && state !is ChatBridgeState.Loading,
                 onClick = { confirmClear = true }) { Text("Clear") }
-            com.msa.lola.hermes.HermesPanel(enabled = !fileBusy && state !is ChatBridgeState.Loading)
+            com.msa.lola.hermes.HermesPanel(enabled = !fileBusy && !folderBusy && state !is ChatBridgeState.Loading)
         }
         Text(fileStatus, style = MaterialTheme.typography.bodySmall)
         Text("/find-files keyword • /ask-files question (local only)", style = MaterialTheme.typography.labelSmall)
@@ -352,8 +352,13 @@ fun LolaLiveChatScreen(
                                 if (state is ChatBridgeState.Ready) prompt = ""
                             }
                         }
+                        val launched = sendJob
+                        scope.launch {
+                            launched?.join()
+                            if (sendJob === launched) sendJob = null
+                        }
                     },
-                    enabled = prompt.isNotBlank() && !fileBusy && !folderBusy && sendJob?.isActive != true,
+                    enabled = prompt.isNotBlank() && !fileBusy && !folderBusy && sendJob == null,
                 ) { Text(if (agentMode || mseepeeMode) "Run" else "Send") }
             }
         }
