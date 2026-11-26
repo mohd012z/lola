@@ -45,13 +45,16 @@ class ChatDatabaseTest {
     }
     @Test fun conflictRollsBackEarlierInsertedChat(){
         val a=db.create("First");db.append(a,"user","alpha")
-        Thread.sleep(2)
         val b=db.create("Second");db.append(b,"user","beta")
+        // Derive actual order; no wall-clock assumptions or sleep.
+        val ordered=db.chats()
         val snapshot=db.snapshot()
-        // Snapshot order is newest first; first insert then conflict with older chat.
-        db.deleteChat(b);db.rename(a,"Changed")
+        val missing=ordered[0].id
+        val conflict=ordered[1].id
+        db.deleteChat(missing);db.rename(conflict,"Changed")
         assertTrue(runCatching{db.restore(snapshot)}.isFailure)
-        assertEquals(listOf(a),db.chats().map{it.id})
+        assertEquals(listOf(conflict),db.chats().map{it.id})
+        assertEquals("Changed",db.chats().single().title)
     }
     @Test fun contextIsBoundedToSelectedConversation(){
         val a=db.create("A");val b=db.create("B")
