@@ -1,0 +1,46 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "LOLA: Build ARM64 APK (RM0)",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/android/tools/build-free-linux.sh",
+        "${input:lolaFreeQuota}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "runOptions": {
+        "runOn": "default",
+        "instanceLimit": 1
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "lolaFreeQuota",
+      "type": "pickString",
+      "description": "Proceed only if included Codespaces and LFS quota are available and paid overage is disabled",
+      "options": [
+        {
+          "label": "Cancel / quota not confirmed",
+          "value": "--cancel"
+        },
+        {
+          "label": "I confirm free quota and disabled paid overage",
+          "value": "--confirm-rm0"
+        }
+      ],
+      "default": "--cancel"
+    }
+  ]
+}
