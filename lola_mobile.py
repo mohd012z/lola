@@ -969,11 +969,16 @@ function renderToolchain(){
     d.appendChild(row);root.appendChild(d);
   });
 }
+let toolchainRefreshing=false;
 async function refreshToolchain(){
+  if(toolchainRefreshing)return;
+  toolchainRefreshing=true;
   try{
     const r=await fetch('/api/toolchain/status?t='+Date.now(),{cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
     toolchainCache=await r.json();renderToolchain();
-  }catch{}
+  }catch(e){$('toolchainJob').textContent='Refresh failed: '+e.message;}
+  finally{toolchainRefreshing=false;}
 }
 async function installTool(id){
   if(!confirm('Install managed '+id+' into .lola-tools/? Lola will verify the declared SHA-256/checksum before activation.'))return;
@@ -1014,7 +1019,7 @@ async function startFrida(){
   const j=await r.json();if(!r.ok){alert(j.error||'Could not start Frida');return}
   $('fridaStatus').textContent='Starting…';$('fridaCard').scrollIntoView({behavior:'smooth',block:'start'});
 }
-async function stopFrida(){await fetch('/api/frida/stop',{method:'POST'})}
+async function stopFrida(){await requestStop('/api/frida/stop','Frida')}
 async function pollFrida(){
   try{
     const r=await fetch('/api/frida/status?t='+Date.now(),{cache:'no-store'}),j=await r.json();
@@ -1043,7 +1048,7 @@ async function startRuntime(){
   $('runtimeStatus').textContent='Starting…';
   $('runtimeCard').scrollIntoView({behavior:'smooth',block:'start'});
 }
-async function stopRuntime(){await fetch('/api/runtime/stop',{method:'POST'})}
+async function stopRuntime(){await requestStop('/api/runtime/stop','Runtime')}
 async function pollRuntime(){
   try{
     const r=await fetch('/api/runtime/status?t='+Date.now(),{cache:'no-store'}),j=await r.json();
@@ -1098,7 +1103,11 @@ async function runScan(){
 }
 $('decompile').onchange=()=>{if($('decompile').checked)selectedChecks.add('decompile');else selectedChecks.delete('decompile');renderPlan()};
 $('librarySearch').oninput=renderCommandLibrary;
-async function stopScan(){await fetch('/api/stop',{method:'POST'})}
+async function stopScan(){await requestStop('/api/stop','Scan')}
+async function requestStop(path,label){
+  try{const r=await fetch(path,{method:'POST'});if(!r.ok)throw new Error('HTTP '+r.status);}
+  catch(e){alert(label+' stop request failed: '+e.message);}
+}
 function openReport(){location.href='/apk-report.html?t='+Date.now()}
 function openLibrary(){$('libraryCard').scrollIntoView({behavior:'smooth',block:'start'});setTimeout(()=>$('librarySearch').focus(),350)}
 function clearLog(){$('log').textContent=''}
