@@ -753,8 +753,10 @@ async function refreshTargets(){
     const root=$('targetLibrary');root.replaceChildren();
     (j.targets||[]).forEach(x=>{
       const d=document.createElement('div');d.className='libitem';
-      d.innerHTML='<b>'+x.name+'</b><div class="sub">'+x.id+' · '+Math.round((x.size||0)/1024/1024)+' MB · scans '+(x.scanCount||0)+'</div>'+
-        '<div>Package: '+(x.package||'-')+' · Risk: '+(x.riskFindings||0)+' · Last: '+(x.lastStatus||'-')+'</div>';
+      const heading=document.createElement('b');heading.textContent=x.name;
+      const meta=document.createElement('div');meta.className='sub';meta.textContent=x.id+' · '+Math.round((x.size||0)/1024/1024)+' MB · scans '+(x.scanCount||0);
+      const info=document.createElement('div');info.textContent='Package: '+(x.package||'-')+' · Risk: '+(x.riskFindings||0)+' · Last: '+(x.lastStatus||'-');
+      d.append(heading,meta,info);
       d.onclick=()=>loadTargetRecord(x.id);d.style.cursor='pointer';root.appendChild(d);
     });
     if(!root.children.length)root.innerHTML='<div class="libitem sub">No saved targets yet.</div>';
@@ -1132,9 +1134,11 @@ async function refreshModels(){
       const del=document.createElement('button');del.className='danger';del.style.marginTop='7px';del.textContent='Remove';
       del.onclick=async()=>{if(confirm('Remove '+m.id+' from device storage?')){await fetch('/api/models/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model_id:m.id})});refreshModels();refreshEnvelope()}};
       const archTxt=m.architecture||'unknown arch';
-      d.innerHTML='<b>'+name+' <span class="sub">'+m.id+'</span></b>'+
-        '<div>'+archTxt+' · '+fmtParams(m.total_params)+' params · v'+m.version+'</div>'+
-        '<div class="sub">'+size+' · sha256 '+String(m.sha256).slice(0,12)+'…'+(m.issues&&m.issues.length?' · ⚠ '+m.issues.length+' issue(s)':'')+'</div>';
+      const heading=document.createElement('b');heading.textContent=name+' ';
+      const ident=document.createElement('span');ident.className='sub';ident.textContent=m.id;heading.appendChild(ident);
+      const info=document.createElement('div');info.textContent=archTxt+' · '+fmtParams(m.total_params)+' params · v'+m.version;
+      const meta=document.createElement('div');meta.className='sub';meta.textContent=size+' · sha256 '+String(m.sha256).slice(0,12)+'…'+(m.issues&&m.issues.length?' · ⚠ '+m.issues.length+' issue(s)':'');
+      d.append(heading,info,meta);
       d.appendChild(del);root.appendChild(d);
     });
   }catch{}
