@@ -1,0 +1,22 @@
+name: LOLA Runner Diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      free_quota_confirmed:
+        description: Confirm included compute is available and paid overage is disabled
+        required: true
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  probe:
+    if: inputs.free_quota_confirmed == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Prove shell startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'LOLA_RUNNER_STARTUP_OK\n'
+          printf 'OS=%s ARCH=%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
