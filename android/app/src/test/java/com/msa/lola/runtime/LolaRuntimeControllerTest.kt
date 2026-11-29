@@ -9,6 +9,8 @@ import com.msa.lola.engine.ProviderHealth
 import com.msa.lola.engine.RoutingMode
 import com.msa.lola.engine.ToolCall
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -219,5 +221,38 @@ class LolaRuntimeControllerTest {
         } catch (e: IllegalArgumentException) {
             // expected
         }
+    }
+
+    @Test fun rejected_second_request_preserves_first_stop_owner() = runTest {
+        val entered = CompletableDeferred<Cancellation>()
+        val release = CompletableDeferred<Unit>()
+        val local = object : LocalEngine {
+            override val id = "blocking-local"
+            override val isLocal = true
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun loadModel(path: String) = health()
+            override suspend fun unload() {}
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                entered.complete(cancellation)
+                release.await()
+                return GenerateResult("ok", id, local = true)
+            }
+        }
+        val c = LolaRuntimeController(local)
+        val first = async { runCatching { c.submit("first", RoutingMode.LOCAL_ONLY) } }
+        val token = entered.await()
+        try {
+            val owner = c.activeSession
+            assertTrue(owner != null)
+            assertTrue(runCatching { c.submit("second", RoutingMode.AUTO) }.isFailure)
+            assertTrue(runCatching { c.submitAgent("third") }.isFailure)
+            assertTrue(c.activeSession === owner)
+            assertTrue(c.stopCurrent())
+            assertTrue(token.cancelled)
+        } finally { release.complete(Unit) }
+        first.await()
+        assertEquals(null, c.activeSession)
+        assertEquals(2, c.snapshot().count { it.outcome == "REJECTED" })
+        assertTrue(c.submit("fourth", RoutingMode.LOCAL_ONLY).result.local)
     }
 }

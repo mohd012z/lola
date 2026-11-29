@@ -30,7 +30,7 @@ import java.util.UUID
  * IntelligenceRouter.
  *
  * v1 invariants:
- *  - one heavyweight local generation at a time (fast local replies may overlap);
+ *  - one in-flight request across normal and agent routing (all modes share one Stop owner);
  *  - registerProviders replaces the provider set atomically (the P19C injection
  *    seam — today the list is empty by default, i.e. fail-closed, same as before);
  *  - the controller owns the router, so cloud injection happens here, not in
@@ -86,15 +86,10 @@ class LolaRuntimeController(
      * `cancelAll()` is the screen-close/rotation path (same set in v1 — one
      * request in flight, heavy local serialized by admission).
      */
-    @Volatile
-    var activeSession: InferenceSession? = null
-        private set
-
-    @Volatile
-    private var activeToken: Cancellation? = null
-
-    private var activeHeavy: InferenceSession? = null
-    private var sessionSeq = 0
+    private data class ActiveRequest(val session: InferenceSession, val token: Cancellation)
+    private val requestSlot = SingleRequestSlot<ActiveRequest>()
+    val activeSession: InferenceSession?
+        get() = requestSlot.current()?.session
     private val sessions = mutableListOf<InferenceSession>()
 
     private val router: IntelligenceRouter
@@ -112,7 +107,7 @@ class LolaRuntimeController(
     val registeredProviders: List<String>
         get() = external.map { it.id }
 
-    fun snapshot(): List<InferenceSession> = sessions.toList()
+    @Synchronized fun snapshot(): List<InferenceSession> = sessions.map { it.copy() }
 
     /**
      * P45: stop the in-flight generation. Returns false when nothing is running
@@ -121,47 +116,48 @@ class LolaRuntimeController(
      * way updates nothing (stale-safe — see the CANCELLED catch below).
      */
     fun stopCurrent(): Boolean {
-        val token = activeToken ?: return false
+        val token = requestSlot.current()?.token ?: return false
         token.cancel()
         return true
     }
 
     /** P45: cancel everything in flight — the screen-close / rotation path. */
     fun cancelAll() {
-        activeToken?.cancel()
+        requestSlot.current()?.token?.cancel()
     }
 
-    /** One heavyweight local generation at a time; cloud-only and fast local paths are admitted freely. */
+    /** Compatibility query; admission itself is atomic in beginRequest. */
     fun admitLocalHeavyweight(): SessionAdmission =
-        if (activeHeavy?.isRunning == true) SessionAdmission.REJECTED("LOCAL_HEAVY_ALREADY_ACTIVE")
+        if (requestSlot.current() != null) SessionAdmission.REJECTED("LOCAL_HEAVY_ALREADY_ACTIVE")
         else SessionAdmission.ADMITTED
+
+    @Synchronized
+    private fun beginRequest(session: InferenceSession, token: Cancellation): ActiveRequest {
+        val request = ActiveRequest(session, token)
+        if (!requestSlot.acquire(request)) {
+            session.finish(now(), "REJECTED")
+            sessions.add(session)
+            throw IllegalStateException("Inference busy (REQUEST_ALREADY_ACTIVE)")
+        }
+        sessions.add(session)
+        return request
+    }
+
+    @Synchronized
+    private fun finishRequest(request: ActiveRequest, outcome: String, provider: String?) {
+        try {
+            if (request.session.isRunning) request.session.finish(now(), outcome, provider)
+        } finally {
+            requestSlot.release(request)
+        }
+    }
 
     suspend fun submit(prompt: String, mode: RoutingMode = RoutingMode.AUTO): RuntimeAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
-        sessionSeq += 1
         val session = InferenceSession(newRequestId(), mode, now())
-        // P45: one cancellation token per request. Stop / model-switch /
-        // screen-close cancel THIS session's token; the transport aborts on it.
         val token = Cancellation()
-        synchronized(this) {
-            sessions.add(session)
-            activeSession = session
-            activeToken = token
-        }
-
-        if (mode == RoutingMode.LOCAL_ONLY) {
-            when (val admission = admitLocalHeavyweight()) {
-                is SessionAdmission.REJECTED -> {
-                    session.finish(now(), "REJECTED")
-                    synchronized(this) { clearActiveIf(session) }
-                    throw IllegalStateException("Local inference busy (LOCAL_HEAVY_ALREADY_ACTIVE)")
-                }
-                is SessionAdmission.ADMITTED -> {
-                    activeHeavy = session
-                }
-            }
-        }
+        val request = beginRequest(session, token)
 
         var outcome = "FAILED"
         var provider: String? = null
@@ -192,6 +188,10 @@ class LolaRuntimeController(
             // guarded by `isRunning`, and this catch runs before the finally.
             outcome = "CANCELLED"
             throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            outcome = "CANCELLED"
+            token.cancel()
+            throw e
         } catch (e: ProviderFailure) {
             // P43 (thread P19D): a typed provider failure. The outcome is the
             // failure KIND (not a bare "FAILED") so the UI can distinguish
@@ -204,16 +204,7 @@ class LolaRuntimeController(
             }
             throw e
         } finally {
-            if (mode == RoutingMode.LOCAL_ONLY && activeHeavy === session) activeHeavy = null
-            synchronized(this) { clearActiveIf(session) }
-            if (session.isRunning) session.finish(now(), outcome, provider)
-        }
-    }
-
-    private fun clearActiveIf(session: InferenceSession) {
-        if (activeSession === session) {
-            activeSession = null
-            activeToken = null
+            finishRequest(request, outcome, provider)
         }
     }
 
@@ -246,14 +237,9 @@ class LolaRuntimeController(
     ): AgentRuntimeAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
-        sessionSeq += 1
         val session = InferenceSession(newRequestId(), RoutingMode.HYBRID, now())
         val token = Cancellation()
-        synchronized(this) {
-            sessions.add(session)
-            activeSession = session
-            activeToken = token
-        }
+        val request = beginRequest(session, token)
 
         var outcome = "FAILED"
         var provider: String? = null
@@ -287,9 +273,12 @@ class LolaRuntimeController(
         } catch (e: Cancelled) {
             outcome = "CANCELLED"
             throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            outcome = "CANCELLED"
+            token.cancel()
+            throw e
         } finally {
-            synchronized(this) { clearActiveIf(session) }
-            if (session.isRunning) session.finish(now(), outcome, provider)
+            finishRequest(request, outcome, provider)
         }
     }
 }

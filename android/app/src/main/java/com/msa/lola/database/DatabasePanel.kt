@@ -15,6 +15,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.msa.lola.chat.ChatBridgeState
 import com.msa.lola.chat.LolaChatBridge
+import com.msa.lola.chat.LolaSpecialist
 import com.msa.lola.engine.RoutingMode
 import kotlinx.coroutines.*
 
@@ -41,6 +42,7 @@ fun DatabasePanel(bridge: LolaChatBridge, enabled: Boolean) {
     var backupMode by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
+    var specialistMenu by remember { mutableStateOf(false) }
     suspend fun refresh(id: String?=active) {
         val rows=withContext(Dispatchers.IO){database(context){it.chats()}}
         val chosen=rows.firstOrNull{it.id==id} ?: rows.firstOrNull()
@@ -87,7 +89,7 @@ fun DatabasePanel(bridge: LolaChatBridge, enabled: Boolean) {
     }
     OutlinedButton(enabled=enabled && !busy,onClick={visible=true;runTask{refresh();status="Local chats ready"}}){Text("Chats / Database")}
     if(visible) {
-        fun close(){if(!busy){visible=false;token="";password="";confirm="";backupMode=false}}
+        fun close(){if(!busy){visible=false;token="";password="";confirm="";backupMode=false;specialistMenu=false}}
         AlertDialog(onDismissRequest={close()},title={Text(if(backupMode)"Telegram database backup" else "Offline conversations")},
             text={
                 Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -154,15 +156,25 @@ fun DatabasePanel(bridge: LolaChatBridge, enabled: Boolean) {
                                 }
                             }
                             SelectionContainer{Column{messages.forEach{Text(it.role.uppercase()+": "+it.text)}}}
+                            Box {
+                                TextButton(enabled=!busy && confirm!="delete",onClick={specialistMenu=true}){Text("Local specialist")}
+                                DropdownMenu(expanded=specialistMenu,onDismissRequest={specialistMenu=false}){
+                                    LolaSpecialist.entries.forEach{role->
+                                        DropdownMenuItem(text={Text(role.title)},onClick={specialistMenu=false;text=role.command})
+                                    }
+                                }
+                            }
                             OutlinedTextField(text,{text=it.take(4000)},label={Text("Message to local AI")},enabled=!busy)
                             Button(enabled=!busy && confirm!="delete" && text.isNotBlank(),onClick={
-                                val id=active!!;val submitted=text.trim()
-                                runTask {
+                                val id=active!!
+                                val decision=PersistentChatPolicy.prepare(text)
+                                if(decision is PersistentChatPolicy.Decision.Help) status=decision.message
+                                else if(decision is PersistentChatPolicy.Decision.Ready) runTask {
                                     val previous=withContext(Dispatchers.IO){database(context){
-                                        val history=it.messages(id,8);it.append(id,"user",submitted);history
+                                        val history=it.messages(id,8);it.append(id,"user",decision.storedText);history
                                     }}
                                     text="";refresh(id)
-                                    val answer=bridge.submit(ChatDatabase.context(previous,submitted),RoutingMode.LOCAL_ONLY)
+                                    val answer=bridge.submit(ChatDatabase.context(previous,decision.modelText),RoutingMode.LOCAL_ONLY)
                                     if(answer is ChatBridgeState.Ready && answer.local && answer.response.answer.lead.isNotBlank()){
                                         withContext(Dispatchers.IO){database(context){it.append(id,"assistant",answer.response.answer.lead.take(12000))}}
                                         refresh(id);status="Local response saved (unverified AI output)"
