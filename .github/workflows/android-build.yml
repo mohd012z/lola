@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,6 +23,26 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Diagnose runner Gradle availability before downloading
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Runner: $(uname -a)"
+          echo "Java: $(java -version 2>&1 | head -1)"
+          echo "PATH gradle: $(command -v gradle || echo unavailable)"
+          if command -v gradle >/dev/null 2>&1; then gradle --version; fi
+          echo "Cached distributions:"
+          find "$HOME/.gradle/wrapper/dists" /opt/gradle /opt/hostedtoolcache -maxdepth 3 -iname "*gradle*8.7*" -print 2>/dev/null || true
+      - name: Verify preinstalled Gradle and Android plugin compatibility
+        shell: bash
+        working-directory: app
+        run: |
+          set -euo pipefail
+          command -v gradle
+          gradle --version
+          gradle --no-daemon help
+      - name: Work Manager and OCR JS regression tests
+        run: node --test app/tests/work-manager-regression.test.js
       - name: Install Android SDK platform + build tools
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -33,16 +53,24 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
       - name: JVM unit tests (incl. real-artifact GGUF cross-language test)
         working-directory: app
-        run: ./gradlew testDebugUnitTest --no-daemon
+        run: gradle testDebugUnitTest --no-daemon
       - name: Build debug APK
         working-directory: app
-        run: ./gradlew assembleDebug --no-daemon
-      - name: Verify APK (aapt2 + apksigner)
+        run: gradle assembleDebug --no-daemon
+      - name: Verify APK (manifest, signature, alignment, checksum)
         run: |
+          set -euo pipefail
           APK=app/app/build/outputs/apk/debug/app-debug.apk
-          test -f "$APK"
-          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | head -5
-          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK" && echo "zipalign OK"
+          test -s "$APK"
+          badging="$RUNNER_TEMP/lola-apk-badging.txt"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" > "$badging"
+          grep -q "^package: name='com.lola.aigentic'" "$badging"
+          grep -q "^sdkVersion:'24'" "$badging"
+          grep -q "^targetSdkVersion:'34'" "$badging"
+          sed -n '1,5p' "$badging"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK"
+          echo "zipalign OK"
           ls -lh "$APK"
           sha256sum "$APK"
       - name: Upload APK artifact

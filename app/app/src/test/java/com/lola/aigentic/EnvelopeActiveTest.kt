@@ -15,7 +15,8 @@ class EnvelopeActiveTest {
             Envelope.RUNTIME_ANDROID,
             mapOf("tiny" to small, "big" to large),
             hasNetwork = false,
-            activeModelId = "big"
+            activeModelId = "big",
+            nativeInferenceReady = true
         )
         assertTrue("L6" in e.reachableLevels)
         assertFalse("L5" in e.reachableLevels)
@@ -29,7 +30,8 @@ class EnvelopeActiveTest {
             Envelope.RUNTIME_ANDROID,
             mapOf("tiny" to small, "big" to large),
             hasNetwork = false,
-            activeModelId = null
+            activeModelId = null,
+            nativeInferenceReady = true
         )
         assertTrue("L5" in e.reachableLevels)
         assertTrue("L6" in e.reachableLevels)
@@ -43,7 +45,8 @@ class EnvelopeActiveTest {
             Envelope.RUNTIME_ANDROID,
             mapOf("tiny" to small),
             hasNetwork = false,
-            activeModelId = "ghost"
+            activeModelId = "ghost",
+            nativeInferenceReady = true
         )
         assertTrue("L5" in e.reachableLevels)
         assertNull(e.activeModel)
@@ -69,11 +72,25 @@ class EnvelopeActiveTest {
             Envelope.RUNTIME_ANDROID,
             mapOf("tiny" to small, "big" to large),
             hasNetwork = false,
-            activeModelId = "tiny"
+            activeModelId = "tiny",
+            nativeInferenceReady = true
         )
         assertTrue("L5" in e.reachableLevels)
         assertFalse("L6" in e.reachableLevels)
         assertTrue(e.reasons.any { it == "L5 available: 1 small GGUF imported" })
         assertTrue(e.reasons.any { it == "L6 excluded: no large (>=2B) GGUF imported" })
+    }
+
+    @Test
+    fun `selected stored model does not bypass the native adapter gate`() {
+        val e = Envelope.build(
+            Envelope.RUNTIME_ANDROID,
+            mapOf("tiny" to small),
+            hasNetwork = false,
+            activeModelId = "tiny"
+        )
+        assertFalse("L5" in e.reachableLevels)
+        assertFalse(e.nativeInferenceReady)
+        assertTrue(e.reasons.any { it.contains("no executable local inference adapter") })
     }
 }

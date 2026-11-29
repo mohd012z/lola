@@ -60,6 +60,7 @@ class ChatOverlayService : Service() {
     @Volatile private var msgsView: TextView? = null
     @Volatile private var input: EditText? = null
     private var runner: ChatRunner? = null
+    private val sendGate = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var pollJob: Thread? = null
     @Volatile var panelShown = false
         private set
@@ -274,14 +275,20 @@ class ChatOverlayService : Service() {
     private fun sendInput() {
         val text = input?.text?.toString()?.trim() ?: return
         if (text.isEmpty()) return
-        input?.setText("")
         val r = runner ?: return
-        val sid = r.activeSession ?: r.ensureSession()
-        r.activeSession = sid
+        // Do not clear the input when a previous submission is still running.
+        if (r.busy || !sendGate.compareAndSet(false, true)) return
+        // Capture the conversation before a worker is scheduled. Polling must
+        // not redirect a pending send to another chat.
+        val selectedSession = r.activeSession
+        input?.setText("")
         thread(name = "lola-mini-send") {
-            // append the user line directly so it shows even if run() is busy-guarded
-            r.sessions.append(sid, ChatMessage("user", text))
-            r.run(text, false)
+            try {
+                // ChatRunner owns user-message persistence; never pre-append.
+                r.run(text, false, selectedSession = selectedSession)
+            } finally {
+                sendGate.set(false)
+            }
         }
     }
 
@@ -291,6 +298,14 @@ class ChatOverlayService : Service() {
             while (panelShown) {
                 try {
                     val r = runner
+                    val mainSession = MainActivity.state()
+                    // Follow the main app's selected session when idle.
+                    // Avoid switching the overlay while it is sending a message.
+                    if (r != null && !r.busy && !sendGate.get() && mainSession != null &&
+                        mainSession != r.activeSession && r.sessions.get(mainSession) != null) {
+                        r.activeSession = mainSession
+                        lastRendered = -1
+                    }
                     val sid = r?.activeSession
                     if (r != null && sid != null) {
                         val log = r.sessions.load(sid)
@@ -300,7 +315,11 @@ class ChatOverlayService : Service() {
                             log.takeLast(14).forEach { m ->
                                 val who = when (m.role) {
                                     "user" -> "You"
+                                    "user_local" -> "You·local-only"
+                                    "user_cloud" -> "You"
                                     "assistant" -> "LOLA"
+                                    "assistant_local" -> "LOLA·local-only"
+                                    "assistant_cloud" -> "LOLA"
                                     "agent" -> "LOLA·agent"
                                     else -> "step"
                                 }
