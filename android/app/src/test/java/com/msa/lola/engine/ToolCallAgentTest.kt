@@ -153,4 +153,48 @@ class ToolCallAgentTest {
         assertEquals(1, res.rounds)
         assertEquals("hi", res.text)
     }
+
+    @Test fun duplicate_batch_runs_no_tools() = runTest {
+        var count = 0
+        val registry = ToolRegistry().register(ToolSpec("count", "test", "{}"), ToolHandler { count++; "ok" })
+        val call = ToolCall("same", "count", "{}")
+        val p = ScriptedProvider(GenerateResult("", "scripted", false, toolCalls = listOf(call, call)))
+        val result = ToolCallAgent().run("test", p, registry, cancellation = Cancellation())
+        assertEquals("DUPLICATE_TOOL_CALL", result.status)
+        assertEquals(0, count)
+        assertTrue(result.toolCalls.isEmpty())
+    }
+
+    @Test fun oversized_batch_runs_no_tools() = runTest {
+        var count = 0
+        val registry = ToolRegistry().register(ToolSpec("count", "test", "{}"), ToolHandler { count++; "ok" })
+        val calls = (1..17).map { ToolCall(it.toString(), "count", "{}") }
+        val p = ScriptedProvider(GenerateResult("", "scripted", false, toolCalls = calls))
+        val result = ToolCallAgent().run("test", p, registry, cancellation = Cancellation())
+        assertEquals("TOOL_BUDGET_EXCEEDED", result.status)
+        assertEquals(0, count)
+    }
+
+    @Test fun stop_after_first_tool_prevents_second() = runTest {
+        val token = Cancellation()
+        var count = 0
+        val registry = ToolRegistry().register(ToolSpec("count", "test", "{}"), ToolHandler { count++; token.cancel(); "ok" })
+        val p = ScriptedProvider(GenerateResult("", "scripted", false, toolCalls = listOf(ToolCall("1", "count", "{}"), ToolCall("2", "count", "{}"))))
+        val result = ToolCallAgent().run("test", p, registry, cancellation = token)
+        assertEquals("CANCELLED", result.status)
+        assertEquals(1, count)
+        assertEquals(1, result.toolCalls.size)
+    }
+
+    @Test fun stop_in_call_event_prevents_execution() = runTest {
+        val token = Cancellation()
+        var count = 0
+        val registry = ToolRegistry().register(ToolSpec("count", "test", "{}"), ToolHandler { count++; "ok" })
+        val p = ScriptedProvider(toolResult("count", "{}", "1"))
+        val result = ToolCallAgent().run("test", p, registry, cancellation = token) {
+            if (it.phase == "TOOL_CALL") token.cancel()
+        }
+        assertEquals("CANCELLED", result.status)
+        assertEquals(0, count)
+    }
 }

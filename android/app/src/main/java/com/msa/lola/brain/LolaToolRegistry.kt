@@ -46,7 +46,7 @@ class LolaToolRegistry(
     private val memory: ConversationMemory = ConversationMemory(),
     private val skills: SkillStore? = null,
 ) {
-    fun build(): ToolRegistry = ToolRegistry().apply {
+    fun build(cancellation: Cancellation = Cancellation.NONE): ToolRegistry = ToolRegistry().apply {
         register(
             ToolSpec(
                 name = "local_answer",
@@ -60,7 +60,7 @@ class LolaToolRegistry(
                 } else if (!runBlocking { localEngine.health().ready }) {
                     "local engine not ready"
                 } else {
-                    runBlocking { localEngine.generate(GenerateRequest(prompt = q), Cancellation.NONE).text }
+                    runBlocking { localEngine.generate(GenerateRequest(prompt = q), cancellation).text }
                 }
             },
         )

@@ -58,11 +58,12 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
         messages.add(ChatMessage("user", prompt))
 
         val allToolCalls = mutableListOf<ToolCall>()
+        val guard = ToolRunGuard()
         var lastText = ""
         var status = "DONE"
         var rounds = 0
 
-        for (round in 1..maxRounds) {
+        roundsLoop@ for (round in 1..maxRounds) {
             if (cancellation.cancelled) {
                 status = "CANCELLED"
                 break
@@ -70,6 +71,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
             // Phase A: live progress so a UI can show "round N" while the loop
             // runs over the network (null = no-op, byte-for-byte prior behavior).
             onEvent?.invoke(AgentEvent(phase = "ROUND", round = round))
+            if (cancellation.cancelled) { status = "CANCELLED"; break }
             val r: GenerateResult = try {
                 provider.generate(
                     GenerateRequest(
@@ -84,6 +86,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
                 break
             }
             rounds = round
+            if (cancellation.cancelled) { status = "CANCELLED"; break }
             lastText = r.text
             if (r.toolCalls.isEmpty()) {
                 // A final text answer: the model is done.
@@ -93,13 +96,22 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
             }
             // The model asked for tools: record its (possibly empty) text plus
             // the calls, run each, and feed the results back as tool messages.
+            // Reject the entire invalid batch before any tool handler runs.
+            val rejection = guard.admit(r.toolCalls.map { it.id to it.arguments })
+            if (rejection != null) {
+                status = rejection
+                lastText = ""
+                break
+            }
             messages.add(ChatMessage("assistant", lastText, toolCalls = r.toolCalls))
-            allToolCalls.addAll(r.toolCalls)
             for (call in r.toolCalls) {
+                if (cancellation.cancelled) { status = "CANCELLED"; break@roundsLoop }
                 onEvent?.invoke(
                     AgentEvent(phase = "TOOL_CALL", round = round, tool = call.name,
                         detail = call.arguments.take(80)),
                 )
+                if (cancellation.cancelled) { status = "CANCELLED"; break@roundsLoop }
+                allToolCalls.add(call)
                 val exec = registry.execute(call.name, call.arguments)
                 messages.add(ChatMessage("tool", exec.output, toolCallId = call.id))
                 onEvent?.invoke(
@@ -107,6 +119,7 @@ class ToolCallAgent(private val maxRounds: Int = 8) {
                         detail = if (exec.ok) "ok(${exec.output.length} chars)" else "error: ${exec.error}"),
                 )
             }
+            if (cancellation.cancelled) { status = "CANCELLED"; break }
             // If that was the last allowed round and there was no final answer,
             // flag it so the caller knows the model didn't conclude on its own.
             if (round == maxRounds) {

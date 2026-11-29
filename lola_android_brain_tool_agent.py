@@ -67,7 +67,8 @@ def run_android_brain_tool_agent_smoke(root: Path | None = None) -> dict:
     # 2. BrainToolAgent — orchestration + privacy invariant
     checks.append(("agent_runs_toolcallagent_with_lola_registry",
                    "ToolCallAgent(maxRounds)" in agent
-                   and "LolaToolRegistry(local, memory).build()" in agent))
+                   and "LolaToolRegistry(local, memory).build(cancellation)" in agent
+                   and "GenerateRequest(prompt = q), cancellation" in registry))
     checks.append(("agent_local_only_when_cloud_down",
                    "cloud.health().ready" in agent
                    and 'local.generate(GenerateRequest(prompt = clean)' in agent

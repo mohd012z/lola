@@ -85,9 +85,9 @@ class BrainToolAgent(
         // registry gains the learning tools (named arg — memory is a
         // defaulted 3rd param, skills a 4th, so skills must go by name).
         val registry = if (skills == null) {
-            LolaToolRegistry(local, memory).build()
+            LolaToolRegistry(local, memory).build(cancellation)
         } else {
-            LolaToolRegistry(local, memory = memory, skills = skills).build()
+            LolaToolRegistry(local, memory = memory, skills = skills).build(cancellation)
         }
         val agent = ToolCallAgent(maxRounds)
         val res = agent.run(
