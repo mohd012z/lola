@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Dict, Mapping, Optional
 import uuid
+from threading import Lock
 
 
 class AgentId(str, Enum):
@@ -70,33 +71,33 @@ class OnDemandSwarm:
 
     def __init__(self, handlers: Optional[Mapping[AgentId, Handler]] = None):
         self._handlers: Dict[AgentId, Handler] = dict(handlers or {})
-        self._busy = False
+        self._guard = Lock()
 
     def list_agents(self):
         return SPECS
 
     def dispatch(self, request: TaskRequest) -> TaskResult:
-        if not request.requested_by_user:
+        if request.requested_by_user is not True:
             raise PermissionError("Explicit user request required")
-        if request.allow_external_actions:
+        if request.allow_external_actions is not False:
             raise PermissionError("External actions require a separate scoped authorization system")
         if not isinstance(request.agent, AgentId):
             raise ValueError("Unknown agent")
-        if not request.prompt or not request.prompt.strip():
+        if not isinstance(request.prompt, str) or not request.prompt.strip():
             raise ValueError("Task prompt required")
-        if self._busy:
+        if not self._guard.acquire(blocking=False):
             raise RuntimeError("Only one agent may run at a time")
-        handler = self._handlers.get(request.agent)
-        if handler is None:
-            return TaskResult(str(uuid.uuid4()), request.agent, "unavailable",
-                              "No approved handler registered; no work executed")
-        self._busy = True
-        task_id = str(uuid.uuid4())
         try:
-            output = handler(request.prompt)
-            return TaskResult(task_id, request.agent, "completed", str(output))
-        except Exception as exc:
-            return TaskResult(task_id, request.agent, "failed",
-                              "Handler failed: " + type(exc).__name__)
+            handler = self._handlers.get(request.agent)
+            if handler is None:
+                return TaskResult(str(uuid.uuid4()), request.agent, "unavailable",
+                                  "No approved handler registered; no work executed")
+            task_id = str(uuid.uuid4())
+            try:
+                output = handler(request.prompt)
+                return TaskResult(task_id, request.agent, "completed", str(output))
+            except Exception as exc:
+                return TaskResult(task_id, request.agent, "failed",
+                                  "Handler failed: " + type(exc).__name__)
         finally:
-            self._busy = False
+            self._guard.release()
