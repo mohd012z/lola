@@ -81,10 +81,11 @@ info "Running JVM unit tests..."
 info "Running Android lint gate..."
 ./gradlew :app:lintDebug --no-daemon --stacktrace
 
+APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
+# Require assembleDebug to recreate the output; a no-op must not publish an old APK.
+rm -f -- "$APK"
 info "Building debug APK..."
 ./gradlew :app:assembleDebug --no-daemon --stacktrace
-
-APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 [[ -s "$APK" ]] || die "Gradle returned success but APK was not generated."
 info "Checking debug APK signature and zip alignment..."
 "$TOOLS/apksigner" verify --verbose "$APK" || die "Debug APK signature verification failed."
