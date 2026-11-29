@@ -72,7 +72,7 @@ fun LolaLiveChatScreen(
         }
     }
     val fileLibrary = remember { com.msa.lola.work.OfflineFileLibrary(java.io.File(context.noBackupFilesDir, "offline-file-library")) }
-    var fileStatus by remember { mutableStateOf("Import text or code files") }
+    var fileStatus by remember { mutableStateOf("Import text, code, images or PDF (OCR: first 8 pages)") }
     var fileBusy by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -82,21 +82,29 @@ fun LolaLiveChatScreen(
                 try {
                     fileStatus = withContext(Dispatchers.IO) {
                         val jobContext = kotlin.coroutines.coroutineContext
-                        var added = 0; var duplicate = 0; var skipped = 0
+                        var added = 0; var duplicate = 0; var skipped = 0; var ocrAttempts = 0; var ocrAdded = 0; var limited = 0; var ocrPages = 0
                         for (uri in uris.take(20)) {
                             jobContext.ensureActive()
                             try {
                                 val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                                     if (it.moveToFirst()) it.getString(0) else null
                                 } ?: "unknown"
-                                val ok = context.contentResolver.openInputStream(uri)?.use { input ->
+                                val kind = com.msa.lola.work.OcrImportPolicy.kind(name, context.contentResolver.getType(uri))
+                                val ok = if (kind != null) {
+                                    if (ocrAttempts >= 3) { skipped++; continue }
+                                    ocrAttempts++
+                                    val result = com.msa.lola.work.LocalOcrImporter.extract(context, uri, name, kind) { jobContext.ensureActive() }
+                                    val saved = fileLibrary.add(result.label, result.body.byteInputStream()) { jobContext.ensureActive() }
+                                    if (saved) { ocrAdded++; ocrPages += result.scannedPages; if (result.totalPages > result.scannedPages) limited++ }
+                                    saved
+                                } else context.contentResolver.openInputStream(uri)?.use { input ->
                                     fileLibrary.add(name, input) { jobContext.ensureActive() }
                                 } ?: error("Cannot read file")
                                 if (ok) added++ else duplicate++
                             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                             catch (_: Exception) { skipped++ }
                         }
-                        "Added $added • duplicate $duplicate • skipped ${skipped + (uris.size - 20).coerceAtLeast(0)} • ${fileLibrary.count()} stored"
+                        "Added $added • duplicate $duplicate • skipped ${skipped + (uris.size - 20).coerceAtLeast(0)} • ${fileLibrary.count()} stored • OCR $ocrAdded documents/$ocrPages pages; $limited capped PDFs"
                     }
                 } finally { fileBusy = false }
             }

@@ -76,7 +76,10 @@ class OfflineFileLibrary(private val root: File) {
                     if (score == 0) continue
                     val at = terms.map { lower.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: 0
                     val offset = (at - 100).coerceAtLeast(0).coerceAtMost(line.length)
-                    val hit = Hit(source, lineNumber, line.substring(offset, minOf(line.length, offset + 480)), score)
+                    val excerpt = line.substring(offset, minOf(line.length, offset + 480))
+                    val page = if (source.endsWith(".ocr.txt") && offset > 0)
+                        Regex("^\\[OCR page [1-8]\\] ").find(line)?.value.orEmpty() else ""
+                    val hit = Hit(source, lineNumber, (page + excerpt).take(480), score)
                     best.add(hit)
                     best.sortByDescending { it.score }
                     if (best.size > 8) best.removeAt(best.lastIndex)
