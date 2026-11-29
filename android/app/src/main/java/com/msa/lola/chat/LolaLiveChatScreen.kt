@@ -49,6 +49,7 @@ fun LolaLiveChatScreen(
     // routes to bridge.submitAgent and the routing chips below are ignored.
     var agentMode by remember { mutableStateOf(false) }
     var mseepeeMode by remember { mutableStateOf(false) }
+    var specialistMenu by remember { mutableStateOf(false) }
     // Phase A: live agent progress line ("agent • round 2 • calling local_answer").
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -168,7 +169,22 @@ fun LolaLiveChatScreen(
         }
         com.msa.lola.database.DatabasePanel(bridge, enabled = !fileBusy && !folderBusy && sendJob == null && state !is ChatBridgeState.Loading)
         Text(fileStatus, style = MaterialTheme.typography.bodySmall)
-        Text("/find-files keyword • /ask-files question (local only)", style = MaterialTheme.typography.labelSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton(enabled = !folderBusy && !fileBusy && sendJob == null && state !is ChatBridgeState.Loading,
+                    onClick = { specialistMenu = true }) { Text("Local specialists") }
+                DropdownMenu(expanded = specialistMenu, onDismissRequest = { specialistMenu = false }) {
+                    LolaSpecialist.entries.forEach { role ->
+                        DropdownMenuItem(text = { Text(role.title) }, onClick = {
+                            specialistMenu = false
+                            prompt = role.command
+                        })
+                    }
+                }
+            }
+            Text("Advisory roles • no cloud", style = MaterialTheme.typography.labelSmall)
+        }
+        Text("/find-files • /ask-files • /search-work (local only)", style = MaterialTheme.typography.labelSmall)
         if (confirmClear) AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear private file copies?") },
@@ -303,12 +319,12 @@ fun LolaLiveChatScreen(
                         state = ChatBridgeState.Loading
                         agentProgress = if (agentMode || mseepeeMode) "agent • starting" else ""
                         sendJob = scope.launch {
-                            val verb = submitted.trim().takeWhile { !it.isWhitespace() }
-                            val next = if (verb == "/find-files" || verb == "/ask-files") {
-                                val command = submitted.trim()
-                                val ask = verb == "/ask-files"
+                            val command = LocalChatCommand.parse(submitted)
+                            val next = try {
+                                if (command != null && (command.kind == LocalChatCommand.Kind.FIND_FILES || command.kind == LocalChatCommand.Kind.ASK_FILES)) {
+                                val ask = command.kind == LocalChatCommand.Kind.ASK_FILES
                                 val prefix = if (ask) "/ask-files" else "/find-files"
-                                val question = command.removePrefix(prefix).trim()
+                                val question = command.argument
                                 if (question.isBlank()) ChatBridgeState.OfflineWorkResults("Enter a keyword or question after $prefix.")
                                 else try {
                                     val hits = withContext(Dispatchers.IO) {
@@ -330,22 +346,29 @@ fun LolaLiveChatScreen(
                                     }
                                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                                 catch (e: Exception) { ChatBridgeState.Failed("Local file analysis failed: ${e.message}") }
-                            } else if (mseepeeMode) {
-                                if (submitted.startsWith("/search-work ")) {
-                                    val hits = withContext(Dispatchers.IO) {
-                                        workIndex.search(submitted.removePrefix("/search-work "))
-                                    }
+                            } else if (command?.kind == LocalChatCommand.Kind.SEARCH_WORK) {
+                                if (command.argument.isBlank()) ChatBridgeState.OfflineWorkResults("Enter a keyword after /search-work.")
+                                else {
+                                    val hits = withContext(Dispatchers.IO) { workIndex.search(command.argument) }
                                     ChatBridgeState.OfflineWorkResults(
                                         if (hits.isEmpty()) "No local indexed matches."
                                         else "OFFLINE WORK RESULTS (not sent to cloud):\n" +
                                             hits.joinToString("\n---\n").take(12000)
                                     )
-                                } else bridge.submitMseepee(submitted)
+                                }
+                            } else if (command?.kind == LocalChatCommand.Kind.SPECIALIST) {
+                                val role = command.specialist
+                                if (role == null) ChatBridgeState.OfflineWorkResults("Select a role from Local specialists.")
+                                else bridge.submitLocalSpecialist(role, command.argument)
+                            } else if (mseepeeMode) {
+                                bridge.submitMseepee(submitted)
                             } else if (agentMode) {
                                 bridge.submitAgent(submitted)
                             } else {
                                 bridge.submit(submitted, mode)
                             }
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { ChatBridgeState.Failed("Chat request failed. Try again.") }
                             // P45: a late completion after the user pressed Stop
                             // updates nothing — Stopped wins (no stale state).
                             if (requestEpoch == sendEpoch) {

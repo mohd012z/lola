@@ -153,6 +153,15 @@ Report using PLAN, IMPLEMENTED, VERIFIED, PENDING. User task:
         return submitAgent(instruction)
     }
 
+    /** Advisory role only; never invokes the cloud-orchestrated agent runtime. */
+    suspend fun submitLocalSpecialist(role: LolaSpecialist, task: String): ChatBridgeState {
+        if (task.isBlank() || task.length > 4000) return ChatBridgeState.Failed("Enter a specialist task of 1–4000 characters.")
+        val answer = submit(role.prompt(task), RoutingMode.LOCAL_ONLY)
+        return if (answer is ChatBridgeState.Ready && !answer.local)
+            ChatBridgeState.Failed("Non-local specialist response rejected")
+        else answer
+    }
+
     /**
      * P45 (thread P19E): stop the in-flight generation. Returns false when
      * nothing is running (a double-Stop is a no-op). The transport aborts the

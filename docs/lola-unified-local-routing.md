@@ -1,0 +1,9 @@
+# Unified local command routing (phase 1)
+
+Base: 6a4ae97e7d5cca5c6abf23483b3a6dec8bd6cef7. Keep the native Android app (`android/`, com.msa.lola) as the integration target. The legacy `app/` WebView project has its own application ID and lifecycle; do not wholesale merge its OCR or artifact scripts into the native app.
+
+Confirmed static defect: /search-work was recognized only in MSEEPE mode; otherwise it could reach AUTO or cloud agent routing. Blank or differently cased local commands could also fall through. The reserved-command parser now routes before the ordinary/MSEEPE/agent branches. Invalid specialist and blank search requests return local help; they do not fall through. A compact menu inserts a command, not an automatic run. Twelve local advisory personas reuse the existing LOCAL_ONLY runtime. They do not claim independent tools, execution or Python integration. Existing explicit cloud agent modes remain available for ordinary prompts. Full Android route behavior remains unverified until Gradle/device tests.
+
+The uploaded legacy Python metadata editor uses four-byte unsigned values for tags 3 and 7. Android's experimental v94 Hermes parser uses eight-byte double and signed four-byte integer respectively. Keep them separate, preserve the read-only Hermes inspector; do not claim interchangeability or write support.
+
+Host Kotlin smoke: compile LocalChatCommand.kt and android/tools/LocalChatCommandSmoke.kt with kotlinc -include-runtime, then run the resulting JAR. 12 checks passed on the exact source/test pair. Android UI and controller integration are source-reviewed only. No Telegram traffic, CI dispatch, deployment or main merge. Next: integrate specialist commands into persistent chats via explicit local policy; implement native OCR with bounded page/text storage, cancellation and source/page attribution, then validate APK and device.
