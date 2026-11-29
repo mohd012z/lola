@@ -266,6 +266,8 @@ class MainActivity : AppCompatActivity() {
                 setGeolocationEnabled(false)
             }
             addJavascriptInterface(Bridge(), "Lola")
+            // window.prompt() in the Work manager requires a WebChromeClient.
+            webChromeClient = android.webkit.WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -554,6 +556,103 @@ class MainActivity : AppCompatActivity() {
     /** Persist a SAF folder reference in the work. Files inside stay where
      *  they are; the app lists/reads them on demand (the LLM/agent decides
      *  what to read). */
+    // Bounded, on-device folder OCR. Files remain in their original SAF tree.
+    private val folderOcrRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var folderOcrStatus = "idle"
+    @Volatile private var folderOcrCompleted = 0
+    @Volatile private var folderOcrTotal = 0
+
+    private fun startFolderOcr(workId: String, folderUri: Uri) {
+        if (!folderOcrRunning.compareAndSet(false, true)) {
+            toast("Folder OCR already running")
+            return
+        }
+        folderOcrCompleted = 0
+        folderOcrTotal = 0
+        folderOcrStatus = "Scanning folder"
+        Thread({
+            try {
+                val root = DocumentFile.fromTreeUri(this, folderUri)
+                    ?: error("Folder no longer accessible")
+                val queue = java.util.ArrayDeque<DocumentFile>()
+                queue.add(root)
+                val pdfs = mutableListOf<DocumentFile>()
+                var visited = 0
+                while (queue.isNotEmpty() && visited < 1000 && pdfs.size < 100) {
+                    val node = queue.removeFirst()
+                    visited++
+                    if (node.isDirectory) {
+                        node.listFiles().take(500).forEach { queue.add(it) }
+                    } else if (node.isFile && node.name?.endsWith(".pdf", true) == true) {
+                        pdfs.add(node)
+                    }
+                }
+                folderOcrTotal = pdfs.size
+                val cache = File(filesDir, "work-ocr/" + workId).apply { mkdirs() }
+                var failedPdfs = 0
+                pdfs.forEachIndexed { index, pdf ->
+                    val key = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest((pdf.uri.toString() + ":" + pdf.length() + ":" + pdf.lastModified()).toByteArray())
+                        .joinToString("") { "%02x".format(it) }
+                    val output = File(cache, key + ".txt")
+                    if (!output.isFile) {
+                        try {
+                            val fd = contentResolver.openFileDescriptor(pdf.uri, "r")
+                                ?: error("PDF unreadable")
+                            val pageCount = fd.use {
+                                android.graphics.pdf.PdfRenderer(it).use { renderer -> renderer.pageCount }
+                            }
+                            // Persist each completed page independently; a restart only
+                            // reprocesses missing pages, never silently skips the tail.
+                            val pageDir = File(cache, key + ".pages").apply { mkdirs() }
+                            for (page in 1..pageCount) {
+                                val saved = File(pageDir, page.toString() + ".txt")
+                                if (!saved.isFile) {
+                                    val result = OfflinePdfOcr.scan(this@MainActivity, pdf.uri, page)
+                                    val pending = File(pageDir, page.toString() + ".part")
+                                    pending.writeText(result)
+                                    if (!pending.renameTo(saved)) {
+                                        pending.delete()
+                                        error("Cannot commit OCR page " + page)
+                                    }
+                                }
+                                folderOcrStatus = "OCR " + (pdf.name ?: "PDF") + " page " + page + "/" + pageCount
+                            }
+                            val tmp = File(cache, key + ".part")
+                            tmp.bufferedWriter().use { writer ->
+                                writer.append("SOURCE: ").append(pdf.uri.toString()).append('\n')
+                                for (page in 1..pageCount) {
+                                    val saved = File(pageDir, page.toString() + ".txt")
+                                    if (!saved.isFile) error("Missing OCR page " + page)
+                                    writer.append("PAGE ").append(page.toString()).append('\n')
+                                    saved.forEachLine { line -> writer.append(line).append('\n') }
+                                }
+                            }
+                            if (!tmp.renameTo(output)) {
+                                tmp.delete()
+                                error("Unable to commit OCR result")
+                            }
+                        } catch (e: Exception) {
+                            File(cache, key + ".part").delete()
+                            failedPdfs++
+                            folderOcrStatus = "OCR error: " + (pdf.name ?: "PDF") + " — " + (e.message ?: "unknown")
+                        }
+                    }
+                    folderOcrCompleted = index + 1
+                    if (!folderOcrStatus.startsWith("OCR error")) {
+                        folderOcrStatus = "Processed " + folderOcrCompleted + "/" + folderOcrTotal + " PDF files"
+                    }
+                }
+                if (pdfs.isEmpty()) folderOcrStatus = "No PDFs found in bounded folder scan"
+                else folderOcrStatus = "Finished: " + (folderOcrCompleted - failedPdfs) + "/" + folderOcrTotal + " cached; " + failedPdfs + " failed (all PDF pages attempted)"
+            } catch (e: Exception) {
+                folderOcrStatus = "Failed: " + (e.message ?: "folder inaccessible")
+            } finally {
+                folderOcrRunning.set(false)
+            }
+        }, "lola-folder-ocr").start()
+    }
+
     private fun importFolderToWork(uri: Uri) {
         val workId = activeWork ?: worksStore.createWork("Work ${worksStore.works().size + 1}")
         if (activeWork != workId) { activeWork = workId; saveActiveWork(workId) }
@@ -570,7 +669,13 @@ class MainActivity : AppCompatActivity() {
                 toast("Cannot read selected folder. Choose a folder in Android Files and grant access.")
                 return
             }
+            // A SAF tree URI is the folder identity, not its display name.
+            if (worksStore.folders(workId).any { it.uri == uri.toString() }) {
+                toast("Folder already imported in this Work — no duplicate added")
+                return
+            }
             worksStore.addFolder(workId, name, uri.toString())
+            startFolderOcr(workId, uri)
             val canRead = runCatching { root.listFiles().isNotEmpty() }.getOrNull()
             toast(when (canRead) {
                 true -> "Folder \"$name\" added — files accessible"
@@ -1257,6 +1362,74 @@ class MainActivity : AppCompatActivity() {
             .put("pdf_ocr", "single_page_latin_ocr_available")
             .put("offline_document_search", false)
             .put("next_step", "Use an explicitly enabled compatible AI provider for generative chat; expand optional on-device OCR/search independently of GGUF")
+            .toString()
+
+        /** Local-only lexical search over completed OCR cache files.
+         *  Does not invoke providers, upload document text, or read partial files.
+         */
+        @android.webkit.JavascriptInterface
+        fun searchWorkOcr(query: String): String {
+            val wid = activeWork ?: return JSONObject().put("error", "No active Work").toString()
+            val words = query.lowercase(java.util.Locale.ROOT)
+                .split(Regex("[^\\p{L}\\p{N}]+"))
+                .filter { it.length >= 2 }.distinct().take(8)
+            if (words.isEmpty()) return JSONObject().put("error", "Enter a search term").toString()
+            val root = File(filesDir, "work-ocr/" + wid)
+            val matches = JSONArray()
+            var inspected = 0
+            root.listFiles()?.filter { it.isFile && it.name.matches(Regex("[0-9a-f]{64}\\.txt")) }
+                ?.take(100)?.forEach { file ->
+                    inspected++
+                    // Stream large manuals rather than excluding files over 2 MB.
+                    // Bound scanned lines and results to avoid unbounded work.
+                    runCatching {
+                        file.bufferedReader().use { reader ->
+                            val source = reader.readLine()?.removePrefix("SOURCE: ") ?: ""
+                            var page = 0
+                            var linesRead = 0
+                            while (linesRead++ < 250_000 && matches.length() < 30) {
+                                val line = reader.readLine() ?: break
+                                if (line.startsWith("PAGE ")) {
+                                    page = line.removePrefix("PAGE ").toIntOrNull() ?: page
+                                }
+                                val normalized = line.lowercase(java.util.Locale.ROOT)
+                                if (words.all { normalized.contains(it) }) {
+                                    matches.put(JSONObject()
+                                        .put("source", source)
+                                        .put("page", page)
+                                        .put("excerpt", line.take(280)))
+                                }
+                            }
+                        }
+                    }
+                    if (matches.length() >= 30) return@forEach
+                }
+            return JSONObject().put("matches", matches).put("inspected", inspected)
+                .put("local_only", true).toString()
+        }
+
+        /** Resume a previously imported folder. Completed per-file OCR caches are reused. */
+        @android.webkit.JavascriptInterface
+        fun resumeFolderOcr(folderId: String): String {
+            val wid = activeWork ?: return "No active Work"
+            val folder = worksStore.folders(wid).firstOrNull { it.folderId == folderId }
+                ?: return "Folder reference not found"
+            if (folderOcrRunning.get()) return "Folder OCR already running"
+            val uri = Uri.parse(folder.uri)
+            val readable = runCatching {
+                DocumentFile.fromTreeUri(this@MainActivity, uri)?.canRead() == true
+            }.getOrDefault(false)
+            if (!readable) return "Folder access expired; reselect the folder in Android Files"
+            startFolderOcr(wid, uri)
+            return "OCR scan started; previously completed PDF caches will be reused"
+        }
+
+        @android.webkit.JavascriptInterface
+        fun folderOcrStatusJson(): String = JSONObject()
+            .put("running", folderOcrRunning.get())
+            .put("completed", folderOcrCompleted)
+            .put("total", folderOcrTotal)
+            .put("message", folderOcrStatus)
             .toString()
 
         @android.webkit.JavascriptInterface

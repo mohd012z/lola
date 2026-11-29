@@ -254,6 +254,11 @@ body.in-work #workManagerOpen{display:inline-flex}
       </div>
       <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
     </div>
+    <div class="card">
+      <div class="row"><input id="workOcrQuery" placeholder="Search OCR text in active Work" aria-label="Search offline OCR" style="flex:1;min-width:120px"><button class="btn tiny" onclick="searchLocalWorkOcr()">Search</button></div>
+      <pre id="workOcrMatches" style="white-space:pre-wrap;max-height:220px;overflow:auto" aria-live="polite">Offline OCR search is local to this device.</pre>
+    </div>
+    <div id="folderOcrProgress" class="card sub" aria-live="polite">Folder OCR: idle</div>
     <div id="ocrResult" class="card sub" style="white-space:pre-wrap;max-height:180px;overflow:auto" aria-live="polite">Offline PDF OCR: select a PDF, then tap View OCR after processing. Page 1 only.</div>
     <div id="workList"></div>
   </div>
@@ -312,6 +317,7 @@ body.in-work #workManagerOpen{display:inline-flex}
     </div>
     <div class="card">
       <h3>🤗 Recommended GGUF — download from HuggingFace</h3>
+      <div class="sub">🔑 <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Create Hugging Face token</a> · Create a fine-grained read token, then open Plugins → HuggingFace preset and save it. Never share your token in chat.</div>
       <div class="sub" id="hfHint">Curated small models (Q4_K_M) that fit on a phone. Connect a HuggingFace provider first (Plugins → 🤗 HuggingFace preset, paste your <code>hf_…</code> token) — downloads use that token, so gated repos work too. The imported model is set as <b>active</b>; run it with an Ollama/llama.cpp provider for real chat.</div>
       <div class="row" style="justify-content:space-between">
         <span class="sub" id="hfStatus">idle</span>
@@ -348,9 +354,12 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div id="provForm" style="display:none">
         <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
         <input id="pvBase" class="search" placeholder="base URL, e.g. http://192.168.1.50:8080/v1" style="margin-top:7px">
-        <input id="pvModel" class="search" placeholder="model (from that server's /v1/models)" style="margin-top:7px">
+        <select id="pvModelSelect" class="search" style="margin-top:7px" aria-label="Choose provider model" onchange="selectProviderModel(this.value)">
+          <option value="">Select a model or choose Custom…</option>
+        </select>
+        <input id="pvModel" class="search" placeholder="Model ID (editable for custom models)" style="margin-top:7px">
         <input id="pvKey" class="search" type="password" placeholder="API key (optional; GitHub: Copilot access token; HuggingFace: your hf_… token)" style="margin-top:7px">
-        <input id="pvFormat" class="search" style="margin-top:7px" list="fmtList" value="openai">
+        <input id="pvFormat" class="search" style="margin-top:7px" list="fmtList" value="openai" oninput="refreshProviderModelOptions()">
         <datalist id="fmtList"><option value="openai"><option value="github"><option value="huggingface"></datalist>
         <div class="sub" style="margin-top:4px">format: <code>openai</code> = /v1/chat/completions (OpenAI, Ollama, llama.cpp) · <code>github</code> = /chat/completions (GitHub Copilot API) · <code>huggingface</code> = Inference Providers (paste your <code>hf_…</code> token in the key field)</div>
         <div class="row"><button id="pvSaveBtn" class="btn primary" onclick="saveProvider()">Save provider</button><button class="btn ghost" onclick="cancelProviderEdit()">Cancel</button><label style="display:flex;gap:6px;align-items:center;font-size:.8rem"><input id="pvEnabled" type="checkbox"> enabled (external requests permitted)</label></div>
@@ -446,7 +455,7 @@ function seg(v){
   $('topTitleTxt').style.display = 'none';
   if(inWork)refreshWorks();
 }
-function openWorkManager(){seg('work');refreshWorks();$('workCol').classList.add('on');$('workCol').scrollTop=0}
+function openWorkManager(){seg('work');refreshWorks();refreshFolderOcrStatus();$('workCol').classList.add('on');$('workCol').scrollTop=0}
 function closeWorkManager(){$('workCol').classList.remove('on');$('segWork').focus()}
 /* ---------- drawer navigation hub ---------- */
 function navTo(target){
@@ -526,6 +535,8 @@ function refreshHf(){
     ?'✅ HuggingFace token connected — downloads are authenticated (gated repos included). '
     :'⚠ No HuggingFace provider/token yet — open <b>Plugins</b> → 🤗 HuggingFace preset, paste your <code>hf_…</code> token, Save. Then come back to download. ')
     +'Models are Q4_K_M, phone-sized, and set as <b>active</b> on import. Run them via an Ollama/llama.cpp provider for real chat.';
+  const tokenLink='<a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Get Hugging Face token</a>';
+  $('hfHint').insertAdjacentHTML('beforeend','<div style="margin-top:8px">🔑 '+tokenLink+' · Use a fine-grained read token. Keep it private.</div>');
   (j.models||[]).forEach(m=>{
     const d=document.createElement('div');d.className='model'+(hfIsImported(m.id)?' on':'');
     d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(m.name)+(hfIsImported(m.id)?' <span class="ok">● imported</span>':'')+'</b><span class="sz sub">'+fmtBytes(m.approx_bytes)+'</span></div>'
@@ -870,6 +881,30 @@ function showOfflineOcr(){
     if(r.busy){setTimeout(()=>{if($('workCol').classList.contains('on'))showOfflineOcr()},850)}
   }catch(e){$('ocrResult').textContent='OCR status unavailable: '+e.message}
 }
+function searchLocalWorkOcr(){
+  const q=$('workOcrQuery').value.trim();
+  if(!q){$('workOcrMatches').textContent='Enter a search term.';return}
+  try{
+    const data=JSON.parse(Lola.searchWorkOcr(q));
+    if(data.error){$('workOcrMatches').textContent=data.error;return}
+    const matches=data.matches||[];
+    $('workOcrMatches').textContent=matches.length
+      ? matches.map(m=>'Source: '+m.source+' | Page '+m.page+'\\n'+m.excerpt).join('\\n\\n')
+      : 'No matching OCR text in this Work ('+data.inspected+' cached PDFs checked).';
+  }catch(e){$('workOcrMatches').textContent='Local search failed: '+e.message}
+}
+function refreshFolderOcrStatus(){
+  try {
+    const state=JSON.parse(Lola.folderOcrStatusJson());
+    $('folderOcrProgress').textContent='Folder OCR: '+state.message+
+      (state.total?' ('+state.completed+'/'+state.total+')':'');
+    if(state.running && $('workCol').classList.contains('on')){
+      setTimeout(refreshFolderOcrStatus,1500);
+    }
+  } catch(e) {
+    $('folderOcrProgress').textContent='Folder OCR status unavailable';
+  }
+}
 function refreshWorks(){
   let j;try{j=JSON.parse(Lola.worksJson())}catch(e){return}
   const root=$('workList');root.innerHTML='';
@@ -903,6 +938,14 @@ function refreshWorks(){
       const r=document.createElement('div');r.className='wfile';
       r.innerHTML='<span>📁 '+esc(f.name)+' <span class="sub">reference · read on demand</span></span>';
       const acts=document.createElement('span');acts.className='acts';
+      const resume=document.createElement('button');resume.textContent='↻ OCR';resume.title='Resume offline OCR for this folder';resume.className='btn tiny';
+      resume.onclick=()=>{
+        Lola.setActiveWork(w.id);
+        const result=Lola.resumeFolderOcr(f.folder_id);
+        $('folderOcrProgress').textContent=result;
+        refreshFolderOcrStatus();
+      };
+      acts.appendChild(resume);
       const scan=document.createElement('button');scan.textContent='🔎';scan.title='Offline folder inventory (filenames only; no OCR)';
       scan.onclick=()=>{
         Lola.setActiveWork(w.id);
@@ -910,7 +953,7 @@ function refreshWorks(){
         if(result.error){alert('Folder scan: '+result.error);return}
         const box=document.createElement('div');box.className='card';
         const heading=document.createElement('div');heading.className='sub';
-        heading.textContent='Offline inventory: '+result.total+' files. OCR not yet available. '+(result.truncated?'Results limited to 500 files.':'');
+        heading.textContent='Offline inventory: '+result.total+' files. OCR is available separately through ↻ OCR. '+(result.truncated?'Results limited to 500 files.':'');
         const input=document.createElement('input');input.placeholder='Filter filenames / paths';input.style.width='100%';
         const list=document.createElement('div');list.style.cssText='max-height:220px;overflow:auto;white-space:pre-wrap;font-size:.8rem';
         const render=()=>{const q=input.value.toLowerCase();list.textContent=(result.files||[]).filter(x=>x.path.toLowerCase().includes(q)).slice(0,100).map(x=>x.path).join('\\n')||'No matching filenames'};
@@ -977,6 +1020,34 @@ function toggleProvForm(){
     clearProviderForm();$('provForm').style.display='block';
   }else cancelProviderEdit();
 }
+const providerModelPresets={
+  huggingface:['meta-llama/Llama-3.1-8B-Instruct','Qwen/Qwen2.5-7B-Instruct','mistralai/Mistral-7B-Instruct-v0.3'],
+  openai:['gpt-4o-mini','gpt-4o','gpt-4.1-mini'],
+  github:['gpt-4o','gpt-4.1'],
+  groq:['llama-3.3-70b-versatile'],
+  local:['llama3.2','qwen2.5-coder']
+};
+function providerModelGroup(){
+  const format=$('pvFormat').value.trim().toLowerCase();
+  const base=$('pvBase').value.toLowerCase();
+  if(format==='huggingface')return 'huggingface';
+  if(format==='github')return 'github';
+  if(base.includes('groq.com'))return 'groq';
+  if(base.includes('localhost')||base.includes('127.0.0.1')||base.includes('11434'))return 'local';
+  return 'openai';
+}
+function refreshProviderModelOptions(){
+  const sel=$('pvModelSelect'),current=$('pvModel').value.trim();
+  const group=providerModelGroup();
+  sel.replaceChildren();
+  const add=(value,label)=>{const option=document.createElement('option');option.value=value;option.textContent=label;sel.appendChild(option)};
+  add('','Custom model ID (manual entry)');
+  for(const model of providerModelPresets[group]||[])add(model,model);
+  sel.value=(providerModelPresets[group]||[]).includes(current)?current:'';
+}
+function selectProviderModel(value){
+  if(value)$('pvModel').value=value;
+}
 function editProvider(id){
   let data;
   try{data=JSON.parse(Lola.providersJson())}catch(e){alert('Cannot load provider: '+e.message);return}
@@ -987,6 +1058,7 @@ function editProvider(id){
   $('pvBase').value=p.base_url||'';
   $('pvModel').value=p.model||'';
   $('pvFormat').value=p.format||'openai';
+  refreshProviderModelOptions();
   $('pvEnabled').checked=!!p.enabled;
   $('pvKey').value=''; // Never copy the redacted key into an editable field.
   $('pvKey').placeholder='Leave blank to KEEP the existing API key';
@@ -1009,6 +1081,7 @@ function presetProv(kind){
   // Cloud providers are configured first; enabling them requires an
   // additional explicit action to avoid surprise metered API calls.
   $('pvEnabled').checked=false;
+  refreshProviderModelOptions();
 }
 function saveProvider(){
   const name=$('pvName').value.trim()||'provider';
