@@ -10,6 +10,7 @@ sealed interface ChatBridgeState {
     data object Idle : ChatBridgeState
     data object Loading : ChatBridgeState
     data object Stopped : ChatBridgeState
+    data class OfflineWorkResults(val text: String) : ChatBridgeState
     data class Ready(
         val response: LolaResponseV1,
         val provider: String,
@@ -126,6 +127,26 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
         } catch (t: Throwable) {
             ChatBridgeState.Failed(t.message ?: "Agent unavailable")
         }
+    }
+
+    /**
+     * MSEEPE is a bounded research/coding/summary agent persona using the existing
+     * audited agent runtime. It does not grant filesystem or shell permissions.
+     * Cloud orchestration is possible: never include private files without consent.
+     */
+    suspend fun submitMseepee(task: String): ChatBridgeState {
+        val clean = task.trim()
+        if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a MSEEPE task.")
+        val instruction = """You are MSEEPE, LOLA's coding, research and work-summary assistant.
+Use only tools actually available in this session. Never claim to have edited files,
+executed tests, accessed documents, or completed deployments without tool evidence.
+For coding tasks, provide a reviewable plan, code or patch proposal, tests and limitations.
+Do not modify files, execute commands, contact external services or deploy without
+explicit user approval and an authorized tool.
+For summary tasks, distinguish observed facts from assumptions and missing evidence.
+Report using PLAN, IMPLEMENTED, VERIFIED, PENDING. User task:
+""" + clean
+        return submitAgent(instruction)
     }
 
     /**

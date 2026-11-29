@@ -3,12 +3,17 @@ package com.msa.lola.chat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.msa.lola.work.OfflineWorkIndex
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.msa.lola.cloud.ProviderFactory
 import com.msa.lola.data.ProviderConfigRepository
 import com.msa.lola.model.AndroidModelLoader
@@ -39,9 +44,22 @@ fun LolaLiveChatScreen(
     // (local_answer -> on-device engine, recall -> memory). When on, sending
     // routes to bridge.submitAgent and the routing chips below are ignored.
     var agentMode by remember { mutableStateOf(false) }
+    var mseepeeMode by remember { mutableStateOf(false) }
     // Phase A: live agent progress line ("agent • round 2 • calling local_answer").
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val workIndex = remember { OfflineWorkIndex(context.contentResolver, java.io.File(context.filesDir, "mseepee-work")) }
+    var workStatus by remember { mutableStateOf("No offline folder indexed") }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) scope.launch {
+            workStatus = "Indexing offline folder…"
+            workStatus = try {
+                val result = withContext(Dispatchers.IO) { workIndex.importTree(uri) }
+                "Indexed ${result.indexed} text/code files; skipped ${result.skipped}"
+            } catch (e: Exception) { "Index failed: ${e.message ?: "unknown"}" }
+        }
+    }
     var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -78,7 +96,7 @@ fun LolaLiveChatScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("LOLA", style = MaterialTheme.typography.headlineMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
+                Text(if (mseepeeMode) "MSEEPE" else if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { showSettings = true }) { Text("Provider") }
             }
@@ -90,6 +108,12 @@ fun LolaLiveChatScreen(
             Text(modelStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         }
 
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { folderPicker.launch(null) }) { Text("Import Work folder") }
+            Spacer(Modifier.width(8.dp))
+            Text(workStatus, style = MaterialTheme.typography.bodySmall)
+        }
+
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (val current = state) {
                 ChatBridgeState.Idle -> Text("Ask LOLA anything.")
@@ -99,12 +123,16 @@ fun LolaLiveChatScreen(
                 ) {
                     // Phase A: show live round/tool activity for an agent run
                     // instead of a bare dead spinner.
-                    if (agentMode && agentProgress.isNotEmpty()) {
+                    if ((agentMode || mseepeeMode) && agentProgress.isNotEmpty()) {
                         Text(agentProgress, style = MaterialTheme.typography.bodySmall)
                     }
                     CircularProgressIndicator()
                 }
                 ChatBridgeState.Stopped -> Text("Stopped.")
+                is ChatBridgeState.OfflineWorkResults -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("OFFLINE WORK • on-device results", style = MaterialTheme.typography.labelMedium)
+                    SelectionContainer { Text(current.text) }
+                }
                 is ChatBridgeState.Failed -> Card(Modifier.fillMaxWidth()) {
                     Text(current.message, Modifier.padding(16.dp))
                 }
@@ -142,8 +170,13 @@ fun LolaLiveChatScreen(
         // (the agent path is cloud-orchestrated with on-device tools).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
+                selected = mseepeeMode,
+                onClick = { mseepeeMode = !mseepeeMode; if (mseepeeMode) agentMode = false },
+                label = { Text("MSEEPE") },
+            )
+            FilterChip(
                 selected = agentMode,
-                onClick = { agentMode = !agentMode },
+                onClick = { agentMode = !agentMode; if (agentMode) mseepeeMode = false },
                 label = { Text("Agent") },
                 trailingIcon = {
                     Text(
@@ -154,7 +187,7 @@ fun LolaLiveChatScreen(
             )
             Spacer(Modifier.width(4.dp))
             Text(
-                "Cloud plans • lola tools execute",
+                if (mseepeeMode) "Coding • research • summaries (review first)" else "Cloud plans • lola tools execute",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.align(Alignment.CenterVertically),
             )
@@ -163,8 +196,8 @@ fun LolaLiveChatScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             RoutingMode.entries.forEach { item ->
                 FilterChip(
-                    selected = !agentMode && mode == item,
-                    enabled = !agentMode,
+                    selected = !agentMode && !mseepeeMode && mode == item,
+                    enabled = !agentMode && !mseepeeMode,
                     onClick = { mode = item },
                     label = { Text(item.name) },
                 )
@@ -177,7 +210,7 @@ fun LolaLiveChatScreen(
                 value = prompt,
                 onValueChange = { prompt = it },
                 modifier = Modifier.weight(1f),
-                label = { Text(if (agentMode) "Message (agent)" else "Message") },
+                label = { Text(if (mseepeeMode) "MSEEPE task" else if (agentMode) "Message (agent)" else "Message") },
                 enabled = !loading,
             )
             // P45 (thread P19E, §9 Concurrency): Stop mid-generation — the
@@ -194,9 +227,20 @@ fun LolaLiveChatScreen(
                         val submitted = prompt
                         stopRequested = false
                         state = ChatBridgeState.Loading
-                        agentProgress = if (agentMode) "agent • starting" else ""
+                        agentProgress = if (agentMode || mseepeeMode) "agent • starting" else ""
                         scope.launch {
-                            val next = if (agentMode) {
+                            val next = if (mseepeeMode) {
+                                if (submitted.startsWith("/search-work ")) {
+                                    val hits = withContext(Dispatchers.IO) {
+                                        workIndex.search(submitted.removePrefix("/search-work "))
+                                    }
+                                    ChatBridgeState.OfflineWorkResults(
+                                        if (hits.isEmpty()) "No local indexed matches."
+                                        else "OFFLINE WORK RESULTS (not sent to cloud):\n" +
+                                            hits.joinToString("\n---\n").take(12000)
+                                    )
+                                } else bridge.submitMseepee(submitted)
+                            } else if (agentMode) {
                                 bridge.submitAgent(submitted)
                             } else {
                                 bridge.submit(submitted, mode)
@@ -208,7 +252,7 @@ fun LolaLiveChatScreen(
                         }
                     },
                     enabled = prompt.isNotBlank(),
-                ) { Text(if (agentMode) "Run" else "Send") }
+                ) { Text(if (agentMode || mseepeeMode) "Run" else "Send") }
             }
         }
     }

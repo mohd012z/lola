@@ -79,11 +79,21 @@ jobs:
           print(json.dumps(summary,indent=2))
           if not summary["green"]: raise SystemExit(1)
           PY
-      - name: Upload reports
-        # Artifact quota must not mask a successful strict test and bot gate.
-        # Keep the upload visible as a warning when storage is exhausted.
+      - name: Publish verification summary
         if: always()
-        continue-on-error: true
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path("bot-final-summary.json")
+          summary = json.loads(p.read_text()) if p.exists() else {"green": False, "reason": "Missing final summary"}
+          lines = ["## LOLA Bot Health", "", f"Final gate: **{'PASS' if summary.get('green') else 'FAIL'}**", "", "```json", json.dumps(summary, indent=2), "```", "", "Artifact uploads are optional evidence copies; the final gate is authoritative."]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("\\n".join(lines) + "\\n")
+          PY
+      - name: Upload reports
+        if: always()
+        continue-on-error: true # GitHub free artifact quota must not mask a passed test gate
         uses: actions/upload-artifact@v6
         with:
           name: lola-bot-health-${{ github.sha }}

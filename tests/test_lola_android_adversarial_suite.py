@@ -64,18 +64,18 @@ def _job_section(text: str, job: str) -> str:
 def test_workflow_job_graph():
     text = (ROOT / ".github/workflows/android-apk.yml").read_text()
     assert "jobs:" in text
-    assert re.search(r"^  connected-check:\s*$", text, re.M)
-    assert re.search(r"^  runtime-smoke:\s*$", text, re.M)
-    cc = _job_section(text, "connected-check")
-    assert "needs: build" in cc
-    assert "AdversarialControllerInstrumentedTest" in cc
-    assert "CredentialAtRestInstrumentedTest" in cc
-    assert 'grep -E "OK \\(|FAILED|Tests run:"' in cc
     build = _job_section(text, "build")
     assert "assembleDebugAndroidTest" in build
     assert "lola-debug-androidtest-apk" in build
-    # valid indentation: no tabs anywhere (YAML forbids them)
-    assert "\t" not in text
+    assert "Stage APKs for local emulator checks" in build
+    assert build.count("reactivecircus/android-emulator-runner@v2") == 2
+    assert "AdversarialControllerInstrumentedTest" in build
+    assert "CredentialAtRestInstrumentedTest" in build
+    assert 'grep -E "OK \\(|FAILED|Tests run:"' in build
+    assert "adb install -r" in build
+    assert "adb shell am start" in build
+    assert "grep -q \"OK (\"" in build
+    assert "\\t" not in text
 
 
 def test_gguf_test_ignored_by_default():

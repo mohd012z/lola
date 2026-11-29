@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
             // fail-closed, exactly as before. Live re-injection on every config
             // change: a provider saved/removed in settings flows in with no restart.
             injector.injectNow(controller)
-            configRepo.ids.collect { injector.injectNow(controller) }
+            configRepo.changes.collect { injector.injectNow(controller) }
         }
         setContent {
             MaterialTheme {

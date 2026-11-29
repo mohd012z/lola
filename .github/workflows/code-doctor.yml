@@ -1,7 +1,6 @@
 name: Lola Code Doctor
 
-# Containment for issue #231: runner provisioning fails before job steps.
-# Intentionally manual-only until a no-spend Android verification route is available.
+# Temporary containment for issue #231; run manually only after RM0 capacity is confirmed.
 on:
   workflow_dispatch:
 
@@ -97,6 +96,7 @@ jobs:
 
       - name: Upload diagnostic report
         if: always()
+        continue-on-error: true # Optional reports; quota must not mask test results
         uses: actions/upload-artifact@v6
         with:
           name: lola-code-doctor-report
