@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-BASE=8bcca45a2cba4fb0b04de1267501f28fa81f1bcf
+BASE=4a2882f8c0f3ec146af57128543dff9f5c9696a3
 PIN=d81235049384534c167caea52b85a694f6103d14
 fail(){ printf 'BLOCKED: %s\n' "$*" >&2; exit 2; }
 [[ "$(uname -s)-$(uname -m)" == Linux-x86_64 ]] || fail "Use a supported Linux x86_64 host"
