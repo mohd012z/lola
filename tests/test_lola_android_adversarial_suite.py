@@ -68,7 +68,8 @@ def test_workflow_job_graph():
     assert "assembleDebugAndroidTest" in build
     assert "lola-debug-androidtest-apk" in build
     assert "Stage APKs for local emulator checks" in build
-    assert build.count("reactivecircus/android-emulator-runner@v2") == 2
+    assert build.count("reactivecircus/android-emulator-runner@v2") == 1
+    assert "Emulator smoke and P19H instrumentation (single boot)" in build
     assert "AdversarialControllerInstrumentedTest" in build
     assert "CredentialAtRestInstrumentedTest" in build
     assert 'grep -E "OK \\(|FAILED|Tests run:"' in build

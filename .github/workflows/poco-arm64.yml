@@ -1,0 +1,45 @@
+name: POCO ARM64 APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Provision pinned llama.cpp
+        run: |
+          rm -rf third_party/llama.cpp
+          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
+          git -C third_party/llama.cpp checkout d81235049384534c167caea52b85a694f6103d14
+      - name: Compile and test
+        run: gradle :app:testDebugUnitTest :app:assembleDebug -PlolaArm64Only=true --stacktrace
+      - name: Verify ABI and signature
+        run: |
+          set -eu
+          mkdir -p verified-apk
+          cp app/build/outputs/apk/debug/app-debug.apk verified-apk/lola-arm64-debug.apk
+          cd verified-apk
+          unzip -Z1 lola-arm64-debug.apk > entries.txt
+          grep -q '^lib/arm64-v8a/liblola_llama.so$' entries.txt
+          if grep -E '^lib/(x86|x86_64|armeabi-v7a)/' entries.txt; then exit 1; fi
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$signer"
+          "$signer" verify --verbose --print-certs lola-arm64-debug.apk
+          sha256sum lola-arm64-debug.apk > SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lola-poco-arm64
+          path: android/verified-apk/
+          retention-days: 3
+          if-no-files-found: error

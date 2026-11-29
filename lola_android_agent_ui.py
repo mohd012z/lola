@@ -115,7 +115,8 @@ def run_android_agent_ui_smoke(root: Path | None = None) -> dict:
     checks.append(("screen_run_submit_agent",
                    "bridge.submitAgent(submitted)" in screen
                    and ('if (agentMode) "Run" else "Send"' in screen
-                        or 'if (agentMode || mseepeeMode) "Run" else "Send"' in screen)))
+                        or 'if (agentMode || mseepeeMode) "Run" else "Send"' in screen
+                        or 'if (selectedSpecialist != null || agentMode || mseepeeMode) "Run" else "Send"' in screen)))
 
     # 7. JVM tests exist (executed in the Android APK job)
     checks.append(("jvm_event_tests",

@@ -51,9 +51,9 @@ def inspect(path,fix=False):
         try:json.loads(path.read_text(encoding="utf-8"));checks.append({"tool":"json","ok":True})
         except Exception as e:checks.append({"tool":"json","ok":False,"error":str(e)});issues.append("invalid JSON")
     elif ext in (".js",".mjs",".cjs") and shutil.which("node"):
-        checks.append(_run(["node","--check",str(path)],path.parent))
+        checks.append(_run(["node","--check",str(path.resolve())],path.parent))
     elif ext==".sh" and shutil.which("bash"):
-        checks.append(_run(["bash","-n",str(path)],path.parent))
+        checks.append(_run(["bash","-n",str(path.resolve())],path.parent))
     elif ext in (".xml",".svg"):
         try:
             import xml.etree.ElementTree as ET

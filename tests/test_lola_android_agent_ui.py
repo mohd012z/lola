@@ -159,6 +159,18 @@ def _synthetic_root(tmp: Path) -> Path:
     return tmp
 
 
+def test_on_demand_run_button_is_accepted(tmp_path):
+    root = _synthetic_root(tmp_path)
+    p = root / "android/app/src/main/java/com/msa/lola/chat/LolaLiveChatScreen.kt"
+    updated = SCREEN_KT.replace(
+        'if (agentMode) "Run" else "Send"',
+        'if (selectedSpecialist != null || agentMode || mseepeeMode) "Run" else "Send"',
+    )
+    p.write_text(updated, encoding="utf-8")
+    r = run_android_agent_ui_smoke(root)
+    assert r["passed"] is True
+
+
 def test_real_tree_passes():
     r = run_android_agent_ui_smoke(REAL)
     failed = [c["check"] for c in r["checks"] if not c["ok"]]
