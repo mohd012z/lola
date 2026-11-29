@@ -20,7 +20,7 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
 
     @Synchronized fun state(id: String): State {
         valid(id)
-        return states[id] ?: State("NOT_INDEXED", 0, 0)
+        return if (closed) State("CLOSED", 0, 0) else states[id] ?: State("NOT_INDEXED", 0, 0)
     }
 
     @Synchronized fun rebuild(id: String): Boolean {
@@ -93,8 +93,6 @@ class WorkIndexBridge(private val cacheRoot: File) : AutoCloseable {
         closed = true
         worker.shutdownNow()
         entries.clear()
-        states.keys.toList().forEach { id ->
-            if (states[id]?.phase == "INDEXING") states[id] = State("CLOSED", 0, 0)
-        }
+        states.clear()
     }
 }
