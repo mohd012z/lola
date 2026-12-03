@@ -3,6 +3,7 @@ package com.msa.lola.runtime
 import com.msa.lola.brain.BrainToolAgent
 import com.msa.lola.brain.BrainToolAnswer
 import com.msa.lola.brain.ConversationMemory
+import com.msa.lola.brain.LocalConversationMemory
 import com.msa.lola.cee.CeeEngine
 import com.msa.lola.engine.AIProvider
 import com.msa.lola.engine.AgentEvent
@@ -95,6 +96,7 @@ class LolaRuntimeController(
 
     private var activeHeavy: InferenceSession? = null
     private var sessionSeq = 0
+    private val localChatMemory = LocalConversationMemory()
     private val sessions = mutableListOf<InferenceSession>()
 
     private val router: IntelligenceRouter
@@ -181,7 +183,25 @@ class LolaRuntimeController(
                     return RuntimeAnswer(session, result)
                 }
             }
-            val result = router.generate(GenerateRequest(prompt = clean), mode, token)
+            // Keep local chat history out of AUTO/HYBRID and agent/cloud paths.
+            if (mode == RoutingMode.LOCAL_ONLY && (clean == "/compress" || clean == "/memory-clear")) {
+                val message = if (clean == "/memory-clear") {
+                    localChatMemory.clear()
+                    "Local conversation memory cleared."
+                } else {
+                    localChatMemory.summary().ifBlank { "No older local conversation excerpts yet." }
+                }
+                val result = GenerateResult(message, "local-memory", true)
+                outcome = "DONE"
+                provider = result.provider
+                return RuntimeAnswer(session, result)
+            }
+            val requestPrompt = if (mode == RoutingMode.LOCAL_ONLY) localChatMemory.contextFor(clean) else clean
+            val result = router.generate(GenerateRequest(prompt = requestPrompt), mode, token)
+            synchronized(token) {
+                if (token.cancelled) throw Cancelled("generation cancelled")
+                if (mode == RoutingMode.LOCAL_ONLY && result.local) localChatMemory.remember(clean, result.text)
+            }
             outcome = "DONE"
             provider = result.provider
             return RuntimeAnswer(session, result)
