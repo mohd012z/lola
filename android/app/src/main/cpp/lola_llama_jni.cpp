@@ -108,11 +108,22 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeGenerate(JNIEnv* env, jobject
     tokens.resize(static_cast<size_t>(count));
 
     llama_memory_clear(llama_get_memory(g_ctx), true);
-    llama_batch batch = llama_batch_get_one(tokens.data(), count);
-    if (llama_decode(g_ctx, batch) != 0) {
+    const uint32_t batch_limit = llama_n_batch(g_ctx);
+    if (batch_limit == 0) {
         jclass ex = env->FindClass("java/lang/IllegalStateException");
-        env->ThrowNew(ex, "Failed to decode prompt");
+        env->ThrowNew(ex, "Invalid native batch capacity");
         return nullptr;
+    }
+    for (int32_t offset = 0; offset < count;) {
+        const int32_t chunk = static_cast<int32_t>(std::min<uint32_t>(
+            batch_limit, static_cast<uint32_t>(count - offset)));
+        llama_batch batch = llama_batch_get_one(tokens.data() + offset, chunk);
+        if (llama_decode(g_ctx, batch) != 0) {
+            jclass ex = env->FindClass("java/lang/IllegalStateException");
+            env->ThrowNew(ex, "Failed to decode prompt batch");
+            return nullptr;
+        }
+        offset += chunk;
     }
 
     llama_sampler* sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
@@ -125,7 +136,6 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeGenerate(JNIEnv* env, jobject
     for (int32_t i = 0; i < max_new_tokens; ++i) {
         const llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
-        llama_sampler_accept(sampler, token);
         output += token_piece(vocab, token);
         llama_token next = token;
         llama_batch next_batch = llama_batch_get_one(&next, 1);
