@@ -1,5 +1,6 @@
 name: Android APK
 on:
+  workflow_dispatch:
   push:
     branches: [ "feat/android-native-hybrid-local-ai", "feat/android-local-inference" ]
     paths: [ "android/**", ".github/workflows/android-apk.yml" ]
@@ -10,6 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: android
@@ -29,6 +31,8 @@ jobs:
         with: { gradle-version: "8.9" }
       - name: Run Android unit tests
         run: gradle :app:testDebugUnitTest --stacktrace
+      - name: Android lint
+        run: gradle :app:lintDebug --stacktrace
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
       - name: Build debug androidTest APK (P19H instrumentation)
@@ -44,6 +48,41 @@ jobs:
           unzip -l "$APK" | tee /tmp/lola-apk-contents.txt
           grep -q "lib/arm64-v8a/liblola_llama.so" /tmp/lola-apk-contents.txt
           grep -q "AndroidManifest.xml" /tmp/lola-apk-contents.txt
+      - name: Verify APK signature, alignment and checksum
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK"
+          TOOLS="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -x "$TOOLS/apksigner"
+          test -x "$TOOLS/zipalign"
+          "$TOOLS/apksigner" verify --verbose "$APK"
+          "$TOOLS/zipalign" -c -v 4 "$APK"
+          (cd "$(dirname "$APK")" && sha256sum "$(basename "$APK")" > app-debug.apk.sha256)
+          unzip -l "$APK" | grep -F 'lib/x86_64/liblola_llama.so'
+          echo "BUILD_VERIFIED (not INSTALL_VERIFIED or RUNTIME_VERIFIED)" >> "$GITHUB_STEP_SUMMARY"
+      - id: apk_upload
+        continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/app-debug.apk.sha256
+          if-no-files-found: error
+      - id: test_upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-androidtest-apk
+          path: android/app/build/outputs/apk/androidTest/**/*.apk
+          if-no-files-found: error
+      - name: Report APK upload result
+        if: always()
+        run: |
+          echo "APK artifact upload: ${{ steps.apk_upload.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Test APK artifact upload: ${{ steps.test_upload.outcome }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Report real-runtime proof boundary
         run: |
           test -f "third_party/llama.cpp/CMakeLists.txt"
@@ -147,17 +186,3 @@ jobs:
             # purpose.)
             grep -q "OK (" /tmp/instr-adversarial.txt
             grep -q "OK (" /tmp/instr-credential.txt
-      - id: apk_upload
-        continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - id: test_upload
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-debug-androidtest-apk
-          path: android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
