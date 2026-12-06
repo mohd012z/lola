@@ -11,7 +11,7 @@ add_library(lola_llama SHARED lola_llama_jni.cpp)
 find_library(log-lib log)
 target_link_libraries(lola_llama PRIVATE ${log-lib})
 
-set(LOLA_LLAMA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../third_party/llama.cpp")
+set(LOLA_LLAMA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/llama.cpp")
 if(EXISTS "${LOLA_LLAMA_DIR}/CMakeLists.txt")
     set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
     set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
