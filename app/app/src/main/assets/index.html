@@ -328,6 +328,12 @@ body.in-work #workManagerOpen{display:inline-flex}
     <div class="card">
       <h3>OpenAI-compatible providers — incl. remote GGUF servers</h3>
       <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
+      <div class="card" style="margin-top:10px">
+        <h3>AUTO · Free AI providers</h3>
+        <div class="sub">Configure your own free-tier credentials once. AUTO overrides manual session selection and tries only the four fixed official presets. Verify billing is off for each account; no automatic paid fallback. Chat and work context may be sent to configured services.</div>
+        <div class="row"><button class="btn primary" onclick="Lola.autoFreeEnabled(true);refreshProviders()">Enable /auto</button><button class="btn ghost" onclick="Lola.autoFreeEnabled(false);refreshProviders()">Manual mode</button></div>
+        <div id="freeStatus" class="sub"></div><div id="freeProviders" class="row"></div>
+      </div>
       <div id="provList" style="margin-top:10px"></div>
       <div class="row" style="justify-content:space-between"><b>Add provider</b><button class="btn tiny ghost" onclick="toggleProvForm()">＋</button></div>
       <div class="sub" style="margin-top:6px">Quick presets (fill the form, then edit + save):</div>
@@ -336,7 +342,7 @@ body.in-work #workManagerOpen{display:inline-flex}
         <button class="btn tiny ghost" onclick="presetProv('llama')">⚡ llama.cpp server</button>
         <button class="btn tiny ghost" onclick="presetProv('github')">🐙 GitHub Copilot API</button>
         <button class="btn tiny ghost" onclick="presetProv('huggingface')">🤗 HuggingFace (token)</button>
-        <button class="btn tiny ghost" onclick="presetProv('groq')">⚡ Groq (mt4_ai)</button>
+        <button class="btn tiny ghost" onclick="presetProv('groq')">⚡ Groq (manual)</button>
       </div>
       <div id="provForm" style="display:none">
         <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
@@ -614,8 +620,9 @@ function refreshSessions(){
   let provs=[],active=null;
   try{const pj=JSON.parse(Lola.providersJson());provs=pj.providers;active=pj.active}catch(e){}
   gp.innerHTML='';
+  const auto=document.createElement('option');auto.value='auto-free';auto.textContent='AUTO · Free AI';gp.appendChild(auto);
   if(!provs.length){
-    gp.innerHTML='<option value="">🌐 none — add one in Plugins</option>';
+    const none=document.createElement('option');none.value='';none.textContent='🌐 none — configure in Plugins';gp.appendChild(none);gp.value=active||'';
   } else {
     const d0=document.createElement('option');d0.value='';d0.textContent='default (active provider)';gp.appendChild(d0);
     provs.forEach(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.name||p.id;gp.appendChild(o)});
@@ -623,7 +630,7 @@ function refreshSessions(){
   }
   return j;
 }
-function setGlobalProvider(id){try{Lola.providerEnabled(id)}catch(e){}}
+function setGlobalProvider(id){try{if(!id)Lola.autoFreeEnabled(false);else Lola.providerEnabled(id)}catch(e){}}
 function bindSession(s){
   Lola.openSession(s.id);
   let provs=[];try{provs=JSON.parse(Lola.providersJson()).providers}catch(e){}
@@ -857,6 +864,13 @@ function createWork(){
 /* ---------- providers ---------- */
 function refreshProviders(){
   let j;try{j=JSON.parse(Lola.providersJson())}catch(e){return}
+  $('freeStatus').textContent=(j.auto_free?'AUTO active':'Manual mode')+' · Last route: '+(j.free_route||'Not used');
+  const freeRoot=$('freeProviders');freeRoot.innerHTML='';
+  [['groq','Groq'],['gemini','Gemini'],['cloudflare','Cloudflare'],['openrouter','OpenRouter Free']].forEach(([id,name])=>{
+    const b=document.createElement('button');b.className='btn tiny ghost';
+    b.textContent=name+((j.free_configured||[]).includes(id)?' ✓':' · setup');
+    b.onclick=()=>Lola.configureFreeProvider(id);freeRoot.appendChild(b);
+  });
   const root=$('provList');root.innerHTML='';
   if(!(j.providers||[]).length)root.innerHTML='<div class="sub">No providers configured.</div>';
   (j.providers||[]).forEach(p=>{
@@ -879,7 +893,7 @@ function presetProv(kind){
     llama:{name:'llama-server',base:'http://192.168.1.50:8080/v1',model:'qwen2.5-coder',fmt:'openai'},
     github:{name:'github-copilot',base:'https://api.githubcopilot.com',model:'gpt-4o',fmt:'github'},
     huggingface:{name:'huggingface',base:'https://api-inference.huggingface.co',model:'meta-llama/Llama-3.1-8B-Instruct',fmt:'huggingface'},
-    groq:{name:'mt4_ai (groq)',base:'https://api.groq.com/openai',model:'llama-3.3-70b-versatile',fmt:'openai'}
+    groq:{name:'mt4_ai (groq)',base:'https://api.groq.com/openai',model:'openai/gpt-oss-20b',fmt:'openai'}
   }[kind];
   $('pvName').value=P.name;$('pvBase').value=P.base;$('pvModel').value=P.model;$('pvKey').value='';$('pvFormat').value=P.fmt;
 }
