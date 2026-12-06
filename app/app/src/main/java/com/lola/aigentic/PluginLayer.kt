@@ -119,8 +119,13 @@ class ProviderStore(private val dir: File) {
 
     fun get(id: String): Provider? = list().firstOrNull { it.id == id }
 
+    private val autoFile get() = File(dir, ".auto-free")
+    val autoFree: Boolean get() = autoFile.isFile
+    fun setAutoFree(enabled: Boolean) {
+        if (enabled) { dir.mkdirs(); autoFile.writeText("v1") } else autoFile.delete()
+    }
     val active: Provider?
-        get() = list().firstOrNull { it.enabled }
+        get() = if (autoFree) FreeProviders.virtual else list().firstOrNull { it.enabled }
 }
 
 // --------------------------------------------------------------------------
@@ -130,15 +135,15 @@ class ProviderStore(private val dir: File) {
 data class ChatMessage(val role: String, val content: String)
 
 open class ChatClient {
-    class ChatError(msg: String) : Exception(msg)
+    class ChatError(msg: String, val httpStatus: Int? = null, val retryAfterSeconds: Long? = null) : Exception(msg)
 
     /** Endpoint path for the provider's API format (JVM-testable).
      *  "github" = GitHub Copilot API (Authorization: Bearer <Copilot access
      *  token>). Everything else (OpenAI, Ollama, llama.cpp) = /v1 path. */
     open fun endpointPath(p: Provider): String = when (p.format) {
         "github" -> "/chat/completions"
-        "huggingface" -> "/v1/chat/completions"
-        else -> "/v1/chat/completions"
+        "official-free" -> "/chat/completions"
+        else -> if (p.baseUrl.trimEnd('/').endsWith("/v1")) "/chat/completions" else "/v1/chat/completions"
     }
 
     /** Blocking call. [baseUrl] must be the host root (e.g.
@@ -148,6 +153,7 @@ open class ChatClient {
         val url = URL(base + endpointPath(p))
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 120_000
             setRequestProperty("Content-Type", "application/json")
@@ -173,7 +179,9 @@ open class ChatClient {
                 append(J.esc(m.content))
                 append("\"}")
             }
-            append("]}")
+            append("]")
+            if (p.format == "official-free") append(",\"max_tokens\":1024,\"stream\":false")
+            append("}")
         }
         var resp: String? = null
         try {
@@ -182,16 +190,16 @@ open class ChatClient {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             resp = stream?.bufferedReader()?.use { it.readText() }
             if (code !in 200..299)
-                throw ChatError("HTTP $code: " + (resp ?: "").take(300))
+                throw ChatError("HTTP $code", code, conn.getHeaderField("Retry-After")?.toLongOrNull())
         } catch (e: ChatError) {
             throw e
         } catch (e: Exception) {
-            throw ChatError("request failed: " + e.message)
+            throw ChatError("request failed: " + e.javaClass.simpleName)
         } finally {
             conn.disconnect()
         }
         val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
-            ?: throw ChatError("no content in response: " + (resp ?: "").take(300))
+            ?: throw ChatError("no content in response")
         return unescJson(m.groupValues[1])
     }
 }
