@@ -67,7 +67,10 @@ export class GgufGateway {
           deadline: now + RUN_TTL, expires: now + JOB_TTL};
         await this.state.storage.put({[key]: record, active: job.job_id});
         await this.state.storage.setAlarm(now + RUN_TTL);
-        try { sockets[0].send(JSON.stringify(job)); }
+        try {
+          sockets[0].serializeAttachment({job_id: job.job_id});
+          sockets[0].send(JSON.stringify(job));
+        }
         catch {
           await this.finish(job.job_id, "error", "Device disconnected");
           return json({error: "device offline"}, 503);
@@ -78,9 +81,11 @@ export class GgufGateway {
     if (path.startsWith("/jobs/") && req.method === "GET") {
       const id = path.slice(6);
       if (!ID.test(id)) return json({error: "invalid job"}, 400);
-      await this.cleanup();
-      const record = await this.state.storage.get("job:" + id);
-      return record ? json(record) : json({error: "unknown or expired job"}, 404);
+      return this.state.blockConcurrencyWhile(async () => {
+        await this.cleanup();
+        const record = await this.state.storage.get("job:" + id);
+        return record ? json(record) : json({error: "unknown or expired job"}, 404);
+      });
     }
     return json({error: "not found"}, 404);
   }
@@ -96,12 +101,13 @@ export class GgufGateway {
     try { result = parseResult(raw); } catch { ws.close(1008, "Invalid result"); return; }
     await this.state.blockConcurrencyWhile(async () => {
       await this.cleanup();
+      if (ws.deserializeAttachment()?.job_id !== result.job_id) return;
       await this.finish(result.job_id, result.status, result.text);
     });
   }
   async webSocketClose(ws, code, reason) {
     await this.state.blockConcurrencyWhile(async () => {
-      const id = await this.state.storage.get("active");
+      const id = ws.deserializeAttachment()?.job_id;
       if (id) await this.finish(id, "error", "Device disconnected");
     });
     try { ws.close(code, reason); } catch {}
@@ -114,7 +120,7 @@ export class GgufGateway {
     const active = await this.state.storage.get("active");
     if (active) {
       const record = await this.state.storage.get("job:" + active);
-      if (!record) await this.state.storage.delete("active");
+      if (!record || record.status !== "running") await this.state.storage.delete("active");
       else if (record.deadline <= now) await this.finish(active, "error", "Local inference timed out");
     }
     const records = await this.state.storage.list({prefix: "job:", limit: 32});
