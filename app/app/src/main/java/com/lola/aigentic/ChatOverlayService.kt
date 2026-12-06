@@ -121,7 +121,8 @@ class ChatOverlayService : Service() {
         val providerStore = ProviderStore(File2(ctx, "providers"))
         val sessions = ChatSessions(File2(ctx, "chat"))
         val worksStore = WorksStore(File2(ctx, "works"))
-        val client = ChatClient()
+        val vault = FreeApiVault(ctx)
+        val client = FreeFailoverClient({ vault.candidates() })
         runner = ChatRunner(
             store = providerStore,
             sessions = sessions,
