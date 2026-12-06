@@ -155,7 +155,7 @@ open class ChatClient {
             requestMethod = "POST"
             instanceFollowRedirects = false
             connectTimeout = 15_000
-            readTimeout = 120_000
+            readTimeout = if (p.format == "official-free") 45_000 else 120_000
             setRequestProperty("Content-Type", "application/json")
             if (p.apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${p.apiKey}")
             if (p.format == "github") {
@@ -180,7 +180,10 @@ open class ChatClient {
                 append("\"}")
             }
             append("]")
-            if (p.format == "official-free") append(",\"max_tokens\":1024,\"stream\":false")
+            if (p.format == "official-free") {
+                val limit = if (p.id == "groq") "max_completion_tokens" else "max_tokens"
+                append(",\"$limit\":1024,\"stream\":false")
+            }
             append("}")
         }
         var resp: String? = null
@@ -197,6 +200,17 @@ open class ChatClient {
             throw ChatError("request failed: " + e.javaClass.simpleName)
         } finally {
             conn.disconnect()
+        }
+        if (p.format == "official-free") {
+            try {
+                val message = org.json.JSONObject(resp ?: "").getJSONArray("choices")
+                    .getJSONObject(0).getJSONObject("message")
+                val answer = message.optString("content", "")
+                if (message.isNull("content") || answer.isBlank()) throw ChatError("empty assistant content")
+                return answer
+            } catch (_: org.json.JSONException) {
+                throw ChatError("invalid completion response")
+            }
         }
         val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
             ?: throw ChatError("no content in response")
