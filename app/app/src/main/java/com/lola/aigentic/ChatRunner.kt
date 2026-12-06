@@ -31,6 +31,7 @@ class ChatRunner(
 
     /** The provider this runner would use right now (session-bound or global). */
     fun resolveProvider(): Provider? {
+        if (store.autoFree) return FreeProviders.virtual
         activeSession?.let { sid ->
             sessions.get(sid)?.providerId
                 ?.takeIf { it.isNotBlank() }
@@ -45,6 +46,7 @@ class ChatRunner(
         if (busy) return
         val msg = text.trim()
         if (msg.isEmpty()) return
+        if (msg.equals("/auto", ignoreCase = true)) { store.setAutoFree(true); return }
         val sid = ensureSession()
         busy = true
         lastError = null
