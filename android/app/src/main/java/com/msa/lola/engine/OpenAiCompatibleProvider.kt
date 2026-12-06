@@ -61,6 +61,7 @@ class UrlConnectionTransport : ProviderTransport {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = 15_000
             connection.readTimeout = 60_000
             connection.doOutput = true
@@ -78,7 +79,18 @@ class UrlConnectionTransport : ProviderTransport {
             val code = connection.responseCode
             if (cancellation.cancelled) throw CancellationException("cancelled while reading")
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            return HttpResponse(code, stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+            val text = stream?.bufferedReader()?.use { reader ->
+                val out = StringBuilder()
+                val buffer = CharArray(4096)
+                while (true) {
+                    val n = reader.read(buffer)
+                    if (n < 0) break
+                    if (out.length + n > 262144) throw IOException("provider response too large")
+                    out.append(buffer, 0, n)
+                }
+                out.toString()
+            }.orEmpty()
+            return HttpResponse(code, text)
         } finally {
             connection.disconnect()
         }
@@ -178,6 +190,14 @@ class OpenAiCompatibleProvider(
             .put("model", config.model)
             .put("messages", messages)
             .put("stream", false)
+        when (config.id) {
+            "msa-groq-free" -> payload.put("max_completion_tokens", 512)
+            "msa-openrouter-free" -> {
+                payload.put("max_tokens", 512)
+                payload.put("provider", JSONObject().put("allow_fallbacks", false)
+                    .put("max_price", JSONObject().put("prompt", 0).put("completion", 0)))
+            }
+        }
         // Tool/function calling: only emit `tools` when the caller provided
         // some (a bare chat request must not send an empty array — some
         // endpoints reject it). Verified live against Minda: with tools present
