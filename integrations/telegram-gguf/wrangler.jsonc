@@ -1,0 +1,7 @@
+{
+  "name": "lola-gguf-bridge-staging",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {"bindings": [{"name": "BRIDGE", "class_name": "GgufGateway"}]},
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["GgufGateway"]}]
+}

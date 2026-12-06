@@ -5,6 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import com.msa.lola.telegram.RemoteGgufBridge
+import com.msa.lola.telegram.RemoteGgufPanel
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
@@ -24,12 +28,21 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private var remoteGguf: RemoteGgufBridge? = null
+
+    override fun onStop() {
+        remoteGguf?.stop()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // P40: the runtime controller is the governing composition boundary —
         // the UI never builds the IntelligenceRouter. P42 (thread P19C) wires real
         // cloud injection here via the LolaCloudInjector (single construction point).
         val localEngine = GgufLocalEngine()
+        val telegram = RemoteGgufBridge(localEngine, lifecycleScope)
+        remoteGguf = telegram
         // On-device skill learning ("train deeper"): a competence compiled from
         // episodes in the app's private files dir, reusable with no inference.
         val skillStore = SkillStore(File(filesDir, "skills"))
@@ -56,7 +69,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                    Column(Modifier.fillMaxSize()) {
+                        RemoteGgufPanel(telegram)
+                        Box(Modifier.weight(1f)) {
+                            LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                        }
+                    }
                 }
             }
         }
