@@ -31,6 +31,7 @@ class ProviderFactory(
         if (token.isBlank()) return null
         // HTTPS is required for credential-bearing traffic (ExternalProviderConfig enforces it too).
         if (!config.baseUrl.startsWith("https://")) return null
+        if (!FreeProviderPresets.matches(config.id, config.baseUrl, config.model)) return null
         val external = ExternalProviderConfig(
             id = config.id,
             baseUrl = config.baseUrl,
