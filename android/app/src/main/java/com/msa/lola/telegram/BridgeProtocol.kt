@@ -17,7 +17,7 @@ internal object BridgeProtocol {
     }
 
     fun parse(text: String): RemoteJob {
-        require(text.length <= 16000)
+        require(text.length <= 100000)
         val json = JSONObject(text)
         require(json.getInt("v") == 1 && json.getString("type") == "inference.request")
         val id = json.getString("job_id")
