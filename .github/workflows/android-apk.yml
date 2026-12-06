@@ -17,6 +17,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true   # materialize the *.gguf test fixtures (they are LFS objects)
+      - name: Run GGUF gateway protocol tests
+        working-directory: .
+        run: node --test integrations/telegram-gguf/worker.test.mjs
       - name: Provision pinned llama.cpp
         run: |
           rm -rf third_party/llama.cpp
