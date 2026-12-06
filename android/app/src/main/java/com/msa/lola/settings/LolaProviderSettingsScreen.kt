@@ -13,6 +13,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.msa.lola.cloud.MindaProviderDefaults
+import com.msa.lola.cloud.FreeProviderPresets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.msa.lola.cloud.ProviderFactory
 import com.msa.lola.cloud.ProviderProbe
 import com.msa.lola.data.ProviderConfig
@@ -43,6 +46,7 @@ fun LolaProviderSettingsScreen(
     var model by remember { mutableStateOf(MindaProviderDefaults.MODEL) }
     var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
+    var freeConfirmed by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Enter a provider to configure cloud injection.") }
 
     val probe = remember(factory) { ProviderProbe(factory) }
@@ -53,16 +57,31 @@ fun LolaProviderSettingsScreen(
             Text("Cloud Provider", style = MaterialTheme.typography.headlineSmall)
             TextButton(onClick = onBack) { Text("Back") }
         }
+        Text("Optional providers — local inference remains available", style = MaterialTheme.typography.labelMedium)
+        FreeProviderPresets.all.forEach { preset ->
+            OutlinedButton(onClick = {
+                id = preset.id; baseUrl = preset.baseUrl; model = preset.model
+                token = ""; freeConfirmed = false
+                status = "Preset selected, not enabled. Enter your own token and verify free access."
+            }, modifier = Modifier.fillMaxWidth()) { Text(preset.label) }
+        }
+        if (FreeProviderPresets.find(id) != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = freeConfirmed, onCheckedChange = { freeConfirmed = it })
+                Text("I verified free account access and approve remote text submission.")
+            }
+            Text("AI_MSA gateway shares the bot budget; direct providers do not. Gateway supports text chat, not tools. Do not upload private code without approval.", style = MaterialTheme.typography.bodySmall)
+        }
         OutlinedTextField(
-            value = id, onValueChange = { id = it }, label = { Text("Provider id") },
-            modifier = Modifier.fillMaxWidth(), enabled = id.isNotBlank(),
+            value = id, onValueChange = { id = it; token = ""; freeConfirmed = false }, label = { Text("Provider id") },
+            modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
-            value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Base URL (https)") },
+            value = baseUrl, onValueChange = { baseUrl = it; freeConfirmed = false }, label = { Text("Base URL (https)") },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
-            value = model, onValueChange = { model = it }, label = { Text("Model") },
+            value = model, onValueChange = { model = it; freeConfirmed = false }, label = { Text("Model") },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -81,14 +100,16 @@ fun LolaProviderSettingsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 if (id.isBlank() || model.isBlank()) { status = "Provider id and model are required."; return@Button }
+                if (FreeProviderPresets.find(id) != null && (!freeConfirmed || !FreeProviderPresets.matches(id, baseUrl, model))) { status = "Verify free access and keep the exact preset URL/model."; return@Button }
                 val cfg = ProviderConfig(id, baseUrl, model, true)
                 status = "Testing…"
                 scope.launch {
-                    status = "• " + probe.test(cfg, token)
+                    status = "• " + withContext(Dispatchers.IO) { probe.test(cfg, token) }
                 }
             }) { Text("Test connection") }
             Button(onClick = {
                 if (id.isBlank() || model.isBlank()) { status = "Provider id and model are required."; return@Button }
+                if (FreeProviderPresets.find(id) != null && (!freeConfirmed || !FreeProviderPresets.matches(id, baseUrl, model))) { status = "Verify free access and keep the exact preset URL/model."; return@Button }
                 scope.launch {
                     configRepo.save(ProviderConfig(id, baseUrl, model, true))
                     if (token.isNotBlank()) secrets.put(id, token)
