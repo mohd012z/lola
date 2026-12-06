@@ -45,10 +45,10 @@ class FreeFailoverClient(
             }
             try {
                 val answer = transport.complete(candidate, messages)
-                if (answer.isBlank()) throw ChatError("Empty response")
+                if (answer.isBlank()) throw ChatClient.ChatError("Empty response")
                 lastRoute = candidate.name + " / " + candidate.model
                 return answer
-            } catch (e: ChatError) {
+            } catch (e: ChatClient.ChatError) {
                 val code = e.httpStatus
                 val seconds = when (code) {
                     401, 402, 403, 404 -> 3600L
@@ -60,7 +60,7 @@ class FreeFailoverClient(
             }
         }
         lastRoute = "No free provider available"
-        throw ChatError(if (failures.isEmpty()) "AUTO: configure a free account in Plugins"
+        throw ChatClient.ChatError(if (failures.isEmpty()) "AUTO: configure a free account in Plugins"
             else "AUTO: " + failures.joinToString("; "))
     }
 }
