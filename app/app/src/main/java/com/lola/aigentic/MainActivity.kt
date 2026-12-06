@@ -1416,7 +1416,7 @@ class MainActivity : AppCompatActivity() {
             providerStore.list().forEach { arr.put(JSONObject(it.redacted() as Map<String, Any>)) }
             return JSONObject().put("providers", arr)
                 .put("auto_free", providerStore.autoFree)
-                .put("free_configured", JSONArray(freeVault.candidates().map { it.id }))
+                .put("free_configured", JSONArray(freeVault.configuredIds()))
                 .put("free_route", chatClient.lastRoute)
                 .put("active", providerStore.active?.id ?: JSONObject.NULL).toString()
         }
