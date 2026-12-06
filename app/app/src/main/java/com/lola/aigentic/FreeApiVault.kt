@@ -33,6 +33,7 @@ class FreeApiVault(context: Context) {
         check(prefs.edit().putString(id, Base64.encodeToString(cipher.iv + enc, Base64.NO_WRAP)).commit())
     }
     fun remove(id: String) { require(id in FreeProviders.ids); prefs.edit().remove(id).apply() }
+    fun configuredIds(): List<String> = FreeProviders.ids.filter { prefs.contains(it) }
     fun candidates(): List<Provider> = FreeProviders.ids.mapNotNull { id ->
         runCatching {
             val value = prefs.getString(id, null) ?: return@runCatching null
