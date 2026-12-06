@@ -60,7 +60,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var providerStore: ProviderStore
     private lateinit var worksStore: WorksStore
     private lateinit var chatSessions: ChatSessions
-    private val chatClient = ChatClient()
+    private val freeVault by lazy { FreeApiVault(this) }
+    private val chatClient by lazy { FreeFailoverClient({ freeVault.candidates() }) }
     private val chatAgent: ChatAgent by lazy {
         val tools: AgentTools = agentTools()
         ChatAgent(chatClient, tools)
@@ -616,6 +617,7 @@ class MainActivity : AppCompatActivity() {
         if (chatPending) return
         val msg = text.trim()
         if (msg.isEmpty()) return
+        if (msg.equals("/auto", ignoreCase = true)) { providerStore.setAutoFree(true); ui { toast("AUTO free providers enabled. Configure keys in Plugins.") }; return }
         val sid = ensureSession()
         chatPending = true
         chatError = null
@@ -624,7 +626,7 @@ class MainActivity : AppCompatActivity() {
             val bound = chatSessions.get(sid)?.providerId
                 ?.takeIf { it != null && it.isNotBlank() }
                 ?.takeIf { pid -> providerStore.get(pid) != null }
-            val provider = bound?.let { providerStore.get(it) } ?: providerStore.active
+            val provider = if (providerStore.autoFree) FreeProviders.virtual else bound?.let { providerStore.get(it) } ?: providerStore.active
             val history = chatSessions.load(sid).takeLast(31)
             chatSessions.append(sid, ChatMessage("user", msg))
             var reply: String
@@ -1049,7 +1051,8 @@ class MainActivity : AppCompatActivity() {
             val msg = text.trim()
             if (msg.isEmpty() || assistantPending) return
             val sid = assistantEnsure()
-            val provider = assistantProviders.list().firstOrNull { it.enabled }
+            if (msg.equals("/auto", ignoreCase = true)) { providerStore.setAutoFree(true); ui { toast("AUTO free providers enabled") }; return }
+            val provider = if (assistantProviders.autoFree) FreeProviders.virtual else assistantSessions.get(sid)?.providerId?.let { assistantProviders.get(it) } ?: assistantProviders.active
             assistantPending = true
             assistantError = null
             assistantSessions.append(sid, ChatMessage("user", msg))
@@ -1082,11 +1085,7 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantEnsure()
             val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
             assistantSessions.bindProvider(sid, id)
-            if (id != null) {
-                assistantProviders.list().filter { it.enabled }.forEach { p ->
-                    if (p.id != id) assistantProviders.save(p.copy(enabled = false))
-                }
-            }
+            // Binding an assistant session must not mutate other providers.
         }
 
         @android.webkit.JavascriptInterface
@@ -1416,6 +1415,9 @@ class MainActivity : AppCompatActivity() {
             val arr = JSONArray()
             providerStore.list().forEach { arr.put(JSONObject(it.redacted() as Map<String, Any>)) }
             return JSONObject().put("providers", arr)
+                .put("auto_free", providerStore.autoFree)
+                .put("free_configured", JSONArray(freeVault.candidates().map { it.id }))
+                .put("free_route", chatClient.lastRoute)
                 .put("active", providerStore.active?.id ?: JSONObject.NULL).toString()
         }
 
@@ -1430,10 +1432,11 @@ class MainActivity : AppCompatActivity() {
                     baseUrl = j.optString("base_url").trimEnd('/'),
                     apiKey = j.optString("api_key"),
                     model = j.optString("model"),
-                    enabled = j.optBoolean("enabled", false)
+                    enabled = j.optBoolean("enabled", false),
+                    format = j.optString("format", "openai")
                 )
                 providerStore.save(p)
-                if (p.enabled) disableOtherProviders(p.id)
+                if (p.enabled) { providerStore.setAutoFree(false); disableOtherProviders(p.id) }
                 true
             } catch (e: Exception) {
                 toast("Provider rejected: " + e.message)
@@ -1446,10 +1449,53 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun providerEnabled(id: String): Boolean {
+            if (id == FreeProviders.AUTO_ID) { providerStore.setAutoFree(true); return true }
             val p = providerStore.get(id) ?: return false
+            providerStore.setAutoFree(false)
             providerStore.save(p.copy(enabled = true))
             disableOtherProviders(id)
             return true
+        }
+
+        @android.webkit.JavascriptInterface
+        fun autoFreeEnabled(enabled: Boolean) {
+            providerStore.setAutoFree(enabled)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun configureFreeProvider(id: String) {
+            if (id !in FreeProviders.ids) return
+            ui {
+                val fields = android.widget.LinearLayout(this@MainActivity).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    setPadding(32, 16, 32, 8)
+                }
+                val token = android.widget.EditText(this@MainActivity).apply {
+                    hint = "Provider API key"
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    isSaveEnabled = false
+                }
+                val account = android.widget.EditText(this@MainActivity).apply { hint = "Cloudflare account ID"; isSingleLine = true }
+                val consent = android.widget.CheckBox(this@MainActivity).apply {
+                    text = "I confirm this account has no billable usage (or uses an explicitly zero-price model). I allow chat/work content to be sent to this provider."
+                }
+                fields.addView(token)
+                if (id == "cloudflare") fields.addView(account)
+                fields.addView(consent)
+                androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Configure " + id)
+                    .setView(fields)
+                    .setPositiveButton("Save") { _, _ ->
+                        try {
+                            freeVault.save(id, token.text.toString().trim(), account.text.toString().trim(), consent.isChecked)
+                            chatClient.clearCooldown(id)
+                            toast("Free provider saved")
+                        } catch (_: Exception) { toast("Not saved: check key, account ID and free-plan consent") }
+                        token.text.clear()
+                    }
+                    .setNeutralButton("Remove key") { _, _ -> freeVault.remove(id); chatClient.clearCooldown(id) }
+                    .setNegativeButton("Cancel", null).show()
+            }
         }
 
         private fun disableOtherProviders(keepId: String) {
