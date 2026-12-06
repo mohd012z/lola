@@ -1,6 +1,8 @@
 package com.msa.lola.engine
 
 import com.msa.lola.resource.ResourceDecision
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class GgufLocalEngine(
     private val native: GgufNativeBridge = JniGgufNativeBridge()
@@ -9,16 +11,16 @@ class GgufLocalEngine(
     override val isLocal = true
 
     // Serialize native load/generate/unload across local chat and remote jobs.
-    private val nativeLock = Any()
+    private val nativeLock = Mutex()
     private var modelPath: String? = null
     private var ready = false
     private var runtimeConfig = GgufRuntimeConfig()
 
     override suspend fun loadModel(path: String): ProviderHealth =
-        loadModel(path, runtimeConfig)
+        nativeLock.withLock { loadLocked(path, runtimeConfig) }
 
     suspend fun loadModel(path: String, config: GgufRuntimeConfig): ProviderHealth =
-        synchronized(nativeLock) { loadLocked(path, config) }
+        nativeLock.withLock { loadLocked(path, config) }
 
     private fun loadLocked(path: String, config: GgufRuntimeConfig): ProviderHealth {
         if (!path.endsWith(".gguf", ignoreCase = true)) {
@@ -34,22 +36,22 @@ class GgufLocalEngine(
         )
     }
 
-    suspend fun applyResourceDecision(decision: ResourceDecision): ProviderHealth = synchronized(nativeLock) {
+    suspend fun applyResourceDecision(decision: ResourceDecision): ProviderHealth = nativeLock.withLock {
         val compact = CompactRuntimeOptimizer().plan(decision)
         if (!decision.allowLocalInference || !compact.keepModelResident) {
             unloadLocked()
-            return@synchronized ProviderHealth(false, "Local inference paused/unloaded by compact resource policy: " + decision.reasons.joinToString(","))
+            return@withLock ProviderHealth(false, "Local inference paused/unloaded by compact resource policy: " + decision.reasons.joinToString(","))
         }
         val next = compact.config
         val path = modelPath
         if (path != null && (next.threads != runtimeConfig.threads || next.contextTokens != runtimeConfig.contextTokens)) {
-            return@synchronized loadLocked(path, next)
+            return@withLock loadLocked(path, next)
         }
         runtimeConfig = next
         healthLocked()
     }
 
-    override suspend fun unload() = synchronized(nativeLock) { unloadLocked() }
+    override suspend fun unload() = nativeLock.withLock { unloadLocked() }
 
     private fun unloadLocked() {
         native.unload()
@@ -57,14 +59,14 @@ class GgufLocalEngine(
         ready = false
     }
 
-    override suspend fun health(): ProviderHealth = synchronized(nativeLock) { healthLocked() }
+    override suspend fun health(): ProviderHealth = nativeLock.withLock { healthLocked() }
 
     private fun healthLocked(): ProviderHealth = when {
         !ready || modelPath == null -> ProviderHealth(false, "No ready GGUF model")
         else -> ProviderHealth(true, "GGUF model ready")
     }
 
-    override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult = synchronized(nativeLock) {
+    override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult = nativeLock.withLock {
         check(ready && modelPath != null) { "GGUF model is not ready" }
         // P45: a Stop pressed before the local engine starts is a clean cancel (no work).
         if (cancellation.cancelled) throw com.msa.lola.engine.Cancelled("generation cancelled")
