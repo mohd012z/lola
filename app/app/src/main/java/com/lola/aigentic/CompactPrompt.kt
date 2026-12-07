@@ -13,11 +13,12 @@ object CompactPrompt {
         val simple = standalone.matches(msg)
         val system = template.ifBlank { Preferences.DEFAULT_TEMPLATE }
         require(system.length <= 1200) { "System template too long for compact mode; shorten it in Settings" }
-        val recent = if (simple) emptyList() else history.filter {
+        val relevantHistory = if (simple) emptyList() else history.filter {
             (it.role == "user" || it.role == "assistant") &&
             !(it.role == "assistant" && listOf("[L0", "[L7", "[LOCAL", "[AI error]", "[agent failed]").any { p -> it.content.startsWith(p) })
-        }.takeLast(4)
-        // Keep only complete recent messages within the history budget.
+        }
+        val recent = SkillMemory.retrieve(msg, relevantHistory)
+        // Keep only complete retrieved messages within the history budget.
         val kept = mutableListOf<ChatMessage>()
         var remaining = if (detailed.containsMatchIn(msg) || msg.length > 80) 1000 else 480
         for (m in recent.asReversed()) {

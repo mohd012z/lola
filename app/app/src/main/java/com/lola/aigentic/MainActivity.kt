@@ -1492,6 +1492,19 @@ class MainActivity : AppCompatActivity() {
         fun setPerformanceProfile(name: String): Boolean = LocalGguf.setProfile(File(filesDir, "models"), name)
 
         @android.webkit.JavascriptInterface
+        fun localThreads(): Int = LocalGguf.threads(File(filesDir, "models"))
+
+        @android.webkit.JavascriptInterface
+        fun setLocalThreads(count: Int): Boolean = LocalGguf.setThreads(File(filesDir, "models"), count)
+
+        @android.webkit.JavascriptInterface
+        fun skillNote(role: String): String = runCatching { SkillMemory.note(File(filesDir, "models"), role) }.getOrDefault("")
+
+        @android.webkit.JavascriptInterface
+        fun saveSkillNote(role: String, note: String): Boolean =
+            runCatching { SkillMemory.save(File(filesDir, "models"), role, note); true }.getOrDefault(false)
+
+        @android.webkit.JavascriptInterface
         fun setLocalOnly(enabled: Boolean): Boolean {
             if (chatPending) return false
             LocalGguf.setOffline(File(filesDir, "models"), enabled)

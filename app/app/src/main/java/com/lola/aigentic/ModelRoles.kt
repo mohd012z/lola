@@ -9,7 +9,7 @@ object ModelRoles {
     private val analysis = Regex("\\b(reverse engineer(?:ing)?|decompil(?:e|ation)|disassembl(?:e|y)|elf|dex|apk|binary|analy[sz]e|audit)\\b", RegexOption.IGNORE_CASE)
     fun classify(prompt: String): String = when {
         analysis.containsMatchIn(prompt) -> "ANALYSIS"
-        code.containsMatchIn(prompt) -> "CODE"
+        code.containsMatchIn(prompt) || Regex("""(?:\b(?:rust|golang|swift|dart|lua|smali|mql4|mql5|bash|powershell|yaml|xml|json|assembly|arm64|wasm)\b|C\+\+|C#)""", RegexOption.IGNORE_CASE).containsMatchIn(prompt) -> "CODE"
         else -> "CHAT"
     }
     private fun file(root: File, role: String): File {

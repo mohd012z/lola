@@ -276,3 +276,16 @@ Java_com_lola_aigentic_LocalGguf_nativePreview(JNIEnv* env, jobject) {
     std::lock_guard<std::mutex> lock(g_preview_mutex);
     return utf8_bytes(env, g_preview);
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_lola_aigentic_LocalGguf_nativeThreads(JNIEnv*, jobject, jint count) {
+#ifdef LOLA_HAS_LLAMA_CPP
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_ctx || count < 1 || count > 8 || aborted()) return JNI_FALSE;
+    const int n = static_cast<int>(std::min<unsigned>(static_cast<unsigned>(count), std::max(1u, std::thread::hardware_concurrency())));
+    llama_set_n_threads(g_ctx, n, n);
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}

@@ -21,6 +21,7 @@ object LocalGguf {
     private external fun nativeCancel()
     private external fun nativeStatus(): String
     private external fun nativeEnd()
+    private external fun nativeThreads(count: Int): Boolean
     private external fun nativeAborted(): Boolean
 
     fun offline(root: File): Boolean = File(root, ".local-only").isFile
@@ -35,6 +36,16 @@ object LocalGguf {
         runCatching { nativeStatus() + if (routedModel.isNotEmpty()) " · " + routedModel else "" }.getOrDefault(phase) else phase
     fun stop(): Boolean = synchronized(control) {
         if (!running) false else { nativeCancel(); true }
+    }
+
+    fun threads(root: File): Int = runCatching { File(root, ".threads").readText().trim().toInt() }
+        .getOrDefault(4).takeIf { it in listOf(2,4,6,8) } ?: 4
+
+    fun setThreads(root: File, count: Int): Boolean = synchronized(control) {
+        if (running || count !in listOf(2,4,6,8)) return@synchronized false
+        root.mkdirs()
+        File(root, ".threads").writeText(count.toString())
+        true
     }
 
     fun profile(root: File): CompactPrompt.Profile = runCatching {
@@ -76,17 +87,19 @@ object LocalGguf {
             check(!nativeAborted()) { "Local inference cancelled or timed out" }
             if (loaded != signature) {
                 loaded = null
-                check(nativeLoadModel(file.absolutePath, 4, 2048)) {
+                check(nativeLoadModel(file.absolutePath, threads(root), 2048)) {
                     if (nativeAborted()) "Model loading cancelled or timed out" else "GGUF load failed: unsupported model or insufficient memory"
                 }
                 loaded = signature
             }
             check(!nativeAborted()) { "Local inference cancelled or timed out" }
-            val plan = CompactPrompt.plan(prompt, history, template, profile(root))
+            check(nativeThreads(threads(root))) { "Cannot configure CPU threads" }
+            val skillTemplate = SkillMemory.decorate(root, role, template)
+            val plan = CompactPrompt.plan(prompt, history, skillTemplate, profile(root))
             val response = nativeGenerate(plan.text.toByteArray(Charsets.UTF_8), plan.maxTokens).toString(Charsets.UTF_8)
             check(!nativeAborted()) { "Local inference cancelled or timed out" }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
-            phase = "Local reply complete"
+            phase = "Local reply complete · " + nativeStatus()
             return response
         } catch (e: Exception) {
             phase = "Local request ended: " + (e.message ?: e.javaClass.simpleName)

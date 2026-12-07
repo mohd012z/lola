@@ -332,6 +332,9 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div class="row"><button class="btn primary" onclick="setOfflineMode(true)">📵 Offline GGUF</button><button class="btn ghost" onclick="setOfflineMode(false)">☁ Cloud / Auto</button><span id="offlineModeLabel" class="sub"></span></div>
       <div class="row"><b>Local response budget</b><select id="perfProfile" onchange="if(!Lola.setPerformanceProfile(this.value)){alert('Local engine busy');refreshProviders()}"><option value="TURBO">Turbo (32–128)</option><option value="BALANCED">Balanced (64–256)</option><option value="DETAIL">Detail (128–512)</option></select></div>
       <div class="sub">Local output token caps; larger budgets can take longer. Existing 120s timeout still applies.</div>
+      <div class="row"><b>CPU threads</b><select id="localThreads" onchange="if(!Lola.setLocalThreads(Number(this.value))){alert('Engine busy');refreshProviders()}"><option>2</option><option selected>4</option><option>6</option><option>8</option></select></div>
+      <div class="sub">Compare same prompt and model; 4 is baseline, higher is not necessarily faster. Monitor heat and battery.</div>
+      <div class="card"><h3>Offline skill memory</h3><div class="sub">Saved local role instructions (max 350 characters). No training, code execution or cloud upload by this feature.</div><div class="row"><select id="skillRole" onchange="loadSkill()"><option>CHAT</option><option>CODE</option><option>ANALYSIS</option></select><button class="btn tiny ghost" onclick="loadSkill()">Load</button><button class="btn primary tiny" onclick="saveSkill()">Save skill</button></div><textarea id="skillNote" maxlength="350" rows="3" class="search" placeholder="Reusable coding rules or review checklist"></textarea></div>
       <div id="provList" style="margin-top:10px"></div>
       <div class="row" style="justify-content:space-between"><b>Add provider</b><button class="btn tiny ghost" onclick="toggleProvForm()">＋</button></div>
       <div class="sub" style="margin-top:6px">Quick presets (fill the form, then edit + save):</div>
@@ -902,8 +905,10 @@ function createWork(){
 }
 /* ---------- providers ---------- */
 function setOfflineMode(on){if(!Lola.setLocalOnly(on)){alert('Chat busy; retry after completion.');return}refreshProviders()}
+function loadSkill(){try{$('skillNote').value=Lola.skillNote($('skillRole').value)}catch(e){alert('Cannot load skill')}}
+function saveSkill(){if(!Lola.saveSkillNote($('skillRole').value,$('skillNote').value))alert('Skill not saved');else alert('Local skill saved')}
 function refreshProviders(){
-  try{$('offlineModeLabel').textContent=Lola.localOnly()?'OFFLINE ONLY':'CLOUD / AUTO';if(document.activeElement!==$('perfProfile'))$('perfProfile').value=Lola.performanceProfile()}catch(e){}
+  try{$('offlineModeLabel').textContent=Lola.localOnly()?'OFFLINE ONLY':'CLOUD / AUTO';if(document.activeElement!==$('perfProfile'))$('perfProfile').value=Lola.performanceProfile();if(document.activeElement!==$('localThreads'))$('localThreads').value=String(Lola.localThreads())}catch(e){}
   let j;try{j=JSON.parse(Lola.providersJson())}catch(e){return}
   const root=$('provList');root.innerHTML='';
   if(!(j.providers||[]).length)root.innerHTML='<div class="sub">No providers configured.</div>';
