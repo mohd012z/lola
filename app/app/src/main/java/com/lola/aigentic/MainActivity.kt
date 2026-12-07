@@ -131,8 +131,23 @@ class MainActivity : AppCompatActivity() {
     private var splashOnLoad: (() -> Unit)? = null
 
     private val pickGguf = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? -> if (uri != null) ui { startImport(uri) } }
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> -> if (uris.isNotEmpty()) ui { startImport(uris) } }
+
+    private var pendingSourceExport: String? = null
+    private val exportSource = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        val body = pendingSourceExport
+        pendingSourceExport = null
+        if (uri != null && body != null) {
+            Thread {
+                try {
+                    contentResolver.openOutputStream(uri, "wt")?.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                        ?: error("Cannot open export destination")
+                    toast("Source copy exported")
+                } catch (e: Exception) { toast("Export failed: " + e.message) }
+            }.start()
+        }
+    }
 
     @Volatile private var offlineOcrResult = "No PDF scanned yet"
     @Volatile private var offlineOcrBusy = false
@@ -384,55 +399,49 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun startImport(uri: Uri) {
-        if (importState != null) return
-        if (!workGate.begin("import", 0)) {
-            toast("Busy — wait for the current process, then retry")
-            return
-        }
-        importState = "copying"
+    private fun startImport(uris: List<Uri>) {
+        if (importState != null || LocalGguf.isBusy()) { toast("Model engine or importer busy"); return }
+        val queue = uris.distinct()
+        if (queue.size > 16) { toast("Select at most 16 GGUF files per batch"); return }
+        if (!workGate.begin("import", 0)) { toast("Busy — retry after current operation"); return }
+        importState = "preparing batch"
         importPct = -1
         Thread {
-            val tmp = try {
-                val ext = uri.lastPathSegment?.let { n ->
-                    val dot = n.lastIndexOf('.'); if (dot >= 0) n.substring(dot) else ".gguf"
-                } ?: ".gguf"
-                val f = File(cacheDir, "gguf_import$ext")
-                contentResolver.openInputStream(uri)?.use { input ->
-                    f.outputStream().use { out -> input.copyTo(out, 1024 * 1024) }
-                } ?: throw java.io.IOException("cannot open $uri")
-                f
-            } catch (e: Exception) {
-                importState = null; importPct = -1
-                toast("Import failed: " + e.message)
-                return@Thread
-            }
+            var done = 0
             try {
-                val rec = modelStore.importModel(
-                    tmp,
-                    filename = uri.lastPathSegment ?: "model.gguf",
-                    onProgress = { phase, pct ->
-                        importState = phase
-                        importPct = pct
-                    },
-                    onYield = { workGate.maybeThrottle() }
-                )
-                tmp.delete()
-                ui {
-                    // auto-activate a freshly imported model (user can re-pick later)
-                    if (activeModelId == null || modelStore.get(activeModelId ?: "") == null) {
-                        activeModelId = rec.modelId
-                        ModelStore.saveActiveModelId(File(filesDir, "models"), rec.modelId)
-                    }
+                queue.forEachIndexed { index, uri ->
+                    var temp: File? = null
+                    try {
+                        val prefix = "${index + 1}/${queue.size}"
+                        importState = "$prefix copying"
+                        importPct = -1
+                        val filename = runCatching {
+                            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                                if (it.moveToFirst()) it.getString(0) else null
+                            }
+                        }.getOrNull() ?: "model.gguf"
+                        val f = File.createTempFile("gguf_import_", ".gguf", cacheDir)
+                        temp = f
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            f.outputStream().use { output -> input.copyTo(output, 1024 * 1024) }
+                        } ?: error("Cannot open selected file")
+                        val rec = modelStore.importModel(f, filename = filename,
+                            onProgress = { phase, pct -> importState = "$prefix $phase"; importPct = pct },
+                            onYield = { workGate.maybeThrottle() })
+                        if (activeModelId == null || modelStore.get(activeModelId ?: "") == null) {
+                            activeModelId = rec.modelId
+                            ModelStore.saveActiveModelId(File(filesDir, "models"), rec.modelId)
+                        }
+                        done++
+                    } catch (e: Exception) {
+                        toast("File ${index + 1} failed: " + (e.message ?: e.javaClass.simpleName))
+                    } finally { temp?.delete() }
                 }
-                toast("Imported ${rec.modelId} (${rec.architecture})")
-            } catch (e: Exception) {
-                tmp.delete()
-                toast("Import failed: " + e.message)
             } finally {
                 importState = null
                 importPct = -1
                 workGate.end()
+                toast("Imported $done of ${queue.size} model files")
             }
         }.start()
     }
@@ -776,6 +785,7 @@ class MainActivity : AppCompatActivity() {
             }
             return JSONObject().put("models", arr)
                 .put("active_model", activeModelId ?: JSONObject.NULL)
+                .put("roles", JSONObject(ModelRoles.roles.associateWith { ModelRoles.assigned(File(filesDir, "models"), it) ?: "" }))
                 .toString()
         }
 
@@ -811,11 +821,12 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun pickGguf() = ui {
             if (importState != null) { toast("Import already in progress"); return@ui }
-            pickGguf.launch(arrayOf("application/octet-stream", "application/gzip", "*/*"))
+            pickGguf.launch(arrayOf("*/*"))
         }
 
         @android.webkit.JavascriptInterface
         fun removeModel(id: String): Boolean {
+            if (LocalGguf.isBusy() || importState != null || hfDownloadState != null || bundledState != null) return false
             val ok = runCatching { modelStore.remove(id) }.getOrDefault(false)
             if (ok) {
                 val cur = activeModelId
@@ -829,6 +840,27 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun activateModel(id: String): Boolean = setActiveModel(id)
+
+        @android.webkit.JavascriptInterface
+        fun assignModelRole(role: String, id: String): Boolean {
+            if (LocalGguf.isBusy() || importState != null) return false
+            val root = File(filesDir, "models")
+            return runCatching { ModelRoles.assign(root, role, id); true }.getOrDefault(false)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun exportSourceCopy(name: String, body: String): Boolean {
+            if (body.length > 256 * 1024 || name.isBlank()) return false
+            ui {
+                if (pendingSourceExport != null) { toast("Another export is pending"); return@ui }
+                pendingSourceExport = body
+                val safe = name.substringAfterLast('/').substringAfterLast('\\').take(100)
+                try { exportSource.launch("edited-" + safe) } catch (e: Exception) {
+                    pendingSourceExport = null; toast("Cannot open export picker")
+                }
+            }
+            return true
+        }
 
         /** Bundled in-repo model metadata (for the UI card). */
         @android.webkit.JavascriptInterface
@@ -1196,12 +1228,12 @@ class MainActivity : AppCompatActivity() {
         fun offlineCapabilityJson(): String = JSONObject()
             .put("gguf_import", modelStore.listModels().isNotEmpty())
             .put("active_model", activeModelId ?: JSONObject.NULL)
-            .put("native_inference", false)
-            .put("offline_chat", false)
+            .put("native_inference", LocalGguf.isAvailable())
+            .put("offline_chat", LocalGguf.isAvailable() && LocalGguf.selected(File(filesDir, "models")))
             .put("pdf_text_extraction", false)
             .put("pdf_ocr", "single_page_latin_ocr_available")
             .put("offline_document_search", false)
-            .put("next_step", "Integrate and test arm64 llama.cpp JNI runtime; expand PDF OCR to all pages with persistent indexing")
+            .put("next_step", "Native library available does not certify model compatibility; run an offline chat test. PDF OCR remains limited.")
             .toString()
 
         @android.webkit.JavascriptInterface

@@ -11,6 +11,7 @@ object LocalGguf {
     @Volatile private var running = false
     @Volatile private var phase = "Idle"
     private var loaded: String? = null
+    @Volatile private var routedModel = ""
     private external fun nativeLoadModel(path: String, threads: Int, contextTokens: Int): Boolean
     private external fun nativeGenerate(prompt: ByteArray, maxNewTokens: Int): ByteArray
     private external fun nativePreview(): ByteArray
@@ -28,9 +29,10 @@ object LocalGguf {
         if (enabled) File(root, ".local-only").writeText("1") else File(root, ".local-only").delete()
     }
     fun selected(root: File): Boolean = ModelStore.loadActiveModelId(root)?.let { ModelStore(root).get(it) } != null
+    fun isAvailable(): Boolean = available
     fun isBusy(): Boolean = running
     fun status(): String = if (!available) "Native library unavailable" else if (running)
-        runCatching { nativeStatus() }.getOrDefault(phase) else phase
+        runCatching { nativeStatus() + if (routedModel.isNotEmpty()) " · " + routedModel else "" }.getOrDefault(phase) else phase
     fun stop(): Boolean = synchronized(control) {
         if (!running) false else { nativeCancel(); true }
     }
@@ -61,9 +63,12 @@ object LocalGguf {
                 nativeBegin(120)
                 phase = "Preparing model"
                 owner = requestOwner
+                routedModel = ""
                 running = true
             }
-            val id = ModelStore.loadActiveModelId(root) ?: error("Select an imported instruction GGUF model")
+            val role = ModelRoles.classify(prompt)
+            val id = ModelRoles.resolve(root, role) ?: error("Select an imported instruction GGUF model")
+            routedModel = "$role: $id"
             val model = ModelStore(root).get(id) ?: error("Active GGUF not found")
             val file = File(model.path)
             check(file.isFile && file.length() == model.sizeBytes) { "GGUF file incomplete; reimport it" }
