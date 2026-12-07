@@ -335,9 +335,12 @@ body.in-work #workManagerOpen{display:inline-flex}
         <button class="btn tiny ghost" onclick="presetProv('ollama')">🦙 Ollama</button>
         <button class="btn tiny ghost" onclick="presetProv('llama')">⚡ llama.cpp server</button>
         <button class="btn tiny ghost" onclick="presetProv('github')">🐙 GitHub Copilot API</button>
-        <button class="btn tiny ghost" onclick="presetProv('huggingface')">🤗 HuggingFace (token)</button>
+        <button class="btn tiny ghost" onclick="presetProv('msaTurbo')">⚡ MSA Turbo (CPU)</button>
+        <button class="btn tiny ghost" onclick="presetProv('msaStandard')">🧠 MSA Standard (CPU)</button>
+        <button class="btn tiny ghost" onclick="presetProv('huggingface')">🤗 HuggingFace (metered API)</button>
         <button class="btn tiny ghost" onclick="presetProv('groq')">⚡ Groq (mt4_ai)</button>
       </div>
+      <div class="sub">MSA Turbo and Standard use private CPU Spaces, not the paid HF inference API. Cloud chat is optional; your offline settings are unchanged. Paste a read token scoped to the selected Space, never a write or billing token.</div>
       <div id="provForm" style="display:none">
         <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
         <input id="pvBase" class="search" placeholder="base URL, e.g. http://192.168.1.50:8080/v1" style="margin-top:7px">
@@ -878,10 +881,13 @@ function presetProv(kind){
     ollama:{name:'ollama',base:'http://192.168.1.50:11434/v1',model:'llama3.2',fmt:'openai'},
     llama:{name:'llama-server',base:'http://192.168.1.50:8080/v1',model:'qwen2.5-coder',fmt:'openai'},
     github:{name:'github-copilot',base:'https://api.githubcopilot.com',model:'gpt-4o',fmt:'github'},
+    msaTurbo:{name:'MSA Turbo',base:'https://mohd012z-msa-hf-chat-turbo.hf.space',model:'msa-qwen-turbo-0.5b',fmt:'openai',msa:true},
+    msaStandard:{name:'MSA Standard',base:'https://mohd012z-msa-hf-chat.hf.space',model:'msa-qwen-1.5b',fmt:'openai',msa:true},
     huggingface:{name:'huggingface',base:'https://api-inference.huggingface.co',model:'meta-llama/Llama-3.1-8B-Instruct',fmt:'huggingface'},
     groq:{name:'mt4_ai (groq)',base:'https://api.groq.com/openai',model:'llama-3.3-70b-versatile',fmt:'openai'}
   }[kind];
   $('pvName').value=P.name;$('pvBase').value=P.base;$('pvModel').value=P.model;$('pvKey').value='';$('pvFormat').value=P.fmt;
+  if(P.msa){$('pvEnabled').checked=false; alert('Private CPU Space: paste a repository-scoped read token, then enable only if you want cloud chat. No paid inference router is used.');}
 }
 function saveProvider(){
   const name=$('pvName').value.trim()||'provider';
@@ -889,6 +895,8 @@ function saveProvider(){
   const key=$('pvKey').value;const en=$('pvEnabled').checked;
   const fmt=($('pvFormat').value||'openai').trim()||'openai';
   if(!base||!model){alert('Base URL and model are required.');return}
+  const msaHosts=['https://mohd012z-msa-hf-chat-turbo.hf.space','https://mohd012z-msa-hf-chat.hf.space'];
+  if(msaHosts.includes(base.replace(/\/+$/, '')) && (!key.trim() || fmt!=='openai')){alert('MSA private Spaces require an authorized HF read token and openai format.');return}
   try{Lola.saveProvider(JSON.stringify({name,base_url:base,model,api_key:key,enabled:en,format:fmt}));refreshProviders()}
   catch(e){alert('save failed: '+e.message)}
   $('pvName').value='';$('pvBase').value='';$('pvModel').value='';$('pvKey').value='';$('pvFormat').value='openai';
