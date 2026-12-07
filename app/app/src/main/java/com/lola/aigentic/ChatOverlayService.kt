@@ -140,7 +140,10 @@ class ChatOverlayService : Service() {
             template = { "You are LOLA (portable Android runtime, mini chat overlay). Be concise." },
             workContext = { "overlay mini chat" },
             statusLine = { "" },
-            onReply = {}
+            onReply = {},
+            localOnly = { LocalGguf.offline(File2(ctx, "models")) },
+            localSelected = { LocalGguf.selected(File2(ctx, "models")) },
+            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) }
         )
         // attach the main app's active session if the activity is alive
         MainActivity.state()?.let { sid -> runner?.activeSession = sid }
