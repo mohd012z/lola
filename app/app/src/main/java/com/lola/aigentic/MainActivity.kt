@@ -81,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var importState: String? = null   // null=done, else phase text
     @Volatile private var importPct = -1
     @Volatile private var chatPending = false
+    @Volatile private var pendingSession: String? = null
 
     // -- HuggingFace recommended GGUF catalog + download ----------------------
     data class RecModel(val id: String, val name: String, val repo: String,
@@ -130,8 +131,23 @@ class MainActivity : AppCompatActivity() {
     private var splashOnLoad: (() -> Unit)? = null
 
     private val pickGguf = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? -> if (uri != null) ui { startImport(uri) } }
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> -> if (uris.isNotEmpty()) ui { startImport(uris) } }
+
+    private var pendingSourceExport: String? = null
+    private val exportSource = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        val body = pendingSourceExport
+        pendingSourceExport = null
+        if (uri != null && body != null) {
+            Thread {
+                try {
+                    contentResolver.openOutputStream(uri, "wt")?.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                        ?: error("Cannot open export destination")
+                    toast("Source copy exported")
+                } catch (e: Exception) { toast("Export failed: " + e.message) }
+            }.start()
+        }
+    }
 
     @Volatile private var offlineOcrResult = "No PDF scanned yet"
     @Volatile private var offlineOcrBusy = false
@@ -383,55 +399,49 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun startImport(uri: Uri) {
-        if (importState != null) return
-        if (!workGate.begin("import", 0)) {
-            toast("Busy — wait for the current process, then retry")
-            return
-        }
-        importState = "copying"
+    private fun startImport(uris: List<Uri>) {
+        if (importState != null || LocalGguf.isBusy()) { toast("Model engine or importer busy"); return }
+        val queue = uris.distinct()
+        if (queue.size > 16) { toast("Select at most 16 GGUF files per batch"); return }
+        if (!workGate.begin("import", 0)) { toast("Busy — retry after current operation"); return }
+        importState = "preparing batch"
         importPct = -1
         Thread {
-            val tmp = try {
-                val ext = uri.lastPathSegment?.let { n ->
-                    val dot = n.lastIndexOf('.'); if (dot >= 0) n.substring(dot) else ".gguf"
-                } ?: ".gguf"
-                val f = File(cacheDir, "gguf_import$ext")
-                contentResolver.openInputStream(uri)?.use { input ->
-                    f.outputStream().use { out -> input.copyTo(out, 1024 * 1024) }
-                } ?: throw java.io.IOException("cannot open $uri")
-                f
-            } catch (e: Exception) {
-                importState = null; importPct = -1
-                toast("Import failed: " + e.message)
-                return@Thread
-            }
+            var done = 0
             try {
-                val rec = modelStore.importModel(
-                    tmp,
-                    filename = uri.lastPathSegment ?: "model.gguf",
-                    onProgress = { phase, pct ->
-                        importState = phase
-                        importPct = pct
-                    },
-                    onYield = { workGate.maybeThrottle() }
-                )
-                tmp.delete()
-                ui {
-                    // auto-activate a freshly imported model (user can re-pick later)
-                    if (activeModelId == null || modelStore.get(activeModelId ?: "") == null) {
-                        activeModelId = rec.modelId
-                        ModelStore.saveActiveModelId(File(filesDir, "models"), rec.modelId)
-                    }
+                queue.forEachIndexed { index, uri ->
+                    var temp: File? = null
+                    try {
+                        val prefix = "${index + 1}/${queue.size}"
+                        importState = "$prefix copying"
+                        importPct = -1
+                        val filename = runCatching {
+                            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                                if (it.moveToFirst()) it.getString(0) else null
+                            }
+                        }.getOrNull() ?: "model.gguf"
+                        val f = File.createTempFile("gguf_import_", ".gguf", cacheDir)
+                        temp = f
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            f.outputStream().use { output -> input.copyTo(output, 1024 * 1024) }
+                        } ?: error("Cannot open selected file")
+                        val rec = modelStore.importModel(f, filename = filename,
+                            onProgress = { phase, pct -> importState = "$prefix $phase"; importPct = pct },
+                            onYield = { workGate.maybeThrottle() })
+                        if (activeModelId == null || modelStore.get(activeModelId ?: "") == null) {
+                            activeModelId = rec.modelId
+                            ModelStore.saveActiveModelId(File(filesDir, "models"), rec.modelId)
+                        }
+                        done++
+                    } catch (e: Exception) {
+                        toast("File ${index + 1} failed: " + (e.message ?: e.javaClass.simpleName))
+                    } finally { temp?.delete() }
                 }
-                toast("Imported ${rec.modelId} (${rec.architecture})")
-            } catch (e: Exception) {
-                tmp.delete()
-                toast("Import failed: " + e.message)
             } finally {
                 importState = null
                 importPct = -1
                 workGate.end()
+                toast("Imported $done of ${queue.size} model files")
             }
         }.start()
     }
@@ -612,23 +622,34 @@ class MainActivity : AppCompatActivity() {
         return "work \"${w["name"]}\" with files: ${files.ifEmpty { "(none)" }}"
     }
 
-    private fun runChat(text: String, useAgent: Boolean) {
-        if (chatPending) return
+    @Synchronized
+    private fun runChat(text: String, useAgent: Boolean): Boolean {
+        if (chatPending) { toast("A chat is already running; stop local inference or wait for completion"); return false }
         val msg = text.trim()
-        if (msg.isEmpty()) return
+        if (msg.isEmpty()) return false
         val sid = ensureSession()
         chatPending = true
+        pendingSession = sid
         chatError = null
         lastChat = System.currentTimeMillis()
         Thread {
+          try {
             val bound = chatSessions.get(sid)?.providerId
                 ?.takeIf { it != null && it.isNotBlank() }
                 ?.takeIf { pid -> providerStore.get(pid) != null }
-            val provider = bound?.let { providerStore.get(it) } ?: providerStore.active
+            val offline = LocalGguf.offline(File(filesDir, "models"))
+            val provider = if (offline) null else bound?.let { providerStore.get(it) } ?: providerStore.active
             val history = chatSessions.load(sid).takeLast(31)
             chatSessions.append(sid, ChatMessage("user", msg))
             var reply: String
-            if (useAgent) {
+            if (offline || (!useAgent && provider == null && LocalGguf.selected(File(filesDir, "models")))) {
+                reply = try {
+                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid)
+                } catch (e: Exception) {
+                    chatError = "local GGUF: " + e.message
+                    "[LOCAL error] " + e.message
+                }
+            } else if (useAgent) {
                 chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
                     val res = chatAgent.run(msg, workContext(), provider)
@@ -646,7 +667,7 @@ class MainActivity : AppCompatActivity() {
                     reply = "[agent failed] " + e.message
                 }
             } else if (provider == null) {
-                reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no local GGUF inference engine (deferred). " +
+                reply = "[L0 · no model bound — honest fallback] No provider enabled and no active GGUF model selected. " +
                     "Add an OpenAI-compatible provider in the Plugins tab (L7-external) for model replies. " +
                     "Your message is stored in this session and used as context once a provider is enabled."
             } else {
@@ -663,8 +684,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             chatSessions.append(sid, ChatMessage("assistant", reply))
+          } catch (e: Exception) {
+            chatError = "chat failed: " + (e.message ?: e.javaClass.simpleName)
+          } catch (e: LinkageError) {
+            chatError = "native linkage failed: " + e.javaClass.simpleName
+          } finally {
+            pendingSession = null
             chatPending = false
+          }
         }.start()
+        return true
     }
 
     /** Deterministic local tool observations for the agent (evidence-labeled). */
@@ -756,6 +785,7 @@ class MainActivity : AppCompatActivity() {
             }
             return JSONObject().put("models", arr)
                 .put("active_model", activeModelId ?: JSONObject.NULL)
+                .put("roles", JSONObject(ModelRoles.roles.associateWith { ModelRoles.assigned(File(filesDir, "models"), it) ?: "" }))
                 .toString()
         }
 
@@ -791,11 +821,12 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun pickGguf() = ui {
             if (importState != null) { toast("Import already in progress"); return@ui }
-            pickGguf.launch(arrayOf("application/octet-stream", "application/gzip", "*/*"))
+            pickGguf.launch(arrayOf("*/*"))
         }
 
         @android.webkit.JavascriptInterface
         fun removeModel(id: String): Boolean {
+            if (LocalGguf.isBusy() || importState != null || hfDownloadState != null || bundledState != null) return false
             val ok = runCatching { modelStore.remove(id) }.getOrDefault(false)
             if (ok) {
                 val cur = activeModelId
@@ -809,6 +840,27 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun activateModel(id: String): Boolean = setActiveModel(id)
+
+        @android.webkit.JavascriptInterface
+        fun assignModelRole(role: String, id: String): Boolean {
+            if (LocalGguf.isBusy() || importState != null) return false
+            val root = File(filesDir, "models")
+            return runCatching { ModelRoles.assign(root, role, id); true }.getOrDefault(false)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun exportSourceCopy(name: String, body: String): Boolean {
+            if (body.length > 256 * 1024 || name.isBlank()) return false
+            ui {
+                if (pendingSourceExport != null) { toast("Another export is pending"); return@ui }
+                pendingSourceExport = body
+                val safe = name.substringAfterLast('/').substringAfterLast('\\').take(100)
+                try { exportSource.launch("edited-" + safe) } catch (e: Exception) {
+                    pendingSourceExport = null; toast("Cannot open export picker")
+                }
+            }
+            return true
+        }
 
         /** Bundled in-repo model metadata (for the UI card). */
         @android.webkit.JavascriptInterface
@@ -977,6 +1029,11 @@ class MainActivity : AppCompatActivity() {
                 .put("import_state", importState ?: "idle")
                 .put("import_pct", importPct)
                 .put("chat_pending", chatPending)
+                .put("pending_session", pendingSession ?: JSONObject.NULL)
+                .put("local_preview", if (sid != null && sid == pendingSession) LocalGguf.preview("main:" + sid) else "")
+                .put("local_status", LocalGguf.status())
+                .put("local_busy", LocalGguf.isBusy())
+                .put("chat_elapsed", if (chatPending) ((System.currentTimeMillis()-lastChat)/1000).coerceAtLeast(0) else 0)
                 .put("chat_error", chatError ?: JSONObject.NULL)
                 .toString()
         }
@@ -1039,42 +1096,50 @@ class MainActivity : AppCompatActivity() {
             return JSONObject()
                 .put("messages", arr)
                 .put("pending", assistantPending)
+                .put("local_preview", if (sid != null && assistantPending) LocalGguf.preview("assistant:" + sid) else "")
+                .put("local_status", LocalGguf.status())
+                .put("local_busy", LocalGguf.isBusy())
                 .put("error", assistantError ?: JSONObject.NULL)
                 .put("provider", prov ?: JSONObject.NULL)
                 .toString()
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantChat(text: String) {
+        @Synchronized
+        fun assistantChat(text: String): Boolean {
             val msg = text.trim()
-            if (msg.isEmpty() || assistantPending) return
+            if (msg.isEmpty() || assistantPending) return false
             val sid = assistantEnsure()
-            val provider = assistantProviders.list().firstOrNull { it.enabled }
+            val root = File(filesDir, "models")
+            val offline = LocalGguf.offline(root)
+            val provider = if (offline) null else assistantSessions.get(sid)?.providerId
+                ?.let { assistantProviders.get(it) } ?: assistantProviders.active
             assistantPending = true
             assistantError = null
-            assistantSessions.append(sid, ChatMessage("user", msg))
             Thread {
-                var reply: String
-                if (provider == null) {
-                    reply = "[L0 · no model bound] This assistant has no enabled provider. " +
-                        "Open Plugins and enable one (Ollama / llama.cpp / GitHub Copilot API); " +
-                        "this panel will use it for real AI replies."
-                } else {
-                    try {
-                        val history = assistantSessions.load(sid).takeLast(31)
-                        val messages = buildList {
+                try {
+                    val history = assistantSessions.load(sid).takeLast(31)
+                    assistantSessions.append(sid, ChatMessage("user", msg))
+                    val reply = if (offline || (provider == null && LocalGguf.selected(root))) {
+                        LocalGguf.answer(root, msg, history, prefs.template, "assistant:" + sid)
+                    } else if (provider != null) {
+                        chatClient.complete(provider, buildList {
                             add(ChatMessage("system", prefs.template))
                             addAll(history)
-                        }
-                        reply = chatClient.complete(provider, messages)
-                    } catch (e: Exception) {
-                        assistantError = "provider error: " + e.message
-                        reply = "[L7 attempt failed] " + e.message
-                    }
+                            add(ChatMessage("user", msg))
+                        })
+                    } else "[L0] Select an active GGUF or enable a cloud provider."
+                    assistantSessions.append(sid, ChatMessage("assistant", reply))
+                } catch (e: Exception) {
+                    assistantError = e.message ?: e.javaClass.simpleName
+                    runCatching { assistantSessions.append(sid, ChatMessage("assistant", "[AI error] " + assistantError)) }
+                } catch (e: LinkageError) {
+                    assistantError = "Native linkage failed: " + e.javaClass.simpleName
+                } finally {
+                    assistantPending = false
                 }
-                assistantSessions.append(sid, ChatMessage("assistant", reply))
-                assistantPending = false
             }.start()
+            return true
         }
 
         @android.webkit.JavascriptInterface
@@ -1091,6 +1156,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun assistantClear() {
+            if (assistantPending) { toast("Assistant is busy; stop local inference first"); return }
             assistantSession?.let { assistantSessions.delete(it) }
             assistantSession = null
             assistantPending = false
@@ -1162,12 +1228,12 @@ class MainActivity : AppCompatActivity() {
         fun offlineCapabilityJson(): String = JSONObject()
             .put("gguf_import", modelStore.listModels().isNotEmpty())
             .put("active_model", activeModelId ?: JSONObject.NULL)
-            .put("native_inference", false)
-            .put("offline_chat", false)
+            .put("native_inference", LocalGguf.isAvailable())
+            .put("offline_chat", LocalGguf.isAvailable() && LocalGguf.selected(File(filesDir, "models")))
             .put("pdf_text_extraction", false)
             .put("pdf_ocr", "single_page_latin_ocr_available")
             .put("offline_document_search", false)
-            .put("next_step", "Integrate and test arm64 llama.cpp JNI runtime; expand PDF OCR to all pages with persistent indexing")
+            .put("next_step", "Native library available does not certify model compatibility; run an offline chat test. PDF OCR remains limited.")
             .toString()
 
         @android.webkit.JavascriptInterface
@@ -1209,7 +1275,10 @@ class MainActivity : AppCompatActivity() {
         // -- chat (multi-session) --------------------------------------------------
 
         @android.webkit.JavascriptInterface
-        fun sendChat(text: String, useAgent: Boolean) { runChat(text, useAgent) }
+        fun sendChat(text: String, useAgent: Boolean): Boolean = runChat(text, useAgent)
+
+        @android.webkit.JavascriptInterface
+        fun stopLocal(): Boolean = LocalGguf.stop()
 
         @android.webkit.JavascriptInterface
         fun newChat(title: String): String {
@@ -1420,20 +1489,47 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
+        fun localOnly(): Boolean = LocalGguf.offline(File(filesDir, "models"))
+
+        @android.webkit.JavascriptInterface
+        fun performanceProfile(): String = LocalGguf.profile(File(filesDir, "models")).name
+
+        @android.webkit.JavascriptInterface
+        fun setPerformanceProfile(name: String): Boolean = LocalGguf.setProfile(File(filesDir, "models"), name)
+
+        @android.webkit.JavascriptInterface
+        fun setLocalOnly(enabled: Boolean): Boolean {
+            if (chatPending) return false
+            LocalGguf.setOffline(File(filesDir, "models"), enabled)
+            return true
+        }
+
+        @android.webkit.JavascriptInterface
+        fun testProvider(id: String) {
+            val p = providerStore.get(id) ?: return
+            Thread {
+                val detail = try { chatClient.diagnose(p) } catch (e: Exception) { e.message ?: "Connection failed" }
+                ui { toast(detail) }
+            }.start()
+        }
+
+        @android.webkit.JavascriptInterface
         fun saveProvider(json: String): Boolean {
             return try {
                 val j = JSONObject(json)
                 val existing = j.optString("id", "").let { if (it.isBlank()) null else providerStore.get(it) }
+                    ?: providerStore.list().firstOrNull { it.baseUrl.trimEnd('/') == j.optString("base_url").trimEnd('/') && it.model == j.optString("model") }
                 val p = Provider(
                     id = existing?.id ?: "p" + System.currentTimeMillis().toString(36),
                     name = j.optString("name", "provider"),
                     baseUrl = j.optString("base_url").trimEnd('/'),
                     apiKey = j.optString("api_key"),
                     model = j.optString("model"),
-                    enabled = j.optBoolean("enabled", false)
+                    enabled = j.optBoolean("enabled", false),
+                    format = j.optString("format", "openai")
                 )
                 providerStore.save(p)
-                if (p.enabled) disableOtherProviders(p.id)
+                if (p.enabled) { disableOtherProviders(p.id); LocalGguf.setOffline(File(filesDir, "models"), false) }
                 true
             } catch (e: Exception) {
                 toast("Provider rejected: " + e.message)
@@ -1449,6 +1545,7 @@ class MainActivity : AppCompatActivity() {
             val p = providerStore.get(id) ?: return false
             providerStore.save(p.copy(enabled = true))
             disableOtherProviders(id)
+            LocalGguf.setOffline(File(filesDir, "models"), false)
             return true
         }
 

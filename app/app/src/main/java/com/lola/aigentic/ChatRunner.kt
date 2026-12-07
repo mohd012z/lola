@@ -20,7 +20,10 @@ class ChatRunner(
     val template: () -> String,
     val workContext: () -> String,
     val statusLine: () -> String,
-    val onReply: (String) -> Unit = {}
+    val onReply: (String) -> Unit = {},
+    val localOnly: () -> Boolean = { false },
+    val localSelected: () -> Boolean = { false },
+    val localAnswer: ((String, List<ChatMessage>, String) -> String)? = null
 ) {
     class ChatError(msg: String) : Exception(msg)
 
@@ -50,11 +53,19 @@ class ChatRunner(
         lastError = null
         lastChat = System.currentTimeMillis()
         try {
-            val provider = resolveProvider()
+            val offline = localOnly()
+            val provider = if (offline) null else resolveProvider()
             val history = sessions.load(sid).takeLast(31)
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
-            if (useAgent) {
+            if (offline || (!useAgent && provider == null && localSelected())) {
+                reply = try {
+                    localAnswer?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")
+                } catch (e: Exception) {
+                    lastError = "local GGUF: " + e.message
+                    "[LOCAL error] " + e.message
+                }
+            } else if (useAgent) {
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
@@ -74,7 +85,7 @@ class ChatRunner(
                 }
             } else if (provider == null) {
                 reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no " +
-                    "local GGUF inference engine (deferred). Add one in the drawer → Plugins: Ollama " +
+                    "active GGUF model. Select a model or add a provider in the drawer → Plugins: Ollama " +
                     "(http://<host>:11434/v1), a llama.cpp server (http://<host>:8080/v1), GitHub Copilot " +
                     "API, HuggingFace Inference Providers (your hf_ token), or any OpenAI-compatible " +
                     "endpoint. Your message is stored and used as context once a provider is enabled."

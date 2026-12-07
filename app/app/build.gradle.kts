@@ -6,13 +6,16 @@ plugins {
 android {
     namespace = "com.lola.aigentic"
     compileSdk = 34
+    ndkVersion = "27.0.12077973"
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
     defaultConfig {
         applicationId = "com.lola.aigentic"
         minSdk = 24
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.2.11"
+        versionCode = 18
+        versionName = "0.3.4-model-router-staging"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     buildTypes {
