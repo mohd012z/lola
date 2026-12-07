@@ -56,11 +56,8 @@ object LocalGguf {
                 loaded = signature
             }
             check(!nativeAborted()) { "Local inference cancelled or timed out" }
-            val recent = history.filter { it.role == "user" || it.role == "assistant" }
-                .filterNot { it.role == "assistant" && (it.content.startsWith("[L0") || it.content.startsWith("[L7") || it.content.startsWith("[LOCAL")) }
-                .takeLast(4).joinToString("\n") { it.role + ": " + it.content.take(250) }
-            val input = template.take(300) + "\n" + recent + "\nUser: " + prompt.take(3000)
-            val response = nativeGenerate(input, if (prompt.length < 80) 64 else 128)
+            val plan = CompactPrompt.plan(prompt, history, template)
+            val response = nativeGenerate(plan.text, plan.maxTokens)
             check(!nativeAborted()) { "Local inference cancelled or timed out" }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete"

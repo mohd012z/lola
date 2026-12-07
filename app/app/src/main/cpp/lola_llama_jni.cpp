@@ -17,6 +17,8 @@ std::mutex g_mutex;
 std::atomic<bool> g_cancel{false};
 std::atomic<int64_t> g_deadline{0};
 std::atomic<int> g_stage{0}, g_progress{0}, g_tokens{0};
+std::atomic<int> g_prompt_tokens{0}, g_reused{0}, g_prefilled{0};
+std::atomic<int64_t> g_gen_start{0};
 int64_t clock_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 bool aborted() { const auto d = g_deadline.load(); return g_cancel.load() || (d > 0 && clock_ms() >= d); }
 bool load_progress(float p, void*) { g_progress.store(static_cast<int>(p*100)); return !aborted(); }
@@ -24,8 +26,11 @@ bool decode_abort(void*) { return aborted(); }
 #ifdef LOLA_HAS_LLAMA_CPP
 llama_model* g_model = nullptr;
 llama_context* g_ctx = nullptr;
+// Tokens in the current KV sequence. Never reuse a mismatched prefix.
+std::vector<llama_token> g_cached;
 
 void free_runtime() {
+    g_cached.clear();
     if (g_ctx != nullptr) {
         llama_free(g_ctx);
         g_ctx = nullptr;
@@ -70,7 +75,8 @@ Java_com_lola_aigentic_LocalGguf_nativeLoadModel(JNIEnv* env, jobject, jstring p
     g_stage.store(2);
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(context_tokens);
-    cparams.n_batch = static_cast<uint32_t>(context_tokens);
+    cparams.n_batch = static_cast<uint32_t>(std::min<jint>(256, context_tokens));
+    cparams.n_ubatch = cparams.n_batch;
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
     cparams.n_threads = static_cast<int32_t>(std::min<unsigned>(static_cast<unsigned>(threads), hw));
     cparams.n_threads_batch = cparams.n_threads;
@@ -144,9 +150,39 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jstring pr
     }
     tokens.resize(static_cast<size_t>(count));
 
-    llama_memory_clear(llama_get_memory(g_ctx), true);
-    llama_batch batch = llama_batch_get_one(tokens.data(), count);
-    if (aborted() || llama_decode(g_ctx, batch) != 0) {
+    auto mem = llama_get_memory(g_ctx);
+    // Always re-evaluate the final prompt token to obtain fresh logits.
+    size_t reuse = 0;
+    while (reuse + 1 < tokens.size() && reuse < g_cached.size() && tokens[reuse] == g_cached[reuse]) ++reuse;
+    if (reuse == 0 || !llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(reuse), -1)) {
+        llama_memory_clear(mem, true);
+        reuse = 0;
+    }
+    g_cached.resize(reuse);
+    g_prompt_tokens.store(count);
+    g_reused.store(static_cast<int>(reuse));
+    g_prefilled.store(static_cast<int>(reuse));
+    auto batch = llama_batch_init(256, 0, 1);
+    bool prefill_failed = false;
+    for (int pos = static_cast<int>(reuse); pos < count && !aborted(); ) {
+        const int len = std::min(256, count - pos);
+        batch.n_tokens = len;
+        for (int j = 0; j < len; ++j) {
+            batch.token[j] = tokens[pos+j];
+            batch.pos[j] = pos+j;
+            batch.n_seq_id[j] = 1;
+            batch.seq_id[j][0] = 0;
+            batch.logits[j] = (pos+j == count-1);
+        }
+        if (llama_decode(g_ctx, batch) != 0) { prefill_failed = true; break; }
+        g_cached.insert(g_cached.end(), tokens.begin()+pos, tokens.begin()+pos+len);
+        pos += len;
+        g_prefilled.store(pos);
+    }
+    llama_batch_free(batch);
+    if (aborted() || prefill_failed) {
+        g_cached.clear();
+        llama_memory_clear(mem, true);
         jclass ex = env->FindClass("java/lang/IllegalStateException");
         env->ThrowNew(ex, aborted() ? "Local inference cancelled or timed out" : "Failed to decode prompt");
         return nullptr;
@@ -158,6 +194,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jstring pr
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
+    g_gen_start.store(clock_ms());
     g_stage.store(4);
     std::string output;
     bool decode_failed = false;
@@ -169,10 +206,15 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jstring pr
         g_tokens.store(i + 1);
         llama_token next = token;
         llama_batch next_batch = llama_batch_get_one(&next, 1);
+        // No need to decode the last output token if no further sampling is requested.
+        if (i + 1 == max_new_tokens) break;
         if (llama_decode(g_ctx, next_batch) != 0) { decode_failed = true; break; }
+        g_cached.push_back(token);
     }
     llama_sampler_free(sampler);
     if (aborted() || decode_failed) {
+        g_cached.clear();
+        llama_memory_clear(mem, true);
         jclass ex = env->FindClass("java/lang/IllegalStateException");
         env->ThrowNew(ex, aborted() ? "Local inference cancelled or timed out" : "Token decode failed");
         return nullptr;
@@ -192,6 +234,7 @@ Java_com_lola_aigentic_LocalGguf_nativeUnload(JNIEnv*, jobject) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_lola_aigentic_LocalGguf_nativeBegin(JNIEnv*, jobject, jint timeout) {
     g_cancel.store(false); g_stage.store(0); g_progress.store(0); g_tokens.store(0);
+    g_prompt_tokens.store(0); g_reused.store(0); g_prefilled.store(0); g_gen_start.store(0);
     g_deadline.store(clock_ms() + static_cast<int64_t>(timeout) * 1000);
 }
 extern "C" JNIEXPORT void JNICALL
@@ -207,8 +250,13 @@ Java_com_lola_aigentic_LocalGguf_nativeStatus(JNIEnv* env, jobject) {
     else switch (g_stage.load()) {
         case 1: s = "Loading GGUF " + std::to_string(g_progress.load()) + "%"; break;
         case 2: s = "Creating inference context"; break;
-        case 3: s = "Processing prompt"; break;
-        case 4: s = "Generating: " + std::to_string(g_tokens.load()) + " tokens"; break;
+        case 3: s = "Prompt " + std::to_string(g_prefilled.load()) + "/" + std::to_string(g_prompt_tokens.load()) + " tokens (cached " + std::to_string(g_reused.load()) + ")"; break;
+        case 4: {
+            auto ms = std::max<int64_t>(1, clock_ms() - g_gen_start.load());
+            int speed10 = static_cast<int>(10000LL * g_tokens.load() / ms);
+            s = "Generating " + std::to_string(g_tokens.load()) + " tokens | " + std::to_string(speed10/10) + "." + std::to_string(speed10%10) + " tok/s | cached " + std::to_string(g_reused.load());
+            break;
+        }
         default: s = "Preparing local request";
     }
     return env->NewStringUTF(s.c_str());
