@@ -84,6 +84,8 @@ class ModelStore(private val root: File) {
         val srcHash = sha256File(file = src, onProgress = { pc -> onProgress?.invoke("hashing", pc) }, onYield = { onYield?.invoke() == true })
         if (existing != null && existing.sha256 == srcHash)
             throw StoreError("identical model already imported as $fid")
+        if (idPath(fid).exists() || metaPath(fid).exists())
+            throw StoreError("model ID already exists; remove it explicitly before replacing")
 
         root.mkdirs()
         val tmp = File(root, "$fid.gguf.part")
@@ -105,7 +107,10 @@ class ModelStore(private val root: File) {
                 }
             }
         }
-        tmp.renameTo(idPath(fid))
+        if (tmp.length() != total || !tmp.renameTo(idPath(fid))) {
+            tmp.delete()
+            throw StoreError("incomplete model copy or rename failed")
+        }
         onProgress?.invoke("storing", 100)
 
         val record = StoredModel(
@@ -200,10 +205,10 @@ class ModelStore(private val root: File) {
             val total = file.length()
             file.inputStream().use { f ->
                 val buf = ByteArray(1024 * 1024)
-                var remaining = if (maxBytes > Int.MAX_VALUE) Int.MAX_VALUE.toLong() else maxBytes
+                var remaining = maxBytes
                 var read = 0L
                 while (remaining > 0) {
-                    val n = f.read(buf, 0, Math.min(buf.size, remaining.toInt()))
+                    val n = f.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
                     if (n <= 0) break
                     digest.update(buf, 0, n)
                     read += n
