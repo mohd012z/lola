@@ -167,4 +167,40 @@ class ChatRunnerTest {
         val red = store.get("g1")!!.redacted()
         assertEquals("github", red["format"])
     }
+
+    @Test
+    fun msaSpacePresetsUseFixedCpuEndpointsAndPersistDisabled() {
+        val store = ProviderStore(File(tmp(), "prov"))
+        val turbo = Provider("turbo", "MSA Turbo",
+            "https://mohd012z-msa-hf-chat-turbo.hf.space", "hf_test_only",
+            "msa-qwen-turbo-0.5b", false, "msa-space")
+        val standard = turbo.copy(id = "standard", name = "MSA Standard",
+            baseUrl = "https://mohd012z-msa-hf-chat.hf.space", model = "msa-qwen-1.5b")
+        store.save(turbo)
+        store.save(standard)
+        assertNull(store.active)
+        assertEquals("msa-space", store.get("turbo")?.format)
+        assertEquals("/v1/chat/completions", ChatClient().endpointPath(turbo))
+        assertEquals(256, MsaSpacePolicy.outputLimit(turbo))
+        assertEquals(512, MsaSpacePolicy.outputLimit(standard))
+    }
+
+    @Test
+    fun msaSpaceRejectsWrongOriginModelOrMissingTokenBeforeNetwork() {
+        val good = Provider("turbo", "MSA Turbo",
+            "https://mohd012z-msa-hf-chat-turbo.hf.space", "hf_test_only",
+            "msa-qwen-turbo-0.5b", false, "msa-space")
+        val invalid = listOf(good.copy(baseUrl = "https://router.huggingface.co"),
+            good.copy(baseUrl = "http://mohd012z-msa-hf-chat-turbo.hf.space"),
+            good.copy(baseUrl = "https://mohd012z-msa-hf-chat-turbo.hf.space/v1"),
+            good.copy(model = "msa-qwen-1.5b"), good.copy(apiKey = ""),
+            good.copy(apiKey = "hf_bad\nkey"))
+        for (p in invalid) {
+            try {
+                ChatClient().complete(p, emptyList())
+                fail("Invalid MSA configuration must be rejected before network")
+            } catch (_: IllegalArgumentException) { }
+        }
+    }
+
 }

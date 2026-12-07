@@ -60,6 +60,21 @@ data class Provider(
     )
 }
 
+/** Fixed allowlist for private CPU Spaces. Never attach a Space token to another origin. */
+object MsaSpacePolicy {
+    private val models = mapOf(
+        "https://mohd012z-msa-hf-chat-turbo.hf.space" to "msa-qwen-turbo-0.5b",
+        "https://mohd012z-msa-hf-chat.hf.space" to "msa-qwen-1.5b"
+    )
+    fun validate(p: Provider) {
+        if (p.format != "msa-space") return
+        require(models[p.baseUrl.trimEnd('/')] == p.model) { "MSA Space endpoint or model mismatch" }
+        require(p.apiKey.startsWith("hf_") && p.apiKey.length > 3 &&
+            p.apiKey.none { it.isWhitespace() || it.isISOControl() }) { "Authorized HF read token required" }
+    }
+    fun outputLimit(p: Provider): Int = if (p.model == "msa-qwen-turbo-0.5b") 256 else 512
+}
+
 class ProviderStore(private val dir: File) {
     class ProviderError(msg: String) : Exception(msg)
 
@@ -76,6 +91,7 @@ class ProviderStore(private val dir: File) {
         validateId(p.id)
         require(p.baseUrl.isNotBlank()) { "base_url required" }
         require(p.model.isNotBlank()) { "model required" }
+        MsaSpacePolicy.validate(p)
         val norm = p.copy(baseUrl = p.baseUrl.trimEnd('/').ifBlank { p.baseUrl })
         val f = file(p.id)
         f.writeText(
@@ -144,10 +160,12 @@ open class ChatClient {
     /** Blocking call. [baseUrl] must be the host root (e.g.
      *  https://api.openai.com) — the client appends /v1/chat/completions. */
     open fun complete(p: Provider, messages: List<ChatMessage>): String {
+        MsaSpacePolicy.validate(p)
         val base = p.baseUrl.trimEnd('/')
         val url = URL(base + endpointPath(p))
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            if (p.format == "msa-space") instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 120_000
             setRequestProperty("Content-Type", "application/json")
@@ -173,7 +191,13 @@ open class ChatClient {
                 append(J.esc(m.content))
                 append("\"}")
             }
-            append("]}")
+            append("]")
+            if (p.format == "msa-space") {
+                append(",\"max_tokens\":")
+                append(MsaSpacePolicy.outputLimit(p))
+                append(",\"stream\":false")
+            }
+            append("}")
         }
         var resp: String? = null
         try {
