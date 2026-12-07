@@ -635,7 +635,7 @@ class MainActivity : AppCompatActivity() {
             var reply: String
             if (offline || (!useAgent && provider == null && LocalGguf.selected(File(filesDir, "models")))) {
                 reply = try {
-                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template)
+                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid)
                 } catch (e: Exception) {
                     chatError = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
@@ -998,6 +998,7 @@ class MainActivity : AppCompatActivity() {
                 .put("import_pct", importPct)
                 .put("chat_pending", chatPending)
                 .put("pending_session", pendingSession ?: JSONObject.NULL)
+                .put("local_preview", if (sid != null && sid == pendingSession) LocalGguf.preview("main:" + sid) else "")
                 .put("local_status", LocalGguf.status())
                 .put("local_busy", LocalGguf.isBusy())
                 .put("chat_elapsed", if (chatPending) ((System.currentTimeMillis()-lastChat)/1000).coerceAtLeast(0) else 0)
@@ -1063,6 +1064,7 @@ class MainActivity : AppCompatActivity() {
             return JSONObject()
                 .put("messages", arr)
                 .put("pending", assistantPending)
+                .put("local_preview", if (sid != null && assistantPending) LocalGguf.preview("assistant:" + sid) else "")
                 .put("local_status", LocalGguf.status())
                 .put("local_busy", LocalGguf.isBusy())
                 .put("error", assistantError ?: JSONObject.NULL)
@@ -1087,7 +1089,7 @@ class MainActivity : AppCompatActivity() {
                     val history = assistantSessions.load(sid).takeLast(31)
                     assistantSessions.append(sid, ChatMessage("user", msg))
                     val reply = if (offline || (provider == null && LocalGguf.selected(root))) {
-                        LocalGguf.answer(root, msg, history, prefs.template)
+                        LocalGguf.answer(root, msg, history, prefs.template, "assistant:" + sid)
                     } else if (provider != null) {
                         chatClient.complete(provider, buildList {
                             add(ChatMessage("system", prefs.template))
@@ -1456,6 +1458,12 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun localOnly(): Boolean = LocalGguf.offline(File(filesDir, "models"))
+
+        @android.webkit.JavascriptInterface
+        fun performanceProfile(): String = LocalGguf.profile(File(filesDir, "models")).name
+
+        @android.webkit.JavascriptInterface
+        fun setPerformanceProfile(name: String): Boolean = LocalGguf.setProfile(File(filesDir, "models"), name)
 
         @android.webkit.JavascriptInterface
         fun setLocalOnly(enabled: Boolean): Boolean {

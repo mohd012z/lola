@@ -14,6 +14,13 @@
 
 namespace {
 std::mutex g_mutex;
+std::mutex g_preview_mutex;
+std::string g_preview;
+jbyteArray utf8_bytes(JNIEnv* env, const std::string& text) {
+    auto bytes = env->NewByteArray(static_cast<jsize>(text.size()));
+    if (bytes && !text.empty()) env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(text.size()), reinterpret_cast<const jbyte*>(text.data()));
+    return bytes;
+}
 std::atomic<bool> g_cancel{false};
 std::atomic<int64_t> g_deadline{0};
 std::atomic<int> g_stage{0}, g_progress{0}, g_tokens{0};
@@ -91,8 +98,8 @@ Java_com_lola_aigentic_LocalGguf_nativeLoadModel(JNIEnv* env, jobject, jstring p
 #endif
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jstring prompt, jint max_new_tokens) {
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray prompt, jint max_new_tokens) {
 #ifndef LOLA_HAS_LLAMA_CPP
     jclass ex = env->FindClass("java/lang/IllegalStateException");
     env->ThrowNew(ex, "llama.cpp runtime is not packaged");
@@ -103,7 +110,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jstring pr
         env->ThrowNew(ex, "Invalid max token budget");
         return nullptr;
     }
-    if (prompt == nullptr) return env->NewStringUTF("");
+    if (prompt == nullptr) return env->NewByteArray(0);
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_model == nullptr || g_ctx == nullptr) {
         jclass ex = env->FindClass("java/lang/IllegalStateException");
@@ -111,10 +118,10 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jstring pr
         return nullptr;
     }
 
-    const char* raw = env->GetStringUTFChars(prompt, nullptr);
-    if (raw == nullptr) return nullptr;
-    std::string text(raw);
-    env->ReleaseStringUTFChars(prompt, raw);
+    const jsize length = env->GetArrayLength(prompt);
+    std::string text(static_cast<size_t>(length), '\0');
+    if (length > 0) env->GetByteArrayRegion(prompt, 0, length, reinterpret_cast<jbyte*>(text.data()));
+    if (env->ExceptionCheck()) return nullptr;
 
     g_stage.store(3);
     g_tokens.store(0);
@@ -203,6 +210,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jstring pr
         if (llama_vocab_is_eog(vocab, token)) break;
         llama_sampler_accept(sampler, token);
         output += token_piece(vocab, token);
+        { std::lock_guard<std::mutex> lock(g_preview_mutex); g_preview = output; }
         g_tokens.store(i + 1);
         llama_token next = token;
         llama_batch next_batch = llama_batch_get_one(&next, 1);
@@ -219,7 +227,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jstring pr
         env->ThrowNew(ex, aborted() ? "Local inference cancelled or timed out" : "Token decode failed");
         return nullptr;
     }
-    return env->NewStringUTF(output.c_str());
+    return utf8_bytes(env, output);
 #endif
 }
 
@@ -233,6 +241,7 @@ Java_com_lola_aigentic_LocalGguf_nativeUnload(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_lola_aigentic_LocalGguf_nativeBegin(JNIEnv*, jobject, jint timeout) {
+    { std::lock_guard<std::mutex> lock(g_preview_mutex); g_preview.clear(); }
     g_cancel.store(false); g_stage.store(0); g_progress.store(0); g_tokens.store(0);
     g_prompt_tokens.store(0); g_reused.store(0); g_prefilled.store(0); g_gen_start.store(0);
     g_deadline.store(clock_ms() + static_cast<int64_t>(timeout) * 1000);
@@ -260,4 +269,10 @@ Java_com_lola_aigentic_LocalGguf_nativeStatus(JNIEnv* env, jobject) {
         default: s = "Preparing local request";
     }
     return env->NewStringUTF(s.c_str());
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_lola_aigentic_LocalGguf_nativePreview(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(g_preview_mutex);
+    return utf8_bytes(env, g_preview);
 }

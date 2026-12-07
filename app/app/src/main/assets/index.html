@@ -330,6 +330,8 @@ body.in-work #workManagerOpen{display:inline-flex}
       <h3>OpenAI-compatible providers — incl. remote GGUF servers</h3>
       <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
       <div class="row"><button class="btn primary" onclick="setOfflineMode(true)">📵 Offline GGUF</button><button class="btn ghost" onclick="setOfflineMode(false)">☁ Cloud / Auto</button><span id="offlineModeLabel" class="sub"></span></div>
+      <div class="row"><b>Local response budget</b><select id="perfProfile" onchange="if(!Lola.setPerformanceProfile(this.value)){alert('Local engine busy');refreshProviders()}"><option value="TURBO">Turbo (32–128)</option><option value="BALANCED">Balanced (64–256)</option><option value="DETAIL">Detail (128–512)</option></select></div>
+      <div class="sub">Local output token caps; larger budgets can take longer. Existing 120s timeout still applies.</div>
       <div id="provList" style="margin-top:10px"></div>
       <div class="row" style="justify-content:space-between"><b>Add provider</b><button class="btn tiny ghost" onclick="toggleProvForm()">＋</button></div>
       <div class="sub" style="margin-top:6px">Quick presets (fill the form, then edit + save):</div>
@@ -666,9 +668,12 @@ function copyBtn(text){
   };
   return b;
 }
+let lastRenderKey='';
 function renderMsgs(j){
+  const key=JSON.stringify([j.active_session,j.messages,j.local_preview]);if(key===lastRenderKey)return;lastRenderKey=key;
   const root=$('msgs');root.innerHTML='';
-  const msgs=j.messages||[];
+  const msgs=(j.messages||[]).slice();
+  if(j.local_preview)msgs.push({role:'assistant',content:j.local_preview});
   $('empty').classList.toggle('on',msgs.length===0);
   msgs.forEach(m=>{
     const d=document.createElement('div');d.className='m '+(m.role||'assistant');
@@ -866,7 +871,7 @@ function createWork(){
 /* ---------- providers ---------- */
 function setOfflineMode(on){if(!Lola.setLocalOnly(on)){alert('Chat busy; retry after completion.');return}refreshProviders()}
 function refreshProviders(){
-  try{$('offlineModeLabel').textContent=Lola.localOnly()?'OFFLINE ONLY':'CLOUD / AUTO'}catch(e){}
+  try{$('offlineModeLabel').textContent=Lola.localOnly()?'OFFLINE ONLY':'CLOUD / AUTO';if(document.activeElement!==$('perfProfile'))$('perfProfile').value=Lola.performanceProfile()}catch(e){}
   let j;try{j=JSON.parse(Lola.providersJson())}catch(e){return}
   const root=$('provList');root.innerHTML='';
   if(!(j.providers||[]).length)root.innerHTML='<div class="sub">No providers configured.</div>';
@@ -1052,7 +1057,7 @@ function miniSend(){
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
 /* ---------- AI assistant panel (separate session + provider) ---------- */
-let assLast=-1;
+let assLast='';
 function toggleAssistant(open){
   const p=$('assPanel');
   if(open===undefined)open=!p.classList.contains('on');
@@ -1070,7 +1075,7 @@ function toggleAssistant(open){
   }
 }
 function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('statusLine').textContent='⚠ assistant: '+e.message}}
-function assClear(){try{Lola.assistantClear()}catch(e){}assLast=-1;pollAssistant()}
+function assClear(){try{Lola.assistantClear()}catch(e){}assLast='';pollAssistant()}
 function assSend(){
   const t=$('assInput').value.trim();if(!t)return;
   try{if(!Lola.assistantChat(t))return;$('assInput').value='';pollAssistant()}
@@ -1078,11 +1083,12 @@ function assSend(){
 }
 function pollAssistant(){
   let st;try{st=JSON.parse(Lola.assistantState())}catch(e){return}
-  const msgs=st.messages||[];
+  const msgs=(st.messages||[]).slice();
+  if(st.local_preview)msgs.push({role:'assistant',content:st.local_preview});
   $('assInput').disabled=!!st.pending;
   $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Assistant is thinking…'):'Ask the assistant…';
-  if(msgs.length===assLast)return;
-  assLast=msgs.length;
+  const key=JSON.stringify(msgs);if(key===assLast)return;
+  assLast=key;
   const root=$('assMsgs');root.innerHTML='';
   if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Uses the provider bound above (or the active one).<br>Its history is independent of your main chats.</div>'}
   msgs.forEach(m=>{

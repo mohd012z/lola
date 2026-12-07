@@ -12,7 +12,9 @@ object LocalGguf {
     @Volatile private var phase = "Idle"
     private var loaded: String? = null
     private external fun nativeLoadModel(path: String, threads: Int, contextTokens: Int): Boolean
-    private external fun nativeGenerate(prompt: String, maxNewTokens: Int): String
+    private external fun nativeGenerate(prompt: ByteArray, maxNewTokens: Int): ByteArray
+    private external fun nativePreview(): ByteArray
+    private var owner: String? = null
     private external fun nativeUnload()
     private external fun nativeBegin(timeoutSeconds: Int)
     private external fun nativeCancel()
@@ -33,13 +35,32 @@ object LocalGguf {
         if (!running) false else { nativeCancel(); true }
     }
 
-    fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String): String {
+    fun profile(root: File): CompactPrompt.Profile = runCatching {
+        CompactPrompt.Profile.valueOf(File(root, ".performance").readText().trim())
+    }.getOrDefault(CompactPrompt.Profile.TURBO)
+
+    fun setProfile(root: File, name: String): Boolean = synchronized(control) {
+        if (running) return@synchronized false
+        val selected = runCatching { CompactPrompt.Profile.valueOf(name) }.getOrNull() ?: return@synchronized false
+        root.mkdirs()
+        File(root, ".performance").writeText(selected.name)
+        true
+    }
+
+    fun preview(requestOwner: String): String = synchronized(control) {
+        if (!available || !running || owner != requestOwner) return@synchronized ""
+        // A token can end in the middle of a UTF-8 sequence; omit that incomplete suffix.
+        runCatching { nativePreview().toString(Charsets.UTF_8).trimEnd('\uFFFD') }.getOrDefault("")
+    }
+
+    fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String, requestOwner: String? = null): String {
         check(available) { "Native llama.cpp unavailable in this APK" }
         check(gate.tryLock()) { "Local model busy in another chat; use STOP or retry" }
         try {
             synchronized(control) {
                 nativeBegin(120)
                 phase = "Preparing model"
+                owner = requestOwner
                 running = true
             }
             val id = ModelStore.loadActiveModelId(root) ?: error("Select an imported instruction GGUF model")
@@ -56,8 +77,8 @@ object LocalGguf {
                 loaded = signature
             }
             check(!nativeAborted()) { "Local inference cancelled or timed out" }
-            val plan = CompactPrompt.plan(prompt, history, template)
-            val response = nativeGenerate(plan.text, plan.maxTokens)
+            val plan = CompactPrompt.plan(prompt, history, template, profile(root))
+            val response = nativeGenerate(plan.text.toByteArray(Charsets.UTF_8), plan.maxTokens).toString(Charsets.UTF_8)
             check(!nativeAborted()) { "Local inference cancelled or timed out" }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete"
@@ -69,6 +90,7 @@ object LocalGguf {
             try {
                 synchronized(control) {
                     running = false
+                    owner = null
                     nativeEnd()
                 }
             } finally { gate.unlock() }
