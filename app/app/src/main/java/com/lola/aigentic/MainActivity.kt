@@ -1430,7 +1430,8 @@ class MainActivity : AppCompatActivity() {
                     baseUrl = j.optString("base_url").trimEnd('/'),
                     apiKey = j.optString("api_key"),
                     model = j.optString("model"),
-                    enabled = j.optBoolean("enabled", false)
+                    enabled = j.optBoolean("enabled", false),
+                    format = j.optString("format", "openai").ifBlank { "openai" }
                 )
                 providerStore.save(p)
                 if (p.enabled) disableOtherProviders(p.id)
