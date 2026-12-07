@@ -232,6 +232,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <button class="cbtn" id="sendBtn" title="Send" onclick="send()">➤</button>
     </div>
     <div id="statusLine"></div>
+    <button id="stopLocalBtn" class="btn danger tiny" style="display:none;margin:4px 12px" onclick="Lola.stopLocal()">■ STOP local inference</button>
   </div>
 </div>
 
@@ -581,7 +582,11 @@ function tickImport(){
   }else{bar.style.display='none';line.textContent=''}
   const sl=$('statusLine');
   let t='';
-  if(j.chat_pending)t+='⏳ ';
+  if(j.chat_pending)t+='⏳ '+(j.local_busy?j.local_status:'Chat processing')+' · '+j.chat_elapsed+'s ';
+  if(j.local_busy&&!j.chat_pending)t+=j.local_status;
+  $('stopLocalBtn').style.display=j.local_busy?'inline-block':'none';
+  $('sendBtn').disabled=!!j.chat_pending;
+  $('typing').textContent=j.chat_pending?(j.pending_session!==j.active_session?'Another conversation: ':'')+(j.local_busy?j.local_status:'Processing request'):'LOLA is thinking…';
   if(j.chat_error)t+='⚠ '+j.chat_error;
   if(importBusy)t+=(t?' · ':'')+'import '+st;
   sl.textContent=t;
@@ -746,7 +751,7 @@ function attachFolder(f){
 function send(){
   const t=$('chatInput').value.trim();if(!t)return;
   try{
-    Lola.sendChat(t,agentMode);
+    if(!Lola.sendChat(t,agentMode))return;
     $('chatInput').value='';$('chatInput').style.height='auto';
     tickImport();
   }catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
@@ -1042,7 +1047,7 @@ function miniOpenFull(){toggleMini(false);seg('chat')}
 })();
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
-  try{Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
+  try{if(!Lola.sendChat(t,agentMode))return;$('miniInput').value='';tickImport()}
   catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
@@ -1068,12 +1073,14 @@ function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('status
 function assClear(){try{Lola.assistantClear()}catch(e){}assLast=-1;pollAssistant()}
 function assSend(){
   const t=$('assInput').value.trim();if(!t)return;
-  try{Lola.assistantChat(t);$('assInput').value='';pollAssistant()}
+  try{if(!Lola.assistantChat(t))return;$('assInput').value='';pollAssistant()}
   catch(e){alert('assistant: '+e.message)}
 }
 function pollAssistant(){
   let st;try{st=JSON.parse(Lola.assistantState())}catch(e){return}
   const msgs=st.messages||[];
+  $('assInput').disabled=!!st.pending;
+  $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Assistant is thinking…'):'Ask the assistant…';
   if(msgs.length===assLast)return;
   assLast=msgs.length;
   const root=$('assMsgs');root.innerHTML='';
