@@ -311,7 +311,7 @@ body.in-work #workManagerOpen{display:inline-flex}
     </div>
     <div class="card">
       <h3>🤗 Recommended GGUF — download from HuggingFace</h3>
-      <div class="sub" id="hfHint">Curated small models (Q4_K_M) that fit on a phone. Connect a HuggingFace provider first (Plugins → 🤗 HuggingFace preset, paste your <code>hf_…</code> token) — downloads use that token, so gated repos work too. The imported model is set as <b>active</b>; choose Offline GGUF under Plugins to run on this phone without a key.</div>
+      <div class="sub" id="hfHint">Public GGUF downloads need no inference API key. Import and assign a role for offline chat.</div>
       <div class="row" style="justify-content:space-between">
         <span class="sub" id="hfStatus">idle</span>
         <button class="btn tiny ghost" onclick="refreshHf()">↻ Refresh</button>
@@ -538,10 +538,7 @@ let hfPollOn=false;
 function refreshHf(){
   let j;try{j=JSON.parse(Lola.hfRecommendedJson())}catch(e){return}
   const root=$('hfList');root.innerHTML='';
-  $('hfHint').innerHTML=(j.has_token
-    ?'✅ HuggingFace token connected — downloads are authenticated (gated repos included). '
-    :'⚠ No HuggingFace provider/token yet — open <b>Plugins</b> → 🤗 HuggingFace preset, paste your <code>hf_…</code> token, Save. Then come back to download. ')
-    +'Models are Q4_K_M, phone-sized, and set as <b>active</b> on import. Run them via an Ollama/llama.cpp provider for real chat.';
+  $('hfHint').textContent='Public GGUF downloads do not need API credits or keys. Existing active model is preserved. Gated models require browser approval and manual import.';
   (j.models||[]).forEach(m=>{
     const d=document.createElement('div');d.className='model'+(hfIsImported(m.id)?' on':'');
     d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(m.name)+(hfIsImported(m.id)?' <span class="ok">● imported</span>':'')+'</b><span class="sz sub">'+fmtBytes(m.approx_bytes)+'</span></div>'
@@ -556,6 +553,8 @@ function refreshHf(){
       };
       row.appendChild(b);
     }
+    const page=document.createElement('button');page.className='btn ghost tiny';page.textContent='Model page';page.onclick=()=>Lola.openModelPage(m.id);row.appendChild(page);
+    const link=document.createElement('button');link.className='btn ghost tiny';link.textContent='Copy GGUF link';link.onclick=()=>Lola.copyText(m.download_url);row.appendChild(link);
     d.appendChild(row);root.appendChild(d);
   });
   pollHf();

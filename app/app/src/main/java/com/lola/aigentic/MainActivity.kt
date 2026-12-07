@@ -85,7 +85,7 @@ class MainActivity : AppCompatActivity() {
 
     // -- HuggingFace recommended GGUF catalog + download ----------------------
     data class RecModel(val id: String, val name: String, val repo: String,
-                        val file: String, val approxBytes: Long, val note: String)
+                        val file: String, val approxBytes: Long, val note: String, val revision: String = "main")
 
     /** Curated small models — all fit comfortably on a phone's storage;
      *  recommended for local inference servers (Ollama/llama.cpp). */
@@ -93,10 +93,13 @@ class MainActivity : AppCompatActivity() {
     // with a ranged GET (206) on 2026-10-04; sizes are the exact
     // content-lengths from the HF API — not estimates.
     val RECOMMENDED_MODELS: List<RecModel> = listOf(
-        RecModel("qwen25-coder-05b", "Qwen2.5-Coder 0.5B", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 491_400_064L, "code-capable; fits most phones"),
+        RecModel("qwen25-coder-05b", "Qwen2.5-Coder 0.5B", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 491_400_064L, "Turbo coding; Apache 2.0", "ebb2015119c907b064c512bf053e945850b5875f"),
+        RecModel("qwen25-coder-15b", "Qwen2.5-Coder 1.5B", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", 1_117_320_768L, "Recommended CODE and ANALYSIS; Apache 2.0", "f86cb2c1fa58255f8052cc32aeede1b7482d4361"),
+        RecModel("qwen25-coder-3b", "Qwen2.5-Coder 3B", "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "qwen2.5-coder-3b-instruct-q4_k_m.gguf", 2_104_932_800L, "Optional deeper analysis; review Qwen Research license; slower", "f74adce6aa16316c625447af059dbebe4983757c"),
+        RecModel("qwen25-chat-05b", "Qwen2.5 0.5B Instruct", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-q4_k_m.gguf", 491_400_032L, "Fast CHAT; Apache 2.0", "9217f5db79a29953eb74d5343926648285ec7e67"),
         RecModel("tinyllama-11b", "TinyLlama 1.1B (chat)", "TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF", "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf", 668_788_096L, "validated in CI; the reference 1.1B"),
         RecModel("llama32-1b", "Llama 3.2 1B", "lmstudio-community/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", 807_690_688L, "Meta 3.2 small instruct"),
-        RecModel("qwen25-15b-instruct", "Qwen2.5 1.5B Instruct", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf", 1_117_320_736L, "strong general chat; Q4_K_M"),
+        RecModel("qwen25-15b-instruct", "Qwen2.5 1.5B Instruct", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf", 1_117_320_736L, "strong general chat; Q4_K_M", "91cad51170dc346986eccefdc2dd33a9da36ead9"),
         RecModel("gemma3-4b-it", "Gemma 3 4B IT", "ggml-org/gemma-3-4b-it-GGUF", "gemma-3-4b-it-Q4_K_M.gguf", 2_489_757_856L, "best quality here; official ggml-org build")
     )
 
@@ -313,88 +316,73 @@ class MainActivity : AppCompatActivity() {
         return p?.apiKey?.takeIf { it.isNotBlank() } ?: ""
     }
 
-    private fun hfUrl(repo: String, file: String): String =
-        "https://huggingface.co/$repo/resolve/main/$file"
+    private fun hfUrl(rec: RecModel): String =
+        "https://huggingface.co/${rec.repo}/resolve/${rec.revision}/${rec.file}"
 
-    /** Download a recommended model from HuggingFace (token-authenticated
-     *  when an huggingface provider is configured), then import it. */
+    /** Public model downloads only. Never forward a provider credential. */
     private fun startHfDownload(rec: RecModel) {
-        if (hfDownloadState != null) {
-            toast("Already downloading a model — wait for it to finish")
-            return
+        if (hfDownloadState != null || LocalGguf.isBusy() || importState != null || bundledState != null) {
+            toast("Model operation busy"); return
         }
-        if (!workGate.begin("hf-download", 0)) {
-            toast("Busy — wait for the current process, then retry")
-            return
+        if (modelStore.get(rec.id) != null) { toast("Already imported; assign it in Model Store"); return }
+        if (cacheDir.usableSpace < rec.approxBytes * 2 + 128L * 1024 * 1024) {
+            toast("Insufficient storage for temporary copy and imported model"); return
         }
-        hfDownloadState = "resolving"
-        hfDownloadPct = -1
+        if (!workGate.begin("hf-download", 0)) { toast("Busy — retry later"); return }
+        hfDownloadState = "resolving"; hfDownloadPct = -1; hfDownloadBytes = 0; hfDownloadTotal = rec.approxBytes
         Thread {
-            val tmp = try {
-                val url = hfUrl(rec.repo, rec.file)
-                val hdrs = mutableMapOf<String, String>()
-                val tok = hfToken()
-                if (tok.isNotBlank()) hdrs["Authorization"] = "Bearer $tok"
-                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            var tmp: File? = null
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                val f = File.createTempFile("hf_", ".gguf", cacheDir)
+                tmp = f
+                val c = (java.net.URL(hfUrl(rec)).openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 20_000
                     readTimeout = 60_000
                     instanceFollowRedirects = true
-                    hdrs.forEach { (k, v) -> setRequestProperty(k, v) }
+                    setRequestProperty("Accept-Encoding", "identity")
                 }
-                val code = conn.responseCode
-                if (code == 401 || code == 403) {
-                    throw java.io.IOException("HuggingFace refused (HTTP $code) — is your hf_ token valid and does it have access to ${rec.repo}?")
-                }
-                if (code !in 200..299) {
-                    val err = conn.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""
-                    throw java.io.IOException("HuggingFace HTTP $code — $err")
-                }
-                val len = conn.contentLength.toLong()
-                hfDownloadTotal = if (len > 0) len else rec.approxBytes
-                val f = File(cacheDir, "hf_" + rec.file)
-                conn.inputStream.use { input ->
+                conn = c
+                val code = c.responseCode
+                if (code == 401 || code == 403) error("Model requires access approval; open model page and import manually")
+                if (code != 200) error("Model download HTTP $code")
+                check(c.url.protocol == "https") { "Insecure model redirect rejected" }
+                val expected = c.contentLengthLong
+                val pinned = rec.revision != "main"
+                if (pinned && expected > 0 && expected != rec.approxBytes) error("Pinned model size mismatch")
+                hfDownloadTotal = if (expected > 0) expected else rec.approxBytes
+                val ceiling = if (pinned) rec.approxBytes else rec.approxBytes + 64L * 1024 * 1024
+                c.inputStream.use { input ->
                     f.outputStream().use { out ->
-                        val buf = ByteArray(1024 * 512)
+                        val buf = ByteArray(512 * 1024)
                         var got = 0L
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
-                            out.write(buf, 0, n)
                             got += n
+                            check(got <= ceiling) { "Download exceeds catalog size" }
+                            out.write(buf, 0, n)
                             hfDownloadBytes = got
-                            if (len > 0) hfDownloadPct = (got * 100 / len).toInt() else hfDownloadPct = -1
+                            hfDownloadPct = (got * 100 / hfDownloadTotal.coerceAtLeast(1)).toInt().coerceIn(0,99)
                         }
                     }
                 }
-                conn.disconnect()
-                f
-            } catch (e: Exception) {
-                hfDownloadState = null; hfDownloadPct = -1; workGate.end()
-                toast("HF download failed: " + e.message)
-                return@Thread
-            }
-            try {
-                val rec2 = modelStore.importModel(
-                    tmp,
-                    modelId = rec.id,
-                    filename = rec.file,
+                check(!pinned || f.length() == rec.approxBytes) { "Incomplete pinned model" }
+                check(expected <= 0 || f.length() == expected) { "Incomplete download" }
+                val rec2 = modelStore.importModel(f, modelId = rec.id, filename = rec.file,
                     onProgress = { phase, pct -> hfDownloadState = phase; hfDownloadPct = pct },
-                    onYield = { workGate.maybeThrottle() }
-                )
-                tmp.delete()
-                ui {
+                    onYield = { workGate.maybeThrottle() })
+                if (activeModelId == null) {
                     activeModelId = rec2.modelId
                     ModelStore.saveActiveModelId(File(filesDir, "models"), rec2.modelId)
                 }
-                toast("Downloaded + imported " + rec2.modelId + " — set as active")
+                toast("Imported ${rec2.modelId}; assign CHAT, CODE or ANALYSIS")
             } catch (e: Exception) {
-                tmp.delete()
-                toast("Import failed: " + e.message)
+                toast("Model download/import failed: " + (e.message ?: e.javaClass.simpleName))
             } finally {
-                hfDownloadState = null
-                hfDownloadPct = -1
-                workGate.end()
+                conn?.disconnect(); tmp?.delete()
+                hfDownloadState = null; hfDownloadPct = -1; workGate.end()
             }
         }.start()
     }
@@ -988,7 +976,7 @@ class MainActivity : AppCompatActivity() {
                 arr.put(JSONObject()
                     .put("id", r.id).put("name", r.name).put("repo", r.repo)
                     .put("file", r.file).put("approx_bytes", r.approxBytes)
-                    .put("note", r.note))
+                    .put("note", r.note).put("revision", r.revision).put("download_url", hfUrl(r)))
             }
             val hasTok = hfToken().isNotBlank()
             return JSONObject().put("models", arr).put("has_token", hasTok).toString()
@@ -996,6 +984,12 @@ class MainActivity : AppCompatActivity() {
 
         /** Download a recommended model from HuggingFace (authenticated
          *  when an huggingface provider with a token exists). */
+        @android.webkit.JavascriptInterface
+        fun openModelPage(recId: String) {
+            val rec = RECOMMENDED_MODELS.firstOrNull { it.id == recId } ?: return
+            ui { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://huggingface.co/" + rec.repo))) }.onFailure { toast("Browser unavailable") } }
+        }
+
         @android.webkit.JavascriptInterface
         fun hfDownload(recId: String) {
             val rec = RECOMMENDED_MODELS.firstOrNull { it.id == recId }
