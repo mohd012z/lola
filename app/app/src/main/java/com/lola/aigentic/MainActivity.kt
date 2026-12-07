@@ -624,11 +624,19 @@ class MainActivity : AppCompatActivity() {
             val bound = chatSessions.get(sid)?.providerId
                 ?.takeIf { it != null && it.isNotBlank() }
                 ?.takeIf { pid -> providerStore.get(pid) != null }
-            val provider = bound?.let { providerStore.get(it) } ?: providerStore.active
+            val offline = LocalGguf.offline(File(filesDir, "models"))
+            val provider = if (offline) null else bound?.let { providerStore.get(it) } ?: providerStore.active
             val history = chatSessions.load(sid).takeLast(31)
             chatSessions.append(sid, ChatMessage("user", msg))
             var reply: String
-            if (useAgent) {
+            if (offline || (!useAgent && provider == null && LocalGguf.selected(File(filesDir, "models")))) {
+                reply = try {
+                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template)
+                } catch (e: Exception) {
+                    chatError = "local GGUF: " + e.message
+                    "[LOCAL error] " + e.message
+                }
+            } else if (useAgent) {
                 chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
                     val res = chatAgent.run(msg, workContext(), provider)
@@ -646,7 +654,7 @@ class MainActivity : AppCompatActivity() {
                     reply = "[agent failed] " + e.message
                 }
             } else if (provider == null) {
-                reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no local GGUF inference engine (deferred). " +
+                reply = "[L0 · no model bound — honest fallback] No provider enabled and no active GGUF model selected. " +
                     "Add an OpenAI-compatible provider in the Plugins tab (L7-external) for model replies. " +
                     "Your message is stored in this session and used as context once a provider is enabled."
             } else {
@@ -1420,20 +1428,41 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
+        fun localOnly(): Boolean = LocalGguf.offline(File(filesDir, "models"))
+
+        @android.webkit.JavascriptInterface
+        fun setLocalOnly(enabled: Boolean): Boolean {
+            if (chatPending) return false
+            LocalGguf.setOffline(File(filesDir, "models"), enabled)
+            return true
+        }
+
+        @android.webkit.JavascriptInterface
+        fun testProvider(id: String) {
+            val p = providerStore.get(id) ?: return
+            Thread {
+                val detail = try { chatClient.diagnose(p) } catch (e: Exception) { e.message ?: "Connection failed" }
+                ui { toast(detail) }
+            }.start()
+        }
+
+        @android.webkit.JavascriptInterface
         fun saveProvider(json: String): Boolean {
             return try {
                 val j = JSONObject(json)
                 val existing = j.optString("id", "").let { if (it.isBlank()) null else providerStore.get(it) }
+                    ?: providerStore.list().firstOrNull { it.baseUrl.trimEnd('/') == j.optString("base_url").trimEnd('/') && it.model == j.optString("model") }
                 val p = Provider(
                     id = existing?.id ?: "p" + System.currentTimeMillis().toString(36),
                     name = j.optString("name", "provider"),
                     baseUrl = j.optString("base_url").trimEnd('/'),
                     apiKey = j.optString("api_key"),
                     model = j.optString("model"),
-                    enabled = j.optBoolean("enabled", false)
+                    enabled = j.optBoolean("enabled", false),
+                    format = j.optString("format", "openai")
                 )
                 providerStore.save(p)
-                if (p.enabled) disableOtherProviders(p.id)
+                if (p.enabled) { disableOtherProviders(p.id); LocalGguf.setOffline(File(filesDir, "models"), false) }
                 true
             } catch (e: Exception) {
                 toast("Provider rejected: " + e.message)
@@ -1449,6 +1478,7 @@ class MainActivity : AppCompatActivity() {
             val p = providerStore.get(id) ?: return false
             providerStore.save(p.copy(enabled = true))
             disableOtherProviders(id)
+            LocalGguf.setOffline(File(filesDir, "models"), false)
             return true
         }
 

@@ -141,13 +141,60 @@ open class ChatClient {
         else -> "/v1/chat/completions"
     }
 
+    private fun explain(code: Int, host: String, body: String): String = when {
+        code in 300..399 -> "HTTP $code: redirect blocked; verify endpoint"
+        code == 401 || code == 403 -> "HTTP $code: authorization denied; check token scope"
+        code == 404 && host.endsWith(".hf.space") -> "HTTP 404: private Space access or endpoint rejected; run Test connection"
+        code == 429 -> "HTTP 429: provider rate limit; retry later"
+        code == 503 -> "HTTP 503: provider sleeping or unavailable"
+        body.trimStart().startsWith("<") -> "HTTP $code: gateway returned HTML, not AI JSON"
+        else -> "HTTP $code: provider request rejected"
+    }
+
+    fun diagnose(p: Provider): String {
+        val base = p.baseUrl.trimEnd('/').removeSuffix("/v1")
+        val host = URL(base).host
+        val msa = mapOf("mohd012z-msa-hf-chat-turbo.hf.space" to "msa-hf-chat-turbo",
+                        "mohd012z-msa-hf-chat.hf.space" to "msa-hf-chat")
+        val repo = msa[host]
+        fun get(address: String): String {
+            val url = URL(address)
+            require(url.protocol == "https" || p.apiKey.isBlank()) { "Use HTTPS for credentials" }
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 10000
+                readTimeout = 15000
+                requestMethod = "GET"
+                if (p.apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer " + p.apiKey.trim())
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) throw ChatError(explain(code, url.host, ""))
+                return conn.inputStream.bufferedReader().use { it.readText().take(32768) }
+            } finally { conn.disconnect() }
+        }
+        if (repo != null) {
+            require(base == "https://$host") { "Use the exact MSA HTTPS Space URL" }
+            require(p.apiKey.isNotBlank()) { "Private Space requires an HF read token" }
+            try { get("https://huggingface.co/api/whoami-v2") } catch (e: Exception) { throw ChatError("HF identity check failed: " + e.message) }
+            try { get("https://huggingface.co/api/spaces/mohd012z/$repo") } catch (e: Exception) { throw ChatError("HF repository access failed: " + e.message) }
+            try { get("$base/health") } catch (e: Exception) { throw ChatError("Token and repository access OK; Space gateway failed: " + e.message) }
+        }
+        val models = get("$base/v1/models")
+        require(models.trimStart().startsWith("{")) { "Model endpoint did not return JSON" }
+        require(models.contains(p.model)) { "Configured model not found in model list" }
+        return "Connection OK: model listed; chat completion not tested"
+    }
+
     /** Blocking call. [baseUrl] must be the host root (e.g.
      *  https://api.openai.com) — the client appends /v1/chat/completions. */
     open fun complete(p: Provider, messages: List<ChatMessage>): String {
         val base = p.baseUrl.trimEnd('/')
-        val url = URL(base + endpointPath(p))
+        val path = endpointPath(p)
+        val url = URL(if (base.endsWith("/v1") && path.startsWith("/v1/")) base + path.removePrefix("/v1") else base + path)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 120_000
             setRequestProperty("Content-Type", "application/json")
@@ -181,8 +228,7 @@ open class ChatClient {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             resp = stream?.bufferedReader()?.use { it.readText() }
-            if (code !in 200..299)
-                throw ChatError("HTTP $code: " + (resp ?: "").take(300))
+            if (code !in 200..299) throw ChatError(explain(code, url.host, resp.orEmpty()))
         } catch (e: ChatError) {
             throw e
         } catch (e: Exception) {
@@ -191,7 +237,7 @@ open class ChatClient {
             conn.disconnect()
         }
         val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
-            ?: throw ChatError("no content in response: " + (resp ?: "").take(300))
+            ?: throw ChatError("Invalid provider response: expected JSON chat completion")
         return unescJson(m.groupValues[1])
     }
 }
