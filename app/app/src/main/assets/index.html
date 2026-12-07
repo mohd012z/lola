@@ -232,6 +232,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <button class="cbtn" id="sendBtn" title="Send" onclick="send()">➤</button>
     </div>
     <div id="statusLine"></div>
+    <button id="stopLocalBtn" class="btn danger tiny" style="display:none;margin:4px 12px" onclick="Lola.stopLocal()">■ STOP local inference</button>
   </div>
 </div>
 
@@ -310,7 +311,7 @@ body.in-work #workManagerOpen{display:inline-flex}
     </div>
     <div class="card">
       <h3>🤗 Recommended GGUF — download from HuggingFace</h3>
-      <div class="sub" id="hfHint">Curated small models (Q4_K_M) that fit on a phone. Connect a HuggingFace provider first (Plugins → 🤗 HuggingFace preset, paste your <code>hf_…</code> token) — downloads use that token, so gated repos work too. The imported model is set as <b>active</b>; run it with an Ollama/llama.cpp provider for real chat.</div>
+      <div class="sub" id="hfHint">Curated small models (Q4_K_M) that fit on a phone. Connect a HuggingFace provider first (Plugins → 🤗 HuggingFace preset, paste your <code>hf_…</code> token) — downloads use that token, so gated repos work too. The imported model is set as <b>active</b>; choose Offline GGUF under Plugins to run on this phone without a key.</div>
       <div class="row" style="justify-content:space-between">
         <span class="sub" id="hfStatus">idle</span>
         <button class="btn tiny ghost" onclick="refreshHf()">↻ Refresh</button>
@@ -328,6 +329,7 @@ body.in-work #workManagerOpen{display:inline-flex}
     <div class="card">
       <h3>OpenAI-compatible providers — incl. remote GGUF servers</h3>
       <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
+      <div class="row"><button class="btn primary" onclick="setOfflineMode(true)">📵 Offline GGUF</button><button class="btn ghost" onclick="setOfflineMode(false)">☁ Cloud / Auto</button><span id="offlineModeLabel" class="sub"></span></div>
       <div id="provList" style="margin-top:10px"></div>
       <div class="row" style="justify-content:space-between"><b>Add provider</b><button class="btn tiny ghost" onclick="toggleProvForm()">＋</button></div>
       <div class="sub" style="margin-top:6px">Quick presets (fill the form, then edit + save):</div>
@@ -335,9 +337,12 @@ body.in-work #workManagerOpen{display:inline-flex}
         <button class="btn tiny ghost" onclick="presetProv('ollama')">🦙 Ollama</button>
         <button class="btn tiny ghost" onclick="presetProv('llama')">⚡ llama.cpp server</button>
         <button class="btn tiny ghost" onclick="presetProv('github')">🐙 GitHub Copilot API</button>
-        <button class="btn tiny ghost" onclick="presetProv('huggingface')">🤗 HuggingFace (token)</button>
+        <button class="btn tiny ghost" onclick="presetProv('msaTurbo')">⚡ MSA Turbo (CPU)</button>
+        <button class="btn tiny ghost" onclick="presetProv('msaStandard')">🧠 MSA Standard (CPU)</button>
+        <button class="btn tiny ghost" onclick="presetProv('huggingface')">🤗 HuggingFace (metered API)</button>
         <button class="btn tiny ghost" onclick="presetProv('groq')">⚡ Groq (mt4_ai)</button>
       </div>
+      <div class="sub">MSA Turbo and Standard use private CPU Spaces, not the paid HF inference API. Cloud chat is optional; your offline settings are unchanged. Paste a read token scoped to the selected Space, never a write or billing token.</div>
       <div id="provForm" style="display:none">
         <input id="pvName" class="search" placeholder="name (e.g. my-llama-server)">
         <input id="pvBase" class="search" placeholder="base URL, e.g. http://192.168.1.50:8080/v1" style="margin-top:7px">
@@ -577,7 +582,11 @@ function tickImport(){
   }else{bar.style.display='none';line.textContent=''}
   const sl=$('statusLine');
   let t='';
-  if(j.chat_pending)t+='⏳ ';
+  if(j.chat_pending)t+='⏳ '+(j.local_busy?j.local_status:'Chat processing')+' · '+j.chat_elapsed+'s ';
+  if(j.local_busy&&!j.chat_pending)t+=j.local_status;
+  $('stopLocalBtn').style.display=j.local_busy?'inline-block':'none';
+  $('sendBtn').disabled=!!j.chat_pending;
+  $('typing').textContent=j.chat_pending?(j.pending_session!==j.active_session?'Another conversation: ':'')+(j.local_busy?j.local_status:'Processing request'):'LOLA is thinking…';
   if(j.chat_error)t+='⚠ '+j.chat_error;
   if(importBusy)t+=(t?' · ':'')+'import '+st;
   sl.textContent=t;
@@ -742,7 +751,7 @@ function attachFolder(f){
 function send(){
   const t=$('chatInput').value.trim();if(!t)return;
   try{
-    Lola.sendChat(t,agentMode);
+    if(!Lola.sendChat(t,agentMode))return;
     $('chatInput').value='';$('chatInput').style.height='auto';
     tickImport();
   }catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
@@ -855,7 +864,9 @@ function createWork(){
   Lola.createWork(name||'My work');refreshWorks();
 }
 /* ---------- providers ---------- */
+function setOfflineMode(on){if(!Lola.setLocalOnly(on)){alert('Chat busy; retry after completion.');return}refreshProviders()}
 function refreshProviders(){
+  try{$('offlineModeLabel').textContent=Lola.localOnly()?'OFFLINE ONLY':'CLOUD / AUTO'}catch(e){}
   let j;try{j=JSON.parse(Lola.providersJson())}catch(e){return}
   const root=$('provList');root.innerHTML='';
   if(!(j.providers||[]).length)root.innerHTML='<div class="sub">No providers configured.</div>';
@@ -865,6 +876,7 @@ function refreshProviders(){
       +'<div class="sub" style="margin-top:3px">model '+esc(p.model||'')+' · '+(p.format==='github'?'🐙 github':(p.format==='huggingface'?'🤗 huggingface':'openai'))+' · key '+(p.api_key||'none')+'</div>';
     const row=document.createElement('div');row.className='row';
     if(p.id!==j.active){const b=document.createElement('button');b.className='btn primary tiny';b.textContent='Enable';b.onclick=()=>{Lola.providerEnabled(p.id);refreshProviders()};row.appendChild(b)}
+    const test=document.createElement('button');test.className='btn ghost tiny';test.textContent='Test connection';test.onclick=()=>Lola.testProvider(p.id);row.appendChild(test);
     const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Delete';
     del.onclick=()=>{if(confirm('Delete provider '+(p.name||p.id)+'?')){Lola.removeProvider(p.id);refreshProviders()}};
     row.appendChild(del);d.appendChild(row);root.appendChild(d);
@@ -878,10 +890,13 @@ function presetProv(kind){
     ollama:{name:'ollama',base:'http://192.168.1.50:11434/v1',model:'llama3.2',fmt:'openai'},
     llama:{name:'llama-server',base:'http://192.168.1.50:8080/v1',model:'qwen2.5-coder',fmt:'openai'},
     github:{name:'github-copilot',base:'https://api.githubcopilot.com',model:'gpt-4o',fmt:'github'},
+    msaTurbo:{name:'MSA Turbo',base:'https://mohd012z-msa-hf-chat-turbo.hf.space',model:'msa-qwen-turbo-0.5b',fmt:'openai',msa:true},
+    msaStandard:{name:'MSA Standard',base:'https://mohd012z-msa-hf-chat.hf.space',model:'msa-qwen-1.5b',fmt:'openai',msa:true},
     huggingface:{name:'huggingface',base:'https://api-inference.huggingface.co',model:'meta-llama/Llama-3.1-8B-Instruct',fmt:'huggingface'},
     groq:{name:'mt4_ai (groq)',base:'https://api.groq.com/openai',model:'llama-3.3-70b-versatile',fmt:'openai'}
   }[kind];
   $('pvName').value=P.name;$('pvBase').value=P.base;$('pvModel').value=P.model;$('pvKey').value='';$('pvFormat').value=P.fmt;
+  if(P.msa){$('pvEnabled').checked=false; alert('Private CPU Space: paste a repository-scoped read token, then enable only if you want cloud chat. No paid inference router is used.');}
 }
 function saveProvider(){
   const name=$('pvName').value.trim()||'provider';
@@ -889,7 +904,9 @@ function saveProvider(){
   const key=$('pvKey').value;const en=$('pvEnabled').checked;
   const fmt=($('pvFormat').value||'openai').trim()||'openai';
   if(!base||!model){alert('Base URL and model are required.');return}
-  try{Lola.saveProvider(JSON.stringify({name,base_url:base,model,api_key:key,enabled:en,format:fmt}));refreshProviders()}
+  const msaHosts=['https://mohd012z-msa-hf-chat-turbo.hf.space','https://mohd012z-msa-hf-chat.hf.space'];
+  if(msaHosts.includes(base.replace(/\/+$/, '')) && (!key.trim() || fmt!=='openai')){alert('MSA private Spaces require an authorized HF read token and openai format.');return}
+  try{if(!Lola.saveProvider(JSON.stringify({name,base_url:base,model,api_key:key,enabled:en,format:fmt}))){alert('Provider not saved');return}refreshProviders()}
   catch(e){alert('save failed: '+e.message)}
   $('pvName').value='';$('pvBase').value='';$('pvModel').value='';$('pvKey').value='';$('pvFormat').value='openai';
   toggleProvForm();
@@ -1030,7 +1047,7 @@ function miniOpenFull(){toggleMini(false);seg('chat')}
 })();
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
-  try{Lola.sendChat(t,agentMode);$('miniInput').value='';tickImport()}
+  try{if(!Lola.sendChat(t,agentMode))return;$('miniInput').value='';tickImport()}
   catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
@@ -1056,12 +1073,14 @@ function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('status
 function assClear(){try{Lola.assistantClear()}catch(e){}assLast=-1;pollAssistant()}
 function assSend(){
   const t=$('assInput').value.trim();if(!t)return;
-  try{Lola.assistantChat(t);$('assInput').value='';pollAssistant()}
+  try{if(!Lola.assistantChat(t))return;$('assInput').value='';pollAssistant()}
   catch(e){alert('assistant: '+e.message)}
 }
 function pollAssistant(){
   let st;try{st=JSON.parse(Lola.assistantState())}catch(e){return}
   const msgs=st.messages||[];
+  $('assInput').disabled=!!st.pending;
+  $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Assistant is thinking…'):'Ask the assistant…';
   if(msgs.length===assLast)return;
   assLast=msgs.length;
   const root=$('assMsgs');root.innerHTML='';
