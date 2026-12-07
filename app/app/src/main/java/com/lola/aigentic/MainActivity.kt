@@ -81,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var importState: String? = null   // null=done, else phase text
     @Volatile private var importPct = -1
     @Volatile private var chatPending = false
+    @Volatile private var pendingSession: String? = null
 
     // -- HuggingFace recommended GGUF catalog + download ----------------------
     data class RecModel(val id: String, val name: String, val repo: String,
@@ -612,23 +613,34 @@ class MainActivity : AppCompatActivity() {
         return "work \"${w["name"]}\" with files: ${files.ifEmpty { "(none)" }}"
     }
 
-    private fun runChat(text: String, useAgent: Boolean) {
-        if (chatPending) return
+    @Synchronized
+    private fun runChat(text: String, useAgent: Boolean): Boolean {
+        if (chatPending) { toast("A chat is already running; stop local inference or wait for completion"); return false }
         val msg = text.trim()
-        if (msg.isEmpty()) return
+        if (msg.isEmpty()) return false
         val sid = ensureSession()
         chatPending = true
+        pendingSession = sid
         chatError = null
         lastChat = System.currentTimeMillis()
         Thread {
+          try {
             val bound = chatSessions.get(sid)?.providerId
                 ?.takeIf { it != null && it.isNotBlank() }
                 ?.takeIf { pid -> providerStore.get(pid) != null }
-            val provider = bound?.let { providerStore.get(it) } ?: providerStore.active
+            val offline = LocalGguf.offline(File(filesDir, "models"))
+            val provider = if (offline) null else bound?.let { providerStore.get(it) } ?: providerStore.active
             val history = chatSessions.load(sid).takeLast(31)
             chatSessions.append(sid, ChatMessage("user", msg))
             var reply: String
-            if (useAgent) {
+            if (offline || (!useAgent && provider == null && LocalGguf.selected(File(filesDir, "models")))) {
+                reply = try {
+                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template)
+                } catch (e: Exception) {
+                    chatError = "local GGUF: " + e.message
+                    "[LOCAL error] " + e.message
+                }
+            } else if (useAgent) {
                 chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
                     val res = chatAgent.run(msg, workContext(), provider)
@@ -646,7 +658,7 @@ class MainActivity : AppCompatActivity() {
                     reply = "[agent failed] " + e.message
                 }
             } else if (provider == null) {
-                reply = "[L0 · no model bound — honest fallback] No provider enabled and this runtime has no local GGUF inference engine (deferred). " +
+                reply = "[L0 · no model bound — honest fallback] No provider enabled and no active GGUF model selected. " +
                     "Add an OpenAI-compatible provider in the Plugins tab (L7-external) for model replies. " +
                     "Your message is stored in this session and used as context once a provider is enabled."
             } else {
@@ -663,8 +675,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             chatSessions.append(sid, ChatMessage("assistant", reply))
+          } catch (e: Exception) {
+            chatError = "chat failed: " + (e.message ?: e.javaClass.simpleName)
+          } catch (e: LinkageError) {
+            chatError = "native linkage failed: " + e.javaClass.simpleName
+          } finally {
+            pendingSession = null
             chatPending = false
+          }
         }.start()
+        return true
     }
 
     /** Deterministic local tool observations for the agent (evidence-labeled). */
@@ -977,6 +997,10 @@ class MainActivity : AppCompatActivity() {
                 .put("import_state", importState ?: "idle")
                 .put("import_pct", importPct)
                 .put("chat_pending", chatPending)
+                .put("pending_session", pendingSession ?: JSONObject.NULL)
+                .put("local_status", LocalGguf.status())
+                .put("local_busy", LocalGguf.isBusy())
+                .put("chat_elapsed", if (chatPending) ((System.currentTimeMillis()-lastChat)/1000).coerceAtLeast(0) else 0)
                 .put("chat_error", chatError ?: JSONObject.NULL)
                 .toString()
         }
@@ -1039,42 +1063,49 @@ class MainActivity : AppCompatActivity() {
             return JSONObject()
                 .put("messages", arr)
                 .put("pending", assistantPending)
+                .put("local_status", LocalGguf.status())
+                .put("local_busy", LocalGguf.isBusy())
                 .put("error", assistantError ?: JSONObject.NULL)
                 .put("provider", prov ?: JSONObject.NULL)
                 .toString()
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantChat(text: String) {
+        @Synchronized
+        fun assistantChat(text: String): Boolean {
             val msg = text.trim()
-            if (msg.isEmpty() || assistantPending) return
+            if (msg.isEmpty() || assistantPending) return false
             val sid = assistantEnsure()
-            val provider = assistantProviders.list().firstOrNull { it.enabled }
+            val root = File(filesDir, "models")
+            val offline = LocalGguf.offline(root)
+            val provider = if (offline) null else assistantSessions.get(sid)?.providerId
+                ?.let { assistantProviders.get(it) } ?: assistantProviders.active
             assistantPending = true
             assistantError = null
-            assistantSessions.append(sid, ChatMessage("user", msg))
             Thread {
-                var reply: String
-                if (provider == null) {
-                    reply = "[L0 · no model bound] This assistant has no enabled provider. " +
-                        "Open Plugins and enable one (Ollama / llama.cpp / GitHub Copilot API); " +
-                        "this panel will use it for real AI replies."
-                } else {
-                    try {
-                        val history = assistantSessions.load(sid).takeLast(31)
-                        val messages = buildList {
+                try {
+                    val history = assistantSessions.load(sid).takeLast(31)
+                    assistantSessions.append(sid, ChatMessage("user", msg))
+                    val reply = if (offline || (provider == null && LocalGguf.selected(root))) {
+                        LocalGguf.answer(root, msg, history, prefs.template)
+                    } else if (provider != null) {
+                        chatClient.complete(provider, buildList {
                             add(ChatMessage("system", prefs.template))
                             addAll(history)
-                        }
-                        reply = chatClient.complete(provider, messages)
-                    } catch (e: Exception) {
-                        assistantError = "provider error: " + e.message
-                        reply = "[L7 attempt failed] " + e.message
-                    }
+                            add(ChatMessage("user", msg))
+                        })
+                    } else "[L0] Select an active GGUF or enable a cloud provider."
+                    assistantSessions.append(sid, ChatMessage("assistant", reply))
+                } catch (e: Exception) {
+                    assistantError = e.message ?: e.javaClass.simpleName
+                    runCatching { assistantSessions.append(sid, ChatMessage("assistant", "[AI error] " + assistantError)) }
+                } catch (e: LinkageError) {
+                    assistantError = "Native linkage failed: " + e.javaClass.simpleName
+                } finally {
+                    assistantPending = false
                 }
-                assistantSessions.append(sid, ChatMessage("assistant", reply))
-                assistantPending = false
             }.start()
+            return true
         }
 
         @android.webkit.JavascriptInterface
@@ -1091,6 +1122,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun assistantClear() {
+            if (assistantPending) { toast("Assistant is busy; stop local inference first"); return }
             assistantSession?.let { assistantSessions.delete(it) }
             assistantSession = null
             assistantPending = false
@@ -1209,7 +1241,10 @@ class MainActivity : AppCompatActivity() {
         // -- chat (multi-session) --------------------------------------------------
 
         @android.webkit.JavascriptInterface
-        fun sendChat(text: String, useAgent: Boolean) { runChat(text, useAgent) }
+        fun sendChat(text: String, useAgent: Boolean): Boolean = runChat(text, useAgent)
+
+        @android.webkit.JavascriptInterface
+        fun stopLocal(): Boolean = LocalGguf.stop()
 
         @android.webkit.JavascriptInterface
         fun newChat(title: String): String {
@@ -1420,20 +1455,41 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
+        fun localOnly(): Boolean = LocalGguf.offline(File(filesDir, "models"))
+
+        @android.webkit.JavascriptInterface
+        fun setLocalOnly(enabled: Boolean): Boolean {
+            if (chatPending) return false
+            LocalGguf.setOffline(File(filesDir, "models"), enabled)
+            return true
+        }
+
+        @android.webkit.JavascriptInterface
+        fun testProvider(id: String) {
+            val p = providerStore.get(id) ?: return
+            Thread {
+                val detail = try { chatClient.diagnose(p) } catch (e: Exception) { e.message ?: "Connection failed" }
+                ui { toast(detail) }
+            }.start()
+        }
+
+        @android.webkit.JavascriptInterface
         fun saveProvider(json: String): Boolean {
             return try {
                 val j = JSONObject(json)
                 val existing = j.optString("id", "").let { if (it.isBlank()) null else providerStore.get(it) }
+                    ?: providerStore.list().firstOrNull { it.baseUrl.trimEnd('/') == j.optString("base_url").trimEnd('/') && it.model == j.optString("model") }
                 val p = Provider(
                     id = existing?.id ?: "p" + System.currentTimeMillis().toString(36),
                     name = j.optString("name", "provider"),
                     baseUrl = j.optString("base_url").trimEnd('/'),
                     apiKey = j.optString("api_key"),
                     model = j.optString("model"),
-                    enabled = j.optBoolean("enabled", false)
+                    enabled = j.optBoolean("enabled", false),
+                    format = j.optString("format", "openai")
                 )
                 providerStore.save(p)
-                if (p.enabled) disableOtherProviders(p.id)
+                if (p.enabled) { disableOtherProviders(p.id); LocalGguf.setOffline(File(filesDir, "models"), false) }
                 true
             } catch (e: Exception) {
                 toast("Provider rejected: " + e.message)
@@ -1449,6 +1505,7 @@ class MainActivity : AppCompatActivity() {
             val p = providerStore.get(id) ?: return false
             providerStore.save(p.copy(enabled = true))
             disableOtherProviders(id)
+            LocalGguf.setOffline(File(filesDir, "models"), false)
             return true
         }
 
