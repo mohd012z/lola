@@ -126,9 +126,11 @@ fun LolaLiveChatScreen(
     LaunchedEffect(loading) {
         if (!loading) return@LaunchedEffect
         livePreview = com.msa.lola.engine.LocalGenerationPreview()
+        elapsedSeconds = 0L
         val started = android.os.SystemClock.elapsedRealtime()
         while (true) {
-            livePreview = bridge.localPreview()
+            val nextPreview = bridge.localPreview()
+            if (nextPreview.stage > 0) livePreview = nextPreview
             elapsedSeconds = (android.os.SystemClock.elapsedRealtime() - started) / 1000
             kotlinx.coroutines.delay(150)
         }

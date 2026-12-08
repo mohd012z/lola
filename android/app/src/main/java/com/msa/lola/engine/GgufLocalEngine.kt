@@ -12,7 +12,8 @@ class GgufLocalEngine(
     override val id = "local-gguf"
     override val isLocal = true
 
-    private val generationGate = Mutex()
+    // JNI has a single process-wide model; share admission across Activity recreation.
+    private companion object { val generationGate = Mutex() }
     fun preview(): LocalGenerationPreview = native.preview()
     private var modelPath: String? = null
     private var ready = false
@@ -21,9 +22,9 @@ class GgufLocalEngine(
     override suspend fun loadModel(path: String): ProviderHealth =
         loadModel(path, runtimeConfig)
 
-    suspend fun loadModel(path: String, config: GgufRuntimeConfig): ProviderHealth {
+    suspend fun loadModel(path: String, config: GgufRuntimeConfig): ProviderHealth = generationGate.withLock {
         if (!path.endsWith(".gguf", ignoreCase = true)) {
-            return ProviderHealth(false, "Model must be a .gguf file")
+            return@withLock ProviderHealth(false, "Model must be a .gguf file")
         }
         native.unload()
         ready = native.loadModel(path, config)
@@ -35,7 +36,7 @@ class GgufLocalEngine(
         } else config
         modelPath = if (ready) path else null
         if (ready) runtimeConfig = effective
-        return ProviderHealth(
+        ProviderHealth(
             ready,
             if (ready) "GGUF model loaded" else native.lastError()
         )
@@ -56,7 +57,7 @@ class GgufLocalEngine(
         return health()
     }
 
-    override suspend fun unload() {
+    override suspend fun unload() = generationGate.withLock {
         native.unload()
         modelPath = null
         ready = false
@@ -77,6 +78,7 @@ class GgufLocalEngine(
         return generationGate.withLock {
             withContext(Dispatchers.Default) {
                 if (cancellation.cancelled) throw Cancelled("generation cancelled")
+                check(ready && modelPath != null) { "GGUF model is not ready" }
                 val budget = runtimeConfig.maxNewTokens
                 native.beginGeneration(120_000)
                 // Keep late callbacks from cancelling a later request.
