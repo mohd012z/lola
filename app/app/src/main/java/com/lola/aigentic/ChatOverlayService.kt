@@ -63,7 +63,8 @@ class ChatOverlayService : Service() {
     @Volatile private var pollJob: Thread? = null
     @Volatile var panelShown = false
         private set
-    private var lastRendered = -1
+    private var lastRendered = -1L
+    private var lastRenderedSession:String?=null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -143,7 +144,9 @@ class ChatOverlayService : Service() {
             onReply = {},
             localOnly = { LocalGguf.offline(File2(ctx, "models")) },
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },
-            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) }
+            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) },
+            brain=BrainMemory.forRoot(ctx.filesDir),
+            crossOnlineRecall={ctx.getSharedPreferences("lola",Context.MODE_PRIVATE).getBoolean("brain_online_cross",false)}
         )
         // attach the main app's active session if the activity is alive
         MainActivity.state()?.let { sid -> runner?.activeSession = sid }
@@ -296,11 +299,12 @@ class ChatOverlayService : Service() {
                     val r = runner
                     val sid = r?.activeSession
                     if (r != null && sid != null) {
-                        val log = r.sessions.load(sid)
-                        if (log.size != lastRendered) {
-                            lastRendered = log.size
+                        val page = r.sessions.page(sid,limit=14)
+                        if (page.total != lastRendered || sid!=lastRenderedSession) {
+                            lastRendered = page.total
+                            lastRenderedSession=sid
                             val sb = StringBuilder()
-                            log.takeLast(14).forEach { m ->
+                            page.entries.map { it.message }.forEach { m ->
                                 val who = when (m.role) {
                                     "user" -> "You"
                                     "assistant" -> "LOLA"

@@ -12,12 +12,14 @@ class BrainMemory(private val archives:List<Archive>) {
     }
     companion object {
         private val words=Regex("[A-Za-z_][A-Za-z_0-9]{1,}")
-        private val stop=setOf("the","and","for","this","that","with","from","please","what","where","when","how","why","can","you","your","our","aku","kau","ko","dia","yang","dan","dalam","untuk","boleh","buat","nak","saya","tolong","semak","ingat","recall","reuse","previous","history","memory","continue","sambung","balik","semula","last","lama","chat","code","coding","generated","generate","fix","repair","improve","brain","agent","offline","online","all","source")
+        private val stop=setOf("the","and","for","this","that","with","from","please","what","where","when","how","why","can","you","your","our","aku","kau","ko","dia","yang","dan","dalam","untuk","boleh","buat","nak","saya","tolong","semak","ingat","recall","reuse","previous","history","memory","continue","sambung","balik","semula","last","lama","chat","code","coding","generated","generate","fix","repair","improve","brain","agent","offline","online","all","source","hi","hello","hey","hai","thanks","terima","kasih","ok","okay")
         private val refPattern=Regex("(chat|assistant)/([A-Za-z0-9_-]{1,64})@([0-9]+)#([0-9]+)")
         private val failure=listOf("[LOCAL","[L0","[L7","[AI error]","[agent failed]","[MEMORY]")
         private val credentials=Regex("""(?i)(?:\b(?:gsk_|hf_|sk-|ghp_|github_pat_|AIza)[A-Za-z0-9_-]{12,}|\b(?:api[_ -]?key|password|secret|access[_ -]?token)\s*[:=]\s*["']?[^\s"']{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)""")
         fun forRoot(root:File)=BrainMemory(listOf(Archive("chat",ChatSessions(File(root,"chat"))),Archive("assistant",ChatSessions(File(root,"assistant")))))
         fun terms(text:String):Set<String> = words.findAll(text.lowercase(Locale.ROOT)).map { it.value }.filter { it !in stop }.toSet()
+        private val reuse=Regex("""\b(recall|reuse|remember|ingat|sambung|guna semula|guna balik|previous|continue)\b""",RegexOption.IGNORE_CASE)
+        fun reuseIntent(text:String):Boolean=reuse.containsMatchIn(text)
         fun isCommand(text:String):Boolean = text.trim().let { it=="/memory"||it.startsWith("/memory ")||it=="/recall"||it.startsWith("/recall ") }
         fun usable(m:ChatMessage):Boolean = (m.role=="user"||m.role=="assistant") && !isCommand(m.content) && !(m.role=="assistant"&&failure.any{m.content.startsWith(it)})
         fun safeForOnline(m:ChatMessage):Boolean = usable(m)&&!credentials.containsMatchIn(m.content)
@@ -34,7 +36,7 @@ class BrainMemory(private val archives:List<Archive>) {
                 var seen=0
                 while(pos>=0&&seen++<64) {
                     val begin=(pos-width/3).coerceIn(0,(text.length-width).coerceAtLeast(0))
-                    val part=lower.substring(begin,minOf(lower.length,begin+width))
+                    val part=lower.substring(begin.coerceAtMost(lower.length),minOf(lower.length,begin+width))
                     val score=q.count { part.contains(it) }
                     if(score>bestScore){best=begin;bestScore=score}
                     pos=lower.indexOf(term,pos+term.length)

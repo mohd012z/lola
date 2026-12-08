@@ -23,8 +23,11 @@ class ChatRunner(
     val onReply: (String) -> Unit = {},
     val localOnly: () -> Boolean = { false },
     val localSelected: () -> Boolean = { false },
-    val localAnswer: ((String, List<ChatMessage>, String) -> String)? = null
+    val localAnswer: ((String, List<ChatMessage>, String) -> String)? = null,
+    val brain:BrainMemory?=null,
+    val crossOnlineRecall:()->Boolean={false}
 ) {
+    private val archiveBrain=brain?:BrainMemory(listOf(BrainMemory.Archive("chat",sessions)))
     class ChatError(msg: String) : Exception(msg)
 
     @Volatile var activeSession: String? = null
@@ -55,25 +58,33 @@ class ChatRunner(
         try {
             val offline = localOnly()
             val provider = if (offline) null else resolveProvider()
-            val history = sessions.load(sid).takeLast(31)
-            sessions.append(sid, ChatMessage("user", msg))
+            val history = sessions.recent(sid)
             var reply: String
             val localRoute = offline || (provider == null && localSelected())
-            if (localRoute && (!useAgent || FastContext.direct(msg))) {
+            val command=archiveBrain.command(msg,"chat",sid)
+            val memory=if(command==null&&(localRoute||provider!=null))runCatching {
+                archiveBrain.context(msg,"chat",sid,online=!localRoute,crossOnline=crossOnlineRecall())
+            }.onFailure { lastError="Memory lookup: "+it.message }.getOrDefault("") else ""
+            val augmented=if(memory.isBlank())history else history+ChatMessage("memory",memory)
+            val direct=FastContext.direct(msg)||(memory.isNotBlank()&&BrainMemory.reuseIntent(msg))
+            sessions.append(sid, ChatMessage("user", msg))
+            if(command!=null) {
+                reply=command
+            } else if (localRoute && (!useAgent || direct)) {
                 reply = try {
-                    localAnswer?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")
+                    localAnswer?.invoke(msg, augmented, template()) ?: error("Local GGUF engine unavailable")
                 } catch (e: Exception) {
                     lastError = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
                 }
-            } else if (useAgent && !FastContext.direct(msg)) {
+            } else if (useAgent && !direct) {
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
                     val localModel: ((String) -> String)? = if (localRoute) { prompt ->
                         localAnswer?.invoke(prompt, emptyList(), template()) ?: error("Local GGUF engine unavailable")
                     } else null
-                    val res = agentFactory().run(msg, workContext(), provider, localModel)
+                    val res = agentFactory().runWithMemory(msg, workContext(), provider, memory, localModel)
                     res.plan.forEach { s ->
                         sessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }
@@ -97,6 +108,7 @@ class ChatRunner(
                 val messages = buildList {
                     add(ChatMessage("system", template()))
                     addAll(ConversationContext.history(history))
+                    if(memory.isNotBlank())add(ChatMessage("user",memory))
                     add(ChatMessage("user", msg))
                 }
                 try {

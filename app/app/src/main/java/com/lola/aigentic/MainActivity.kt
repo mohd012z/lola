@@ -60,6 +60,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var providerStore: ProviderStore
     private lateinit var worksStore: WorksStore
     private lateinit var chatSessions: ChatSessions
+    private val archiveBrain by lazy { BrainMemory.forRoot(filesDir) }
+    private fun shareOnlineRecall():Boolean = getSharedPreferences("lola",Context.MODE_PRIVATE).getBoolean("brain_online_cross",false)
     private val chatClient = ChatClient()
     private val chatAgent: ChatAgent by lazy {
         val tools: AgentTools = agentTools()
@@ -635,12 +637,21 @@ class MainActivity : AppCompatActivity() {
                 ?.takeIf { pid -> providerStore.get(pid) != null }
             val offline = LocalGguf.offline(File(filesDir, "models"))
             val provider = if (offline) null else bound?.let { providerStore.get(it) } ?: providerStore.active
-            val history = chatSessions.load(sid).takeLast(31)
-            chatSessions.append(sid, ChatMessage("user", msg))
+            val history = chatSessions.recent(sid)
             var reply: String
             val root = File(filesDir, "models")
             val localRoute = offline || (provider == null && LocalGguf.selected(root))
-            if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
+            chatPhase = "Retrieving chat brain"
+            val command = archiveBrain.command(msg,"chat",sid)
+            val memory = if(command==null && (localRoute||provider!=null)) runCatching {
+                archiveBrain.context(msg,"chat",sid,online=!localRoute,crossOnline=shareOnlineRecall())
+            }.onFailure { chatError="Memory lookup: "+it.message }.getOrDefault("") else ""
+            val memoryHistory=if(memory.isBlank())emptyList() else listOf(ChatMessage("memory",memory))
+            val augmentedHistory=history+memoryHistory
+            chatSessions.append(sid, ChatMessage("user", msg))
+            if(command!=null) {
+                reply=command
+            } else if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
                 reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
             } else if (useAgent && localRoute && requestWork != null && (FastContext.wantsEvidence(msg) || PatchPreview.requested(msg)) && !LocalWebsiteProject.matches(msg)) {
                 chatPhase = "Searching selected workspace"
@@ -675,7 +686,7 @@ class MainActivity : AppCompatActivity() {
                                 ?: error("Patch preview requires an unambiguous imported file, not a folder reference")
                             val file = File(source.path)
                             val snapshot = PatchPreview.snapshot(hit.path,file)
-                            val raw = LocalGguf.answer(root, PatchPreview.prompt(msg,hit), emptyList(), prefs.template, "main:" + sid,
+                            val raw = LocalGguf.answer(root, PatchPreview.prompt(msg,hit), memoryHistory, prefs.template, "main:" + sid,
                                 maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE")
                             chatPhase = "Verifying patch anchor"
                             require(PatchPreview.snapshot(hit.path,file).sha256 == snapshot.sha256) { "Source changed during generation; retry" }
@@ -688,7 +699,7 @@ class MainActivity : AppCompatActivity() {
                                 diff + "\n\nPatched copy saved in Work → " + wid + " / " + created.filename + ". Read-back verified; syntax and functional tests NOT RUN."
                             } else diff
                         } else {
-                            LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
+                            LocalGguf.answer(root, FastContext.prompt(msg,found), memoryHistory, prefs.template, "main:" + sid,
                                 maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
                         }
                     }
@@ -696,9 +707,9 @@ class MainActivity : AppCompatActivity() {
                     chatError = "workspace inference: " + e.message
                     "[LOCAL error] " + e.message
                 }
-            } else if (localRoute && (!useAgent || (FastContext.direct(msg) && !LocalWebsiteProject.matches(msg)))) {
+            } else if (localRoute && (!useAgent || ((FastContext.direct(msg) || (requestWork==null && memory.isNotBlank() && BrainMemory.reuseIntent(msg))) && !LocalWebsiteProject.matches(msg)))) {
                 reply = try {
-                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid)
+                    LocalGguf.answer(File(filesDir, "models"), msg, augmentedHistory, prefs.template, "main:" + sid)
                 } catch (e: Exception) {
                     chatError = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
@@ -707,7 +718,7 @@ class MainActivity : AppCompatActivity() {
                 chatSessions.append(sid, ChatMessage("agent", "Generating a new website using local GGUF"))
                 reply = try {
                     val html = LocalWebsiteProject.generate(msg) { prompt ->
-                        LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
+                        LocalGguf.answer(root, prompt, memoryHistory, prefs.template, "main:" + sid,
                             maxTokensOverride = 1024, timeoutSeconds = 300, roleOverride = "CODE")
                     }
                     val (wid, file) = worksStore.createGeneratedWebsite(html)
@@ -719,7 +730,7 @@ class MainActivity : AppCompatActivity() {
                     chatError = "local website: " + e.message
                     "[LOCAL project error] " + e.message
                 }
-            } else if (useAgent && !FastContext.direct(msg)) {
+            } else if (useAgent && !FastContext.direct(msg) && !(requestWork==null && memory.isNotBlank() && BrainMemory.reuseIntent(msg))) {
                 chatPhase = "Planning and checking tools"
                 chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
@@ -727,7 +738,7 @@ class MainActivity : AppCompatActivity() {
                         LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
                             maxTokensOverride = 384, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
                     } else null
-                    val res = ChatAgent(chatClient, agentTools(requestWork)).run(msg, workContext(requestWork), provider, localModel)
+                    val res = ChatAgent(chatClient, agentTools(requestWork)).runWithMemory(msg, workContext(requestWork), provider, memory, localModel)
                     res.plan.forEach { s ->
                         chatSessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }
@@ -749,6 +760,7 @@ class MainActivity : AppCompatActivity() {
                 val messages = buildList {
                     add(ChatMessage("system", prefs.template))
                     addAll(ConversationContext.history(history))
+                    if(memory.isNotBlank())add(ChatMessage("user",memory))
                     add(ChatMessage("user", msg))
                 }
                 try {
@@ -1163,7 +1175,7 @@ class MainActivity : AppCompatActivity() {
         // -- AI assistant panel (separate session + provider binding) ------------
         private val assistantSessions = ChatSessions(File(filesDir, "assistant"))
         private val assistantProviders = ProviderStore(File(filesDir, "providers"))
-        @Volatile private var assistantSession: String? = null
+        @Volatile private var assistantSession: String? = assistantSessions.list().firstOrNull()?.id
         @Volatile private var assistantPending = false
         @Volatile private var assistantError: String? = null
 
@@ -1207,14 +1219,21 @@ class MainActivity : AppCompatActivity() {
             assistantError = null
             Thread {
                 try {
-                    val history = assistantSessions.load(sid).takeLast(31)
+                    val history = assistantSessions.recent(sid)
+                    val localRoute=offline||(provider==null&&LocalGguf.selected(root))
+                    val command=archiveBrain.command(msg,"assistant",sid)
+                    val memory=if(command==null&&(localRoute||provider!=null))runCatching {
+                        archiveBrain.context(msg,"assistant",sid,online=!localRoute,crossOnline=shareOnlineRecall())
+                    }.onFailure { assistantError="Memory lookup: "+it.message }.getOrDefault("") else ""
+                    val augmented=if(memory.isBlank())history else history+ChatMessage("memory",memory)
                     assistantSessions.append(sid, ChatMessage("user", msg))
-                    val reply = if (offline || (provider == null && LocalGguf.selected(root))) {
-                        LocalGguf.answer(root, msg, history, prefs.template, "assistant:" + sid)
+                    val reply = if(command!=null)command else if (localRoute) {
+                        LocalGguf.answer(root, msg, augmented, prefs.template, "assistant:" + sid)
                     } else if (provider != null) {
                         chatClient.complete(provider, buildList {
                             add(ChatMessage("system", prefs.template))
                             addAll(ConversationContext.history(history))
+                            if(memory.isNotBlank())add(ChatMessage("user",memory))
                             add(ChatMessage("user", msg))
                         })
                     } else "[L0] Select an active GGUF or enable a cloud provider."
@@ -1365,6 +1384,14 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun sendChat(text: String, useAgent: Boolean): Boolean = runChat(text, useAgent)
+
+        @android.webkit.JavascriptInterface
+        fun brainOnlineShared():Boolean=shareOnlineRecall()
+
+        @android.webkit.JavascriptInterface
+        fun setBrainOnlineShared(enabled:Boolean) {
+            getSharedPreferences("lola",Context.MODE_PRIVATE).edit().putBoolean("brain_online_cross",enabled).apply()
+        }
 
         @android.webkit.JavascriptInterface
         fun stopLocal(): Boolean = LocalGguf.stop()
