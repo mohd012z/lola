@@ -127,6 +127,64 @@ class BrainMemoryTest {
             assertFalse(File(root,id).exists())
         }finally{root.deleteRecursively()}
     }
+    @Test fun onlineRunnerReallyReceivesOldScopedMemoryAndCommandsDoNotCallProvider() {
+        val root=Files.createTempDirectory("lola-online-recall").toFile()
+        try {
+            val sessions=ChatSessions(File(root,"chat"))
+            val old=sessions.create("Old","alpha")
+            val current=sessions.create("Current","alpha")
+            val other=sessions.create("Other","beta")
+            sessions.append(old,ChatMessage("assistant","fun invoiceTotal() = CROSS_SESSION_CODE"))
+            sessions.append(other,ChatMessage("assistant","invoiceTotal OTHER_WORK_SECRET"))
+            sessions.append(current,ChatMessage("assistant","invoiceTotal OLD_SAME_SESSION"))
+            repeat(100){sessions.append(current,ChatMessage("user","unrelated message "+it))}
+            val providers=ProviderStore(File(root,"providers"))
+            providers.save(Provider("stub","stub","https://example.invalid","","test",true))
+            var calls=0
+            var received=""
+            var cross=false
+            val client=object:ChatClient(){
+                override fun complete(p:Provider,messages:List<ChatMessage>):String {
+                    calls++;received=messages.joinToString("\n"){it.content};return "answer"
+                }
+            }
+            val runner=ChatRunner(providers,sessions,client,{error("planner not required")},{"system"},{"work"},{""},brain=BrainMemory.forRoot(root),crossOnlineRecall={cross})
+            runner.activeSession=current
+            runner.run("reuse invoiceTotal",false)
+            assertTrue(received.contains("OLD_SAME_SESSION"))
+            assertFalse(received.contains("CROSS_SESSION_CODE"))
+            cross=true
+            runner.run("reuse invoiceTotal",false)
+            assertTrue(received.contains("CROSS_SESSION_CODE"))
+            assertFalse(received.contains("OTHER_WORK_SECRET"))
+            val before=calls
+            runner.run("/memory all invoiceTotal",true)
+            assertEquals(before,calls)
+            assertTrue(sessions.load(current).last().content.contains("OTHER_WORK_SECRET"))
+        }finally{root.deleteRecursively()}
+    }
+    @Test fun historicalFailuresAreLabeledAndExcludedFromOnlineContext() {
+        val root=Files.createTempDirectory("lola-brain-lessons").toFile()
+        try {
+            val s=ChatSessions(File(root,"chat"))
+            val id=s.create("History",null)
+            s.append(id,ChatMessage("user","Must preserve invoiceTotal API"))
+            s.append(id,ChatMessage("assistant","[LOCAL error] invoiceTotal timeout"))
+            s.append(id,ChatMessage("tool","E1 observed: invoiceTotal source exists"))
+            s.append(id,ChatMessage("assistant","fun invoiceTotal() = 7"))
+            val brain=BrainMemory.forRoot(root)
+            val local=brain.context("invoiceTotal","chat",id,false)
+            assertTrue(local.contains("prior failure; not success"))
+            assertTrue(local.contains("historical tool observation"))
+            val online=brain.context("invoiceTotal","chat",id,true)
+            assertFalse(online.contains("timeout"))
+            assertFalse(online.contains("E1 observed:"))
+            val digest=brain.command("/memory summary","chat",id)!!
+            assertTrue(digest.contains("User requirements"))
+            assertTrue(digest.contains("Prior failures"))
+            assertTrue(digest.contains("invoiceTotal"))
+        }finally{root.deleteRecursively()}
+    }
     @Test fun localPromptIncludesSourceLabeledMemoryAndCurrentRequest() {
         val history=listOf(ChatMessage("memory","[chat/old@1#3 assistant] calculateInvoice returns subtotal"),ChatMessage("user","previous question"))
         val p=CompactPrompt.plan("repair calculateInvoice",history,"system")
