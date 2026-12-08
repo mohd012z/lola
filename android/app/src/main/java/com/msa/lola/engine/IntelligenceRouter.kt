@@ -50,7 +50,7 @@ class IntelligenceRouter(
             val first = local.generate(request, cancellation)
             if (cancellation.cancelled) throw Cancelled("generation cancelled")
             if (mode != RoutingMode.HYBRID) return first
-            if (privacyClassifier.classify(request.prompt) is PrivacySensitivity.Sensitive) return first.copy(
+            if (isSensitiveForHybrid(request)) return first.copy(
                 evidenceState = "SINGLE_SOURCE", needsRecheck = true,
             )
             val adviser = candidates.firstOrNull { it.health().ready } ?: return first.copy(
@@ -116,4 +116,8 @@ class IntelligenceRouter(
         }
         throw last ?: NoProviderAvailable("No AI provider could answer")
     }
+
+    private fun isSensitiveForHybrid(request: GenerateRequest): Boolean =
+        privacyClassifier.classify(request.prompt) is PrivacySensitivity.Sensitive
+
 }
