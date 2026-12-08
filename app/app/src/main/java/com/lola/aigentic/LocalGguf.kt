@@ -77,27 +77,36 @@ object LocalGguf {
                 routedModel = ""
                 running = true
             }
+            val resource = UnifiedResourceMonitor.decision()
+            if (!resource.allowLocalInference) {
+                if (loaded != null && resource.unloadInactiveModels) {
+                    loaded = null
+                    nativeUnload()
+                }
+                error("Local inference paused: " + resource.reasons.joinToString(", "))
+            }
+            val effectiveThreads = minOf(threads(root), resource.maxThreads)
             val role = roleOverride ?: ModelRoles.classify(prompt)
             val id = ModelRoles.resolve(root, role) ?: error("Select an imported instruction GGUF model")
             routedModel = "$role: $id"
             val model = ModelStore(root).get(id) ?: error("Active GGUF not found")
             val file = File(model.path)
             check(file.isFile && file.length() == model.sizeBytes) { "GGUF file incomplete; reimport it" }
-            val context=NativeContextPolicy.choose(profile(root),model.contextLength,model.sizeBytes)
+            val context=minOf(NativeContextPolicy.choose(profile(root),model.contextLength,model.sizeBytes),resource.maxContextTokens)
             val signature = file.canonicalPath + ":" + file.length() + ":" + file.lastModified()+":"+context
             check(!nativeAborted()) { nativeStatus() }
             if (loaded != signature) {
                 loaded = null
-                check(nativeLoadModel(file.absolutePath, threads(root), context)) {
+                check(nativeLoadModel(file.absolutePath, effectiveThreads, context)) {
                     if (nativeAborted()) nativeStatus() else "GGUF load failed: unsupported model or insufficient memory"
                 }
                 loaded = signature
             }
             check(!nativeAborted()) { nativeStatus() }
-            check(nativeThreads(threads(root))) { if (nativeAborted()) nativeStatus() else "Cannot configure CPU threads" }
+            check(nativeThreads(effectiveThreads)) { if (nativeAborted()) nativeStatus() else "Cannot configure CPU threads" }
             val skillTemplate = SkillMemory.decorate(root, role, template)
             val plan=CompactPrompt.plan(prompt,history,skillTemplate,profile(root),role)
-            val response=nativeGenerate(plan.system.toByteArray(Charsets.UTF_8),plan.body.removePrefix("User: ").toByteArray(Charsets.UTF_8),(maxTokensOverride?:plan.maxTokens).coerceIn(1,1024),plan.temperature,prompt.startsWith("Propose one small source replacement. Return ONLY a JSON object")).toString(Charsets.UTF_8)
+            val response=nativeGenerate(plan.system.toByteArray(Charsets.UTF_8),plan.body.removePrefix("User: ").toByteArray(Charsets.UTF_8),(maxTokensOverride?:plan.maxTokens).coerceIn(1,resource.maxNewTokens),plan.temperature,prompt.startsWith("Propose one small source replacement. Return ONLY a JSON object")).toString(Charsets.UTF_8)
             check(!nativeAborted()) { nativeStatus() }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete · " + nativeStatus()
