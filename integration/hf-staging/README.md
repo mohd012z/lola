@@ -8,7 +8,7 @@ app_port: 7860
 pinned: false
 ---
 
-Private CPU Basic staging service. No paid inference API, no GPU upgrades, no persistent chat storage. Public Qwen GGUF files are downloaded on demand, pinned by repository revision and checked for expected size and magic. This does not replace on-device inference or permit Work uploads. Two model files remain separate; one model is loaded at a time. The smoke test generates actual tokens from both models and reports observed results. Build and runtime verification are separate. 
+Private CPU Basic staging service. No paid inference API, no GPU upgrades, no persistent chat storage. Public Qwen GGUF files are downloaded on demand, pinned by repository revision and checked for expected size and magic. This does not replace on-device inference or permit Work uploads. Two model files remain separate; one model is loaded at a time. The smoke test generates actual tokens from both models and reports observed results. Build and runtime verification are separate.
 
 Android source: https://github.com/mohd012z/lola/tree/staging/lola-private-work-daily-dec08
 
