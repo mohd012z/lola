@@ -277,3 +277,29 @@ class AgentTools(
 
     class AgentToolsError(msg: String) : Exception(msg)
 }
+
+
+/** Explicit, local-only website generation. Creates one new workspace; never edits imported files or executes HTML. */
+object LocalWebsiteProject {
+    private val action = Regex("\\b(create|build|generate|design|make|write)\\b", RegexOption.IGNORE_CASE)
+    private val website = Regex("\\b(website|web\\s*page|storefront|html\\s+page)\\b", RegexOption.IGNORE_CASE)
+    private val edit = Regex("\\b(edit|modify|repair|update|replace|existing)\\b", RegexOption.IGNORE_CASE)
+    fun matches(request: String): Boolean =
+        action.containsMatchIn(request) && website.containsMatchIn(request) && !edit.containsMatchIn(request)
+
+    fun generate(request: String, model: (String) -> String): String {
+        require(matches(request)) { "Explicit new website request required" }
+        require(request.length <= 1600) { "Website request too long; split into smaller tasks" }
+        val raw = model("Create a complete compact single-file HTML website with inline CSS and JavaScript. " +
+            "Use no external dependencies, network calls, or real payment processing. " +
+            "Return only the complete HTML from <!doctype html> to </html>; no markdown. Request: " + request)
+        val begin = raw.indexOf("<!doctype html>", ignoreCase = true)
+        val end = raw.lastIndexOf("</html>", ignoreCase = true)
+        require(begin >= 0 && end > begin) { "Incomplete HTML generated; no files written. Try a simpler request or smaller model." }
+        val html = raw.substring(begin, end + 7)
+        require(html.contains("<html", true) && html.contains("<body", true) && html.contains("</body>", true)) {
+            "Incomplete HTML body; no files written"
+        }
+        return html
+    }
+}
