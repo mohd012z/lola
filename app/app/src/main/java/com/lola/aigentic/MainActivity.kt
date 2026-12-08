@@ -143,6 +143,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume(){
         super.onResume()
         if(appLocked&&!promptedSinceLock&&!authInFlight)unlockApp()
+        if(starterPageReady && !appLocked)maybeStarterSetup()
     }
     override fun onStop(){
         super.onStop()
@@ -191,6 +192,7 @@ class MainActivity : AppCompatActivity() {
     // with a ranged GET (206) on 2026-10-04; sizes are the exact
     // content-lengths from the HF API — not estimates.
     val RECOMMENDED_MODELS: List<RecModel> = listOf(
+        RecModel(BootstrapModel.ID, "LOLA Starter (original SmolLM2)", BootstrapModel.REPO, BootstrapModel.FILE, BootstrapModel.BYTES, "88.2 MB; small basic chat; SHA-256 pinned; upstream Apache 2.0", BootstrapModel.REVISION),
         RecModel("qwen25-coder-05b", "Qwen2.5-Coder 0.5B", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 491_400_064L, "Turbo coding; Apache 2.0", "ebb2015119c907b064c512bf053e945850b5875f"),
         RecModel("qwen25-coder-15b", "Qwen2.5-Coder 1.5B", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", 1_117_320_768L, "Recommended CODE and ANALYSIS; Apache 2.0", "f86cb2c1fa58255f8052cc32aeede1b7482d4361"),
         RecModel("qwen25-coder-3b", "Qwen2.5-Coder 3B", "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "qwen2.5-coder-3b-instruct-q4_k_m.gguf", 2_104_932_800L, "Optional deeper analysis; review Qwen Research license; slower", "f74adce6aa16316c625447af059dbebe4983757c"),
@@ -375,7 +377,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if(url==UI_HTML)splashOnLoad?.invoke()
+                    if(url==UI_HTML){
+                        splashOnLoad?.invoke()
+                        starterPageReady = true
+                        maybeStarterSetup()
+                    }
                 }
             }
         }
@@ -465,8 +471,52 @@ class MainActivity : AppCompatActivity() {
     private fun hfUrl(rec: RecModel): String =
         "https://huggingface.co/${rec.repo}/resolve/${rec.revision}/${rec.file}"
 
+    private var starterPageReady = false
+    private var starterPrompted = false
+    private var starterAttempted = false
+
+    /** First-launch consent only; no replacement of an existing imported model. */
+    private fun maybeStarterSetup() {
+        if (isFinishing || isDestroyed || appLocked || !starterPageReady || starterAttempted) return
+        val settings = getSharedPreferences("lola", Context.MODE_PRIVATE)
+        val choice = settings.getString("starter_download_choice", "").orEmpty()
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val connected = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val unmetered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+        val busy = hfDownloadState != null || LocalGguf.isBusy() || importState != null || bundledState != null
+        when(BootstrapModel.decide(modelStore.listModels().isNotEmpty(), appLocked, busy, choice,
+            connected, unmetered, cacheDir.usableSpace)) {
+            BootstrapModel.Decision.NO_CONSENT -> if(!starterPrompted) {
+                starterPrompted = true
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Set up offline LOLA")
+                    .setMessage("Download the original 88.2 MB starter model from Hugging Face? Basic chat only. You may import your own GGUF instead. Requires about 311 MB temporary free storage.")
+                    .setPositiveButton("Wi-Fi / unmetered") { _, _ ->
+                        settings.edit().putString("starter_download_choice", "wifi").apply()
+                        maybeStarterSetup()
+                    }
+                    .setNeutralButton("Any network") { _, _ ->
+                        settings.edit().putString("starter_download_choice", "any").apply()
+                        maybeStarterSetup()
+                    }
+                    .setNegativeButton("Skip / import my own") { _, _ ->
+                        settings.edit().putString("starter_download_choice", "declined").apply()
+                    }.show()
+            }
+            BootstrapModel.Decision.DOWNLOAD -> {
+                starterAttempted = true
+                startHfDownload(RECOMMENDED_MODELS.first { it.id == BootstrapModel.ID }, bootstrap = true)
+            }
+            BootstrapModel.Decision.WAIT_SPACE -> toast("Starter requires about 311 MB free storage. You can retry in Model Store.")
+            BootstrapModel.Decision.WAIT_NETWORK, BootstrapModel.Decision.WAIT_WIFI ->
+                toast("Starter download waiting for your selected network. Reopen LOLA or use Model Store to retry.")
+            else -> Unit
+        }
+    }
+
     /** Public model downloads only. Never forward a provider credential. */
-    private fun startHfDownload(rec: RecModel) {
+    private fun startHfDownload(rec: RecModel, bootstrap: Boolean = false) {
         if (hfDownloadState != null || LocalGguf.isBusy() || importState != null || bundledState != null) {
             toast("Model operation busy"); return
         }
@@ -516,12 +566,16 @@ class MainActivity : AppCompatActivity() {
                 }
                 check(!pinned || f.length() == rec.approxBytes) { "Incomplete pinned model" }
                 check(expected <= 0 || f.length() == expected) { "Incomplete download" }
+                if (rec.id == BootstrapModel.ID) {
+                    check(BootstrapModel.verified(f.length(), ModelStore.sha256File(f))) { "Starter GGUF checksum mismatch" }
+                }
                 val rec2 = modelStore.importModel(f, modelId = rec.id, filename = rec.file,
                     onProgress = { phase, pct -> hfDownloadState = phase; hfDownloadPct = pct },
                     onYield = { workGate.maybeThrottle() })
                 if (activeModelId == null) {
                     activeModelId = rec2.modelId
                     ModelStore.saveActiveModelId(File(filesDir, "models"), rec2.modelId)
+                    if (bootstrap && rec2.modelId == BootstrapModel.ID) LocalGguf.setOffline(File(filesDir, "models"), true)
                 }
                 toast("Imported ${rec2.modelId}; assign CHAT, CODE or ANALYSIS")
             } catch (e: Exception) {

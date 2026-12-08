@@ -91,26 +91,33 @@ class ModelStore(private val root: File) {
         val tmp = File(root, "$fid.gguf.part")
         val total = src.length()
         onProgress?.invoke("storing", 0)
-        src.inputStream().use { fin ->
-            tmp.outputStream().use { fout ->
-                val buf = ByteArray(1024 * 1024)
-                var size = 0L
-                while (true) {
-                    val n = fin.read(buf)
-                    if (n <= 0) break
-                    fout.write(buf, 0, n)
-                    size += n
-                    if (total > 0 && size % (4L * 1024 * 1024) == 0L) {
-                        onProgress?.invoke("storing", (100L * size / total).toInt().coerceIn(0, 99))
-                        onYield?.invoke()
+        val copiedDigest = MessageDigest.getInstance("SHA-256")
+        try {
+            src.inputStream().use { fin ->
+                tmp.outputStream().use { fout ->
+                    val buf = ByteArray(1024 * 1024)
+                    var size = 0L
+                    while (true) {
+                        val n = fin.read(buf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        check(n.toLong() <= total-size) { "Model grew during import" }
+                        fout.write(buf, 0, n)
+                        copiedDigest.update(buf,0,n)
+                        size += n
+                        if (total > 0 && size % (4L * 1024 * 1024) == 0L) {
+                            onProgress?.invoke("storing", (100L * size / total).toInt().coerceIn(0, 99))
+                            onYield?.invoke()
+                        }
                     }
+                    fout.fd.sync()
                 }
             }
-        }
-        if (tmp.length() != total || !tmp.renameTo(idPath(fid))) {
-            tmp.delete()
-            throw StoreError("incomplete model copy or rename failed")
-        }
+            val copiedHash = copiedDigest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            if (tmp.length() != total || copiedHash != srcHash || idPath(fid).exists() || !tmp.renameTo(idPath(fid))) {
+                throw StoreError("incomplete model copy, checksum mismatch or rename failed")
+            }
+        } finally { tmp.delete() }
         onProgress?.invoke("storing", 100)
 
         val record = StoredModel(
