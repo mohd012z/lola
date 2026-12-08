@@ -66,7 +66,7 @@ class ChatRunner(
             val invocation=runCatching{knowledge?.invocation(msg)}
             val profile=invocation.getOrNull()
             val query=profile?.request?:msg
-            val blockedPrivate=!localRoute&&(KnowledgeRouting.privateAttachment(msg)||(useAgent&&scope!=null&&FastContext.wantsEvidence(msg)))
+            val blockedPrivate=!localRoute&&!KnowledgeRouting.isCommand(msg)&&!BrainMemory.isCommand(msg)&&(KnowledgeRouting.privateAttachment(msg)||(useAgent&&scope!=null&&FastContext.wantsEvidence(msg)))
             val command=if(blockedPrivate)"[LOCAL access] Select Local Only to inspect or attach private workspace files. No files were sent to the provider." else archiveBrain.command(msg,"chat",sid)?:knowledge?.command(msg,scope)
                 ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
                 ?:if(KnowledgeRouting.isCommand(msg)&&knowledge==null)"[KNOWLEDGE] Unavailable in this runtime" else null
