@@ -121,6 +121,18 @@ fun LolaLiveChatScreen(
     }
 
     val loading = state is ChatBridgeState.Loading
+    var livePreview by remember { mutableStateOf(com.msa.lola.engine.LocalGenerationPreview()) }
+    var elapsedSeconds by remember { mutableStateOf(0L) }
+    LaunchedEffect(loading) {
+        if (!loading) return@LaunchedEffect
+        livePreview = com.msa.lola.engine.LocalGenerationPreview()
+        val started = android.os.SystemClock.elapsedRealtime()
+        while (true) {
+            livePreview = bridge.localPreview()
+            elapsedSeconds = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+            kotlinx.coroutines.delay(150)
+        }
+    }
     val statusText = modelError.ifBlank { modelStatus }
     fun send() {
         if (state is ChatBridgeState.Loading || prompt.isBlank()) return
@@ -261,9 +273,27 @@ fun LolaLiveChatScreen(
                     if ((agentMode || mseepeeMode) && agentProgress.isNotEmpty()) {
                         Text(agentProgress, style = MaterialTheme.typography.bodySmall)
                     }
-                    CircularProgressIndicator()
+                    if (livePreview.stage > 0) {
+                        val phase = when (livePreview.stage) {
+                            1 -> "Preparing local model"
+                            2 -> "Reading prompt"
+                            else -> "Generating • ${livePreview.tokens} tokens"
+                        }
+                        Text(if (stopRequested) "Stopping local inference…" else "$phase · ${elapsedSeconds}s",
+                            style = MaterialTheme.typography.labelMedium)
+                        if (livePreview.text.isNotBlank()) SelectionContainer {
+                            Text(livePreview.text, style = MaterialTheme.typography.bodyLarge)
+                        } else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        Text(if (stopRequested) "Stopping…" else "Working · ${elapsedSeconds}s",
+                            style = MaterialTheme.typography.labelMedium)
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
                 }
-                ChatBridgeState.Stopped -> Text("Stopped.")
+                ChatBridgeState.Stopped -> Column {
+                    Text("Stopped.")
+                    if (livePreview.text.isNotBlank()) SelectionContainer { Text(livePreview.text) }
+                }
                 is ChatBridgeState.OfflineWorkResults -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("OFFLINE WORK • on-device results", style = MaterialTheme.typography.labelMedium)
                     SelectionContainer { Text(current.text) }
@@ -351,7 +381,7 @@ fun LolaLiveChatScreen(
                 Button(onClick = {
                     stopRequested = true
                     bridge.stopCurrent() // Keep admission closed until the current coroutine returns.
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop") }
+                }, enabled = !stopRequested, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (stopRequested) "Stopping…" else "Stop") }
             } else {
                 Button(
                     onClick = { send() },

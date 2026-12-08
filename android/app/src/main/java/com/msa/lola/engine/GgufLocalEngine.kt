@@ -1,6 +1,10 @@
 package com.msa.lola.engine
 
 import com.msa.lola.resource.ResourceDecision
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class GgufLocalEngine(
     private val native: GgufNativeBridge = JniGgufNativeBridge()
@@ -8,6 +12,8 @@ class GgufLocalEngine(
     override val id = "local-gguf"
     override val isLocal = true
 
+    private val generationGate = Mutex()
+    fun preview(): LocalGenerationPreview = native.preview()
     private var modelPath: String? = null
     private var ready = false
     private var runtimeConfig = GgufRuntimeConfig()
@@ -68,10 +74,30 @@ class GgufLocalEngine(
         val prompt = request.system?.takeIf { it.isNotBlank() }
             ?.let { "$it\n\n${request.prompt}" }
             ?: request.prompt
-        // A blocking native call cannot be interrupted mid-token (P19I territory); the
-        // guarantee is that a cancelled generation is reported CANCELLED, not DONE.
-        val text = native.generate(prompt, runtimeConfig.maxNewTokens)
-        if (cancellation.cancelled) throw com.msa.lola.engine.Cancelled("generation cancelled after local inference")
-        return GenerateResult(text = text, provider = id, local = true)
+        return generationGate.withLock {
+            withContext(Dispatchers.Default) {
+                if (cancellation.cancelled) throw Cancelled("generation cancelled")
+                val budget = runtimeConfig.maxNewTokens
+                native.beginGeneration(120_000)
+                // Keep late callbacks from cancelling a later request.
+                val lifecycleLock = Any()
+                var active = true
+                if (cancellation !== Cancellation.NONE) cancellation.onDone {
+                    synchronized(lifecycleLock) { if (active) native.cancelGeneration() }
+                }
+                try {
+                    if (cancellation.cancelled) throw Cancelled("generation cancelled")
+                    val text = native.generate(prompt, budget)
+                    if (cancellation.cancelled) throw Cancelled("generation cancelled after local inference")
+                    check(text.isNotBlank()) { "Model generated no text" }
+                    GenerateResult(text = text, provider = id, local = true)
+                } catch (e: Exception) {
+                    if (cancellation.cancelled) throw Cancelled("generation cancelled")
+                    throw e
+                } finally {
+                    synchronized(lifecycleLock) { active = false; native.endGeneration() }
+                }
+            }
+        }
     }
 }

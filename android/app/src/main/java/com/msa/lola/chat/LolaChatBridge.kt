@@ -155,6 +155,7 @@ Report using PLAN, IMPLEMENTED, VERIFIED, PENDING. User task:
      * connection; the session becomes CANCELLED.
      */
     fun stopCurrent(): Boolean = controller.stopCurrent()
+    fun localPreview() = controller.localPreview()
 
     /** P45: cancel everything in flight — the screen-close / rotation path. */
     fun cancelAll() = controller.cancelAll()

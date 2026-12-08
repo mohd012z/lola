@@ -120,6 +120,9 @@ class LolaRuntimeController(
      * the session outcome becomes CANCELLED; a response that was already on its
      * way updates nothing (stale-safe — see the CANCELLED catch below).
      */
+    fun localPreview(): com.msa.lola.engine.LocalGenerationPreview =
+        (local as? com.msa.lola.engine.GgufLocalEngine)?.preview() ?: com.msa.lola.engine.LocalGenerationPreview()
+
     fun stopCurrent(): Boolean {
         val token = activeToken ?: return false
         token.cancel()
