@@ -453,6 +453,7 @@ function exportEditedSource(){
   if(!Lola.exportSourceCopy(previewName,currentSource()))alert('Source too large or invalid');
 }
 function sendSourceExcerpt(){
+  if(!document.body.classList.contains('in-work')){openWorkManager();return}
   if(!Lola.localOnly()){alert('Select Offline GGUF in Plugins before analyzing source locally.');return}
   const all=currentSource().split('\n');
   const raw=prompt('Start line (1–'+all.length+'):','1');if(raw===null)return;
@@ -467,12 +468,20 @@ function sendSourceExcerpt(){
   $('chatInput').value=task;closePreview();closeSheets();$('chatInput').focus();
 }
 /* ---------- segment (Chat | Work) ---------- */
+const composerDrafts=new Map();let composerSession=null;
+function syncComposer(sid){
+  const input=$('chatInput'),next=sid||null;
+  if(composerSession===next)return;
+  if(composerSession){if(input.value.trim())composerDrafts.set(composerSession,input.value);else composerDrafts.delete(composerSession)}
+  composerSession=next;input.value=next?(composerDrafts.get(next)||''):'';
+  input.style.height='auto';input.style.height=Math.min(input.scrollHeight,120)+'px';
+}
 function seg(v){
   const inWork = v === 'work';
   $('segChat').classList.toggle('on',v==='chat');
   $('segDaily').classList.toggle('on',v==='daily');
   $('segWork').classList.toggle('on', inWork);
-  const sid=Lola.enterMode(v);agentMode=inWork;syncAgent();
+  const sid=Lola.enterMode(v);syncComposer(sid);agentMode=inWork;syncAgent();
   $('ctxWork').style.display=inWork?'':'none';
   $('chatInput').placeholder=inWork?'Ask Work Agent about your files…':v==='daily'?'Plan, remind or ask Daily Assistant…':'Message LOLA';
   $('chatCol').style.display = 'flex';
@@ -617,6 +626,7 @@ function refreshModels(){
 let importBusy=false;
 function tickImport(){
   let j;try{j=JSON.parse(Lola.chatState())}catch(e){return null}
+  syncComposer(j.active_session);
   const st=j.import_state||'idle';
   importBusy=st!=='idle';
   const bar=$('importBar'),line=$('importLine');
@@ -823,11 +833,15 @@ function attachFolder(f){
   $('statusLine').textContent='Folder context attached — agent mode ON (it can list/read folder files)';
 }
 function send(){
-  const t=$('chatInput').value.trim();if(!t)return;
   try{
-    const work=document.body.classList.contains('in-work');if(work&&!Lola.enterMode('work')){openWorkManager();return}
+    const work=document.body.classList.contains('in-work');
+    const mode=work?'work':$('segDaily').classList.contains('on')?'daily':'chat';
+    const sid=Lola.enterMode(mode);
+    if(!sid){if(work)openWorkManager();return}
+    if(composerSession!==sid){syncComposer(sid);$('statusLine').textContent='Session changed; review the restored draft before sending.';return}
+    const t=$('chatInput').value.trim();if(!t)return;
     if(!Lola.sendChat(t,work||agentMode))return;
-    $('chatInput').value='';$('chatInput').style.height='auto';
+    composerDrafts.delete(sid);$('chatInput').value='';$('chatInput').style.height='auto';
     tickImport();
   }catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
@@ -1130,7 +1144,7 @@ function toggleAssistant(open){
     try{const pj=JSON.parse(Lola.providersJson());provs=pj.providers;
       const st=JSON.parse(Lola.assistantState());bound=st.provider}catch(e){}
     const sel=$('assProv');sel.innerHTML='';
-    const d0=document.createElement('option');d0.value='';d0.textContent='(follow active)';sel.appendChild(d0);
+    const d0=document.createElement('option');d0.value='';d0.textContent='Local GGUF (default)';sel.appendChild(d0);
     provs.forEach(p2=>{const o=document.createElement('option');o.value=p2.id;o.textContent=p2.name||p2.id;sel.appendChild(o)});
     sel.value=bound||'';
     pollAssistant();
@@ -1153,7 +1167,7 @@ function pollAssistant(){
   const key=JSON.stringify(msgs);if(key===assLast)return;
   assLast=key;
   const root=$('assMsgs');root.innerHTML='';
-  if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Uses the provider bound above (or the active one).<br>Its history is independent of your main chats.</div>'}
+  if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Local GGUF by default. Use /auto for local agent tools.<br>Its history is independent of your main chats.</div>'}
   msgs.forEach(m=>{
     const d=document.createElement('div');d.className='m '+(m.role==='user'?'user':'assistant');
     if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
