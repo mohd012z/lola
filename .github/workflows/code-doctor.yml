@@ -1,4 +1,4 @@
-name: Lola Code Doctor (Python and static checks only)
+name: Lola Code Doctor
 
 on:
   workflow_dispatch:

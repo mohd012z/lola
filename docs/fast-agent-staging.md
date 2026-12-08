@@ -15,3 +15,5 @@ Research: Aider https://aider.chat/docs/repomap.html and https://aider.chat/docs
 
 ## Phase 3.1 functional fixture and shared routing
 JVM CI now compiles both versions of a trusted Java fixture, runs actual assertions, requires the original to fail and the corrected version to pass. This validates the deterministic patch path, not a model's ability to invent the correct repair. No arbitrary generated code is executed on device. Main, assistant, and overlay cloud context exclude internal logs and known error replies with a 12k-character history limit. Simple overlay agent prompts take one model call.
+
+Observer regression: workflow display names are watched by an existing coverage test. Keep the stable `Lola Code Doctor` name; clarify verification scope through job step summaries rather than rename its identity.
