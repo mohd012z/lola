@@ -68,7 +68,7 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeLoadModel(JNIEnv* env, jobjec
     llama_backend_init();
     llama_model_params mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;
-    mparams.use_mmap = true;
+    // Retain pinned llama.cpp default parameters; do not assume optional struct fields.
     g_model = llama_model_load_from_file(raw, mparams);
     env->ReleaseStringUTFChars(path, raw);
     if (g_model == nullptr) {
