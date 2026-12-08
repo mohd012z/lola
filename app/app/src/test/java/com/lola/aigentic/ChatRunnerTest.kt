@@ -167,4 +167,26 @@ class ChatRunnerTest {
         val red = store.get("g1")!!.redacted()
         assertEquals("github", red["format"])
     }
+
+    @Test
+    fun offline_work_uses_local_model_even_when_cloud_provider_is_configured() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("cloud", "cloud", enabled = true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val client = CapturingClient()
+        var calls = 0
+        val runner = ChatRunner(store, sessions, client, { ChatAgent(client, tools()) },
+            { "tpl" }, { "work" }, { "" },
+            localOnly = { true }, localSelected = { true },
+            localAnswer = { _, _, _ ->
+                calls++
+                if (calls == 1) """[{"tool":"status","args":{},"rationale":"check"}]""" else "offline answer"
+            })
+        runner.run("check status", true)
+        assertEquals(2, calls)
+        assertNull(client.lastMessages)
+        assertTrue(sessions.load(runner.activeSession!!).last().content.contains("GGUF:local"))
+    }
+
 }
