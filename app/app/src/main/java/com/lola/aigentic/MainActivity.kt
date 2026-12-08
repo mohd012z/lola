@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var chatPending = false
     @Volatile private var pendingSession: String? = null
     @Volatile private var chatPhase = "Idle"
+    @Volatile private var onlinePreview = ""
 
     // -- HuggingFace recommended GGUF catalog + download ----------------------
     data class RecModel(val id: String, val name: String, val repo: String,
@@ -620,6 +621,7 @@ class MainActivity : AppCompatActivity() {
         pendingSession = sid
         chatError = null
         chatPhase = "Routing request"
+        onlinePreview = ""
         val requestWork = chatSessions.get(sid)?.workId
         lastChat = System.currentTimeMillis()
         Thread {
@@ -721,10 +723,15 @@ class MainActivity : AppCompatActivity() {
                     add(ChatMessage("user", msg))
                 }
                 try {
-                    reply = chatClient.complete(provider, messages)
+                    chatPhase = "Waiting for provider"
+                    reply = if (provider.format == "openai") chatClient.completeStreaming(provider,messages) { text ->
+                        onlinePreview = text
+                        chatPhase = "Streaming answer"
+                    } else chatClient.complete(provider, messages)
                 } catch (e: Exception) {
                     chatError = "provider error: " + e.message
-                    reply = "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
+                    reply = if (onlinePreview.isNotBlank()) onlinePreview + "\n\n[Incomplete response: " + e.message + "]"
+                        else "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
                 }
             }
             chatSessions.append(sid, ChatMessage("assistant", reply))
@@ -734,6 +741,7 @@ class MainActivity : AppCompatActivity() {
             chatError = "native linkage failed: " + e.javaClass.simpleName
           } finally {
             chatPhase = "Idle"
+            onlinePreview = ""
             pendingSession = null
             chatPending = false
           }
@@ -1082,7 +1090,7 @@ class MainActivity : AppCompatActivity() {
                 .put("chat_pending", chatPending)
                 .put("chat_phase", chatPhase)
                 .put("pending_session", pendingSession ?: JSONObject.NULL)
-                .put("local_preview", if (sid != null && sid == pendingSession) LocalGguf.preview("main:" + sid) else "")
+                .put("local_preview", if (sid != null && sid == pendingSession) (onlinePreview.ifEmpty { LocalGguf.preview("main:" + sid) }) else "")
                 .put("local_status", LocalGguf.status())
                 .put("local_busy", LocalGguf.isBusy())
                 .put("chat_elapsed", if (chatPending) ((System.currentTimeMillis()-lastChat)/1000).coerceAtLeast(0) else 0)

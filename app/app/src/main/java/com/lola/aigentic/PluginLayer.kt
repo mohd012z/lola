@@ -188,7 +188,13 @@ open class ChatClient {
 
     /** Blocking call. [baseUrl] must be the host root (e.g.
      *  https://api.openai.com) — the client appends /v1/chat/completions. */
-    open fun complete(p: Provider, messages: List<ChatMessage>): String {
+    open fun complete(p: Provider, messages: List<ChatMessage>): String = request(p,messages,null)
+
+    /** Opt-in SSE for compatible endpoints. No automatic retry or paid fallback. */
+    fun completeStreaming(p: Provider, messages: List<ChatMessage>, onText: (String) -> Unit): String =
+        request(p,messages,onText)
+
+    private fun request(p: Provider, messages: List<ChatMessage>, onText: ((String) -> Unit)?): String {
         val base = p.baseUrl.trimEnd('/')
         val path = endpointPath(p)
         val url = URL(if (base.endsWith("/v1") && path.startsWith("/v1/")) base + path.removePrefix("/v1") else base + path)
@@ -211,7 +217,9 @@ open class ChatClient {
         val body = buildString {
             append("{\"model\":\"")
             append(J.esc(p.model))
-            append("\",\"messages\":[")
+            append("\"")
+            if (onText != null) append(",\"stream\":true")
+            append(",\"messages\":[")
             messages.takeLast(32).forEachIndexed { i, m ->
                 if (i > 0) append(",")
                 append("{\"role\":\"")
@@ -227,6 +235,10 @@ open class ChatClient {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            if (code in 200..299 && onText != null && conn.contentType.orEmpty().contains("text/event-stream",true)) {
+                return stream?.bufferedReader()?.use { ChatResponseReader.sse(it,onText) }
+                    ?: throw ChatError("Empty streaming response")
+            }
             resp = stream?.bufferedReader()?.use { it.readText() }
             if (code !in 200..299) throw ChatError(explain(code, url.host, resp.orEmpty()))
         } catch (e: ChatError) {
@@ -236,9 +248,44 @@ open class ChatClient {
         } finally {
             conn.disconnect()
         }
-        val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
-            ?: throw ChatError("Invalid provider response: expected JSON chat completion")
-        return unescJson(m.groupValues[1])
+        return ChatResponseReader.json(resp.orEmpty()).also { onText?.invoke(it) }
+    }
+}
+
+/** Parse standard OpenAI-compatible response shapes. Ignore reasoning/tool data. */
+object ChatResponseReader {
+    fun json(raw: String): String {
+        val value = try {
+            org.json.JSONObject(raw).getJSONArray("choices").getJSONObject(0)
+                .getJSONObject("message").getString("content")
+        } catch (e: Exception) { throw ChatClient.ChatError("Invalid provider chat completion") }
+        if(value.isBlank()) throw ChatClient.ChatError("Provider returned no answer")
+        return value
+    }
+    fun sse(reader: java.io.BufferedReader, onText: (String) -> Unit): String {
+        val answer = StringBuilder()
+        var finished = false
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (!line.startsWith("data:")) continue
+            val data = line.substringAfter("data:").trim()
+            if (data == "[DONE]") { finished = true; break }
+            if (data.isEmpty()) continue
+            val obj = org.json.JSONObject(data)
+            if (obj.has("error")) throw ChatClient.ChatError("Provider stream returned an error")
+            val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: continue
+            val delta = choice.optJSONObject("delta")
+            val text = delta?.opt("content") as? String ?: ""
+            if(text.isNotEmpty()) {
+                if(answer.length + text.length > 262144) throw ChatClient.ChatError("Response exceeds display limit")
+                answer.append(text)
+                onText(answer.toString())
+            }
+            if (choice.opt("finish_reason") is String) finished = true
+        }
+        if (!finished) throw ChatClient.ChatError("Provider stream interrupted before completion")
+        if(answer.isBlank()) throw ChatClient.ChatError("Provider returned no answer")
+        return answer.toString()
     }
 }
 

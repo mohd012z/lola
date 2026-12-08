@@ -55,15 +55,15 @@ class PluginLayerTest {
     }
 
     @Test
-    fun `message content is single-lined on storage`() {
+    fun `message content round trips without losing line breaks`() {
         val d = tempDir("chat3")
         val s = ChatSessions(d)
         val id = s.create("c", null)
         s.append(id, ChatMessage("user", "line1\nline2\ttab"))
         val loaded = s.load(id)
         assertEquals(1, loaded.size)
-        assertTrue(loaded[0].content.contains("line1 line2 tab") || loaded[0].content.contains("line1"))
-        assertFalse(loaded[0].content.contains("\n"))
+        assertEquals("line1\nline2\ttab", loaded[0].content)
+        assertEquals(1, File(d,"$id/log.txt").readLines().size)
     }
 
     // -- per-chat model binding (multi-chat capability) ----------------------
@@ -102,9 +102,9 @@ class PluginLayerTest {
         assertTrue(txt.contains("**LOLA**"))
         assertTrue(txt.contains("> _tool_"))
         assertTrue(txt.contains("plan: status"))
-        // content is single-lined in the transcript (one "hello" line)
+        // content preserves original line breaks in the transcript
         assertEquals(1, txt.lines().count { it.contains("hello") })
-        assertTrue(txt.contains("hello world"))
+        assertTrue(txt.contains("hello\nworld"))
         // unknown session rejected
         try { s.exportText("nope"); fail("should throw") } catch (e: ChatSessions.SessionsError) { }
     }

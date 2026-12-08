@@ -17,7 +17,11 @@ object FastContext {
     data class Result(val hits: List<Hit>, val explicitMissing: List<String>) {
         fun context(): String = hits.joinToString("\n\n") { "FILE " + it.path + ":" + it.first + "-" + it.last + "\n" + it.text }
     }
-    fun wantsEvidence(request: String) = names.containsMatchIn(request) || requestFile.containsMatchIn(request) || coding.containsMatchIn(request)
+    private fun requestedNames(request: String) = names.findAll(request)
+        .map { it.value.lowercase(Locale.ROOT) }
+        .filter { it.substringAfterLast('.', "") in extensions }
+        .distinct().toList()
+    fun wantsEvidence(request: String) = requestedNames(request).isNotEmpty() || requestFile.containsMatchIn(request) || coding.containsMatchIn(request)
     fun direct(request: String) = general.containsMatchIn(request.trim()) && !wantsEvidence(request)
     private fun safe(path: String): Boolean {
         val p = path.lowercase(Locale.ROOT)
@@ -39,7 +43,7 @@ object FastContext {
         return String(bytes, 0, count, Charsets.UTF_8)
     }
     fun search(request: String, candidates: List<Candidate>, budget: Int = 1000): Result {
-        val wanted = names.findAll(request).map { it.value.lowercase(Locale.ROOT) }.distinct().toList()
+        val wanted = requestedNames(request)
         val q = words(request)
         val allowed = candidates.filter { safe(it.path) }
         fun matches(path: String, name: String): Boolean {
