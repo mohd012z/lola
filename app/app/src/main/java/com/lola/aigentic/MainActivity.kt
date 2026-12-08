@@ -810,7 +810,7 @@ class MainActivity : AppCompatActivity() {
             val ss = chatSessions.list()
             if (ss.isEmpty()) return "E1 observed: 0 chat sessions"
             return "E1 observed: " + ss.take(10).joinToString("; ") {
-                "\"${it.title}\" (${chatSessions.load(it.id).size} msgs)${if (it.id == activeSession) " [ACTIVE]" else ""}"
+                "\"${it.title}\" (${chatSessions.count(it.id)} msgs)${if (it.id == activeSession) " [ACTIVE]" else ""}"
             }
         }
         return AgentTools(
@@ -1117,13 +1117,11 @@ class MainActivity : AppCompatActivity() {
         /** Polled by the UI: current session log + import/chat pending state. */
         @android.webkit.JavascriptInterface
         fun chatState(): String {
-            val sid = activeSession
-            val arr = JSONArray()
-            if (sid != null) chatSessions.load(sid).takeLast(80).forEach {
-                arr.put(JSONObject().put("role", it.role).put("content", it.content))
-            }
-            return JSONObject()
-                .put("messages", arr)
+            val sid=activeSession
+            val session=sid?.let { chatSessions.get(it) }
+            val page=sid?.let { chatSessions.page(it,limit=80) } ?: ChatSessions.Page(emptyList(),0,false)
+            return pageJson(page,session)
+                .put("active_title",session?.title ?: "New chat")
                 .put("active_session", sid ?: JSONObject.NULL)
                 .put("active_work", activeWork ?: JSONObject.NULL)
                 .put("import_state", importState ?: "idle")
@@ -1137,6 +1135,20 @@ class MainActivity : AppCompatActivity() {
                 .put("chat_elapsed", if (chatPending) ((System.currentTimeMillis()-lastChat)/1000).coerceAtLeast(0) else 0)
                 .put("chat_error", chatError ?: JSONObject.NULL)
                 .toString()
+        }
+
+        private fun pageJson(page:ChatSessions.Page,session:ChatSessions.Session?):JSONObject {
+            val arr=JSONArray()
+            page.entries.forEach { arr.put(JSONObject().put("row",it.row).put("role",it.message.role).put("content",it.message.content)) }
+            return JSONObject().put("messages",arr)
+                .put("session_key",session?.let { it.id+"@"+it.createdAt } ?: "")
+                .put("history_before",page.before).put("history_more",page.hasOlder).put("history_total",page.total)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun historyPage(before:Long):String {
+            val sid=activeSession ?: return pageJson(ChatSessions.Page(emptyList(),0,false),null).toString()
+            return pageJson(chatSessions.page(sid,before,80),chatSessions.get(sid)).toString()
         }
 
         // -- works ---------------------------------------------------------------
@@ -1188,14 +1200,11 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun assistantState(): String {
-            val sid = assistantSession
-            val arr = JSONArray()
-            if (sid != null) assistantSessions.load(sid).takeLast(60).forEach {
-                arr.put(JSONObject().put("role", it.role).put("content", it.content))
-            }
-            val prov = if (sid != null) assistantSessions.get(sid)?.providerId else null
-            return JSONObject()
-                .put("messages", arr)
+            val sid=assistantSession
+            val session=sid?.let { assistantSessions.get(it) }
+            val page=sid?.let { assistantSessions.page(it,limit=60) } ?: ChatSessions.Page(emptyList(),0,false)
+            val prov=session?.providerId
+            return pageJson(page,session)
                 .put("pending", assistantPending)
                 .put("local_preview", if (sid != null && assistantPending) LocalGguf.preview("assistant:" + sid) else "")
                 .put("local_status", LocalGguf.status())
@@ -1203,6 +1212,20 @@ class MainActivity : AppCompatActivity() {
                 .put("error", assistantError ?: JSONObject.NULL)
                 .put("provider", prov ?: JSONObject.NULL)
                 .toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantHistoryPage(before:Long):String {
+            val sid=assistantSession ?: return pageJson(ChatSessions.Page(emptyList(),0,false),null).toString()
+            return pageJson(assistantSessions.page(sid,before,60),assistantSessions.get(sid)).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun assistantNew():Boolean {
+            if(assistantPending)return false
+            assistantSession=assistantSessions.create("AI assistant",null)
+            assistantError=null
+            return true
         }
 
         @android.webkit.JavascriptInterface
@@ -1420,6 +1443,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun deleteSession(id: String): Boolean {
+            if(chatPending&&pendingSession==id)return false
             val ok = chatSessions.delete(id)
             if (ok) {
                 activeSession = if (activeSession == id) chatSessions.list().firstOrNull()?.id else activeSession
@@ -1585,12 +1609,12 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun sessionsJson(): String {
             val arr = JSONArray()
-            chatSessions.list().take(40).forEach { s ->
+            chatSessions.list().forEach { s ->
                 arr.put(JSONObject().put("id", s.id).put("title", s.title)
                     .put("work_id", s.workId ?: JSONObject.NULL)
                     .put("provider_id", s.providerId ?: JSONObject.NULL)
                     .put("created_at", s.createdAt)
-                    .put("messages", chatSessions.load(s.id).size)
+                    .put("messages", chatSessions.count(s.id))
                     .put("active", s.id == activeSession))
             }
             return JSONObject().put("sessions", arr)

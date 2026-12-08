@@ -75,6 +75,27 @@ class BrainMemoryTest {
             assertFalse(brain.context("lookupInvoice","chat",a,false).contains("ALPHA_OLD"))
         }finally{root.deleteRecursively()}
     }
+    @Test fun exactReuseCreatesNewWorkWithoutModelOrSourceMutation() {
+        val root=Files.createTempDirectory("lola-reuse").toFile()
+        try {
+            val s=ChatSessions(File(root,"chat"))
+            val id=s.create("old",null)
+            val fence="\u0060\u0060\u0060"
+            val code="def price():\n    return 17\n"
+            val original="Previous answer:\n"+fence+"python\n"+code+fence
+            s.append(id,ChatMessage("assistant",original))
+            val brain=BrainMemory.forRoot(root)
+            val ref=brain.search("price","chat",id).hits.single().ref
+            val result=brain.command("/reuse "+ref+" price.py","chat",id)!!
+            assertTrue(result,result.contains("read-back verified"))
+            val works=WorksStore(File(root,"works"))
+            val wid=works.works().single()["id"] as String
+            val saved=works.files(wid).single()
+            assertEquals(code,File(saved.path).readText())
+            assertEquals(ref,File(File(saved.path).parentFile,"source-ref.txt").readText())
+            assertEquals(original,s.load(id).single().content)
+        }finally{root.deleteRecursively()}
+    }
     @Test fun localPromptIncludesSourceLabeledMemoryAndCurrentRequest() {
         val history=listOf(ChatMessage("memory","[chat/old@1#3 assistant] calculateInvoice returns subtotal"),ChatMessage("user","previous question"))
         val p=CompactPrompt.plan("repair calculateInvoice",history,"system")

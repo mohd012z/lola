@@ -61,18 +61,23 @@ class EngineeringTaskTest {
             val beforeOut=File(root,"before").apply { mkdirs() }
             val afterOut=File(root,"after").apply { mkdirs() }
             val fixedSource=File(afterOut,"Calculator.java").apply { writeText(corrected) }
-            val compiler=javax.tools.ToolProvider.getSystemJavaCompiler() ?: error("JDK compiler missing")
-            assertEquals(0,compiler.run(null,null,null,"-d",beforeOut.absolutePath,original.absolutePath))
-            assertEquals(0,compiler.run(null,null,null,"-d",afterOut.absolutePath,fixedSource.absolutePath))
-            val javaBin=File(System.getProperty("java.home"),"bin/java").absolutePath
-            fun run(dir:File):Int {
-                val proc=ProcessBuilder(javaBin,"-cp",dir.absolutePath,"Calculator").redirectErrorStream(true).start()
-                if(!proc.waitFor(10,java.util.concurrent.TimeUnit.SECONDS)) {
+            val javaHome=File(System.getProperty("java.home"))
+            val javac=File(javaHome,"bin/javac")
+            check(javac.isFile) { "JDK javac executable missing" }
+            val javaBin=File(javaHome,"bin/java").absolutePath
+            fun execute(args:List<String>):Int {
+                val log=File(root,"process-"+java.util.UUID.randomUUID()+".log")
+                val proc=ProcessBuilder(args).redirectErrorStream(true).redirectOutput(log).start()
+                if(!proc.waitFor(20,java.util.concurrent.TimeUnit.SECONDS)) {
                     proc.destroyForcibly()
                     error("Fixture execution timed out")
                 }
+                if(proc.exitValue()!=0)println(log.readText())
                 return proc.exitValue()
             }
+            assertEquals(0,execute(listOf(javac.absolutePath,"-d",beforeOut.absolutePath,original.absolutePath)))
+            assertEquals(0,execute(listOf(javac.absolutePath,"-d",afterOut.absolutePath,fixedSource.absolutePath)))
+            fun run(dir:File):Int=execute(listOf(javaBin,"-cp",dir.absolutePath,"Calculator"))
             assertNotEquals("Buggy fixture must fail actual assertion",0,run(beforeOut))
             assertEquals("Corrected fixture must pass actual assertions",0,run(afterOut))
             assertEquals(snapshot.text,original.readText())

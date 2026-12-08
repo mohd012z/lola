@@ -227,6 +227,7 @@ body.in-work #workManagerOpen{display:inline-flex}
         <button onclick="chipSend('How do I connect a hosted GGUF model (llama.cpp or Ollama)?')">🔗 Connect GGUF server</button>
       </div>
     </div>
+    <button id="historyMore" class="btn tiny" style="display:none;margin:0 auto 8px" onclick="loadOlder(false)">↑ Load older messages</button>
     <div id="msgs"></div>
     <div id="typing">LOLA is thinking…</div>
   </div>
@@ -238,6 +239,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <span class="ctx" id="ctxWork" onclick="openWorkManager()">🗂 no work</span>
       <span class="ctx" onclick="shareChat()">⇪ Share</span>
       <span class="ctx" onclick="openDrawer()">🕗 History</span>
+      <span class="ctx" onclick="brainSearch()">🧠 Brain</span>
     </div>
     <div id="composer">
       <button class="cbtn" title="Attach a work file" onclick="attachWork()">＋</button>
@@ -294,7 +296,8 @@ body.in-work #workManagerOpen{display:inline-flex}
     <select id="globalProv" onchange="setGlobalProvider(this.value)" title="Default model for new chats"></select>
   </div>
   <div id="envChips"></div>
-  <div class="sessHead">Chats</div>
+  <div class="sessHead">Chats · full archive</div>
+  <input id="sessionSearch" class="search" placeholder="Search chat titles…" oninput="refreshSessions()" style="margin:4px 8px;width:calc(100% - 16px)">
   <div id="sessList"></div>
 </div>
 
@@ -394,6 +397,11 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div style="margin-top:10px"><b>System template</b><textarea id="tplTemplate" class="search" rows="2"></textarea></div>
       <div style="margin-top:10px"><b>Standing instruction</b><textarea id="tplInstruction" class="search" rows="2"></textarea></div>
       <div id="settingsStatus" class="sub" style="margin-top:8px"></div>
+      <div style="margin-top:12px"><b>🧠 Persistent brain</b>
+        <div class="sub">All chat messages remain in device storage until you explicitly delete them. Local recall searches the same Work or general chats. Online recall always searches the current chat.</div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="brainOnlineCross" type="checkbox" onchange="setBrainOnline(this.checked)"> Allow relevant excerpts from other chats in the same scope to be sent to the selected online AI provider</label>
+        <div class="sub">Off by default. Entire history is not uploaded. Use /memory all to search every workspace privately.</div>
+      </div>
     </div>
     <div class="card">
       <h3>ℹ What this runtime is</h3>
@@ -407,9 +415,11 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div id="assHead">
     <b>🧩 AI assistant</b>
     <select id="assProv" onchange="assBind(this.value)" title="model for this assistant"></select>
-    <button onclick="assClear()" title="clear this assistant chat">↺</button>
+    <button onclick="assNew()" title="New assistant chat; keep history">↺</button>
+    <button onclick="assClear()" title="Delete current assistant chat">🗑</button>
     <button onclick="toggleAssistant(false)" title="close">✕</button>
   </div>
+  <button id="assHistoryMore" class="btn tiny" style="display:none;margin:6px auto" onclick="loadOlder(true)">↑ Load older messages</button>
   <div id="assMsgs"></div>
   <div id="assFoot">
     <input id="assInput" placeholder="Ask the assistant…">
@@ -645,11 +655,15 @@ function tickImport(){
   return j;
 }
 /* ---------- sessions ---------- */
-function refreshSessions(){
+let lastSessionsPoll=0;
+function refreshSessions(force=true){
+  if(!force&&Date.now()-lastSessionsPoll<4000)return;
+  lastSessionsPoll=Date.now();
   let j;try{j=JSON.parse(Lola.sessionsJson())}catch(e){return}
   const root=$('sessList');root.innerHTML='';
   if(!(j.sessions||[]).length){root.innerHTML='<div class="sub" style="padding:8px 6px">No chats yet — send a message to start.</div>'}
-  (j.sessions||[]).forEach(s=>{
+  const term=($('sessionSearch').value||'').trim().toLowerCase();
+  (j.sessions||[]).filter(s=>!term||String(s.title).toLowerCase().includes(term)).forEach(s=>{
     const d=document.createElement('div');d.className='sess'+(s.active?' on':'');
     const t=document.createElement('div');t.className='t';
     const b=document.createElement('b');b.textContent=s.title+(s.work_id?' 📁':'')+(s.provider_id?' 🧩':'');
@@ -736,6 +750,43 @@ function answerContent(target,text){
 }
 
 let lastRenderKey='', lastHistoryKey='', lastSessionId=null;
+const archives={main:{key:null,rows:[],expanded:false,more:false,last:null},assistant:{key:null,rows:[],expanded:false,more:false,last:null}};
+function mergeRows(a,b){const map=new Map();for(const m of [...a,...b])map.set(m.row,m);return [...map.values()].sort((x,y)=>x.row-y.row)}
+function archiveRows(st,assistant){
+  const a=archives[assistant?'assistant':'main'];
+  const key=st.session_key||'';
+  if(a.key!==key){a.key=key;a.rows=[];a.expanded=false;a.more=false;}
+  const tail=st.messages||[];
+  a.rows=a.expanded?mergeRows(a.rows,tail):tail.slice();
+  if(!a.expanded)a.more=!!st.history_more;
+  a.last=st;
+  const button=$(assistant?'assHistoryMore':'historyMore');
+  button.style.display=a.more?'block':'none';
+  button.textContent='↑ Older messages · '+a.rows.length+' / '+(st.history_total||0);
+  return a.rows;
+}
+function loadOlder(assistant){
+  const a=archives[assistant?'assistant':'main'];
+  if(!a.last||!a.rows.length||!a.more)return;
+  const wrap=$(assistant?'assMsgs':'msgsWrap'),height=wrap.scrollHeight,scroll=wrap.scrollTop;
+  try{
+    const p=JSON.parse(assistant?Lola.assistantHistoryPage(a.rows[0].row):Lola.historyPage(a.rows[0].row));
+    if(p.session_key!==a.key)return;
+    a.expanded=true;a.rows=mergeRows(a.rows,p.messages||[]);a.more=!!p.history_more;
+    if(assistant){assLast='';pollAssistant()}else{lastRenderKey='';lastHistoryKey='';renderMsgs(a.last)}
+    wrap.scrollTop=scroll+Math.max(0,wrap.scrollHeight-height);
+  }catch(e){$('statusLine').textContent='⚠ History: '+e.message}
+}
+function brainSearch(){
+  const q=prompt('Search the entire local history. Use "all keywords" for all workspaces, /recall SOURCE for the exact message, or /reuse SOURCE filename [block or raw] to save code.','');
+  if(!q||!q.trim())return;
+  const command=q.trim().startsWith('/')?q.trim():'/memory '+q.trim();
+  try{Lola.sendChat(command,false);tickImport()}catch(e){$('statusLine').textContent='⚠ Brain: '+e.message}
+}
+function setBrainOnline(on){
+  if(on&&!confirm('Allow selected relevant excerpts from other chats in the same scope to be sent to your chosen online AI provider?')){$('brainOnlineCross').checked=false;return}
+  Lola.setBrainOnlineShared(on);
+}
 function messageNode(m,streaming=false){
   const d=document.createElement('div');d.className='m '+(m.role||'assistant')+(streaming?' streaming':'');
   if(m.role==='user'){
@@ -749,15 +800,15 @@ function messageNode(m,streaming=false){
   return d;
 }
 function renderMsgs(j){
-  const history=j.messages||[], preview=j.local_preview||'';
-  const historyKey=JSON.stringify([j.active_session,history]);
+  const history=archiveRows(j,false), preview=j.local_preview||'';
+  const historyKey=JSON.stringify([j.session_key,history.length,history[0]?.row,history[history.length-1]?.row]);
   const key=JSON.stringify([historyKey,preview]);
   if(key===lastRenderKey)return;lastRenderKey=key;
   const root=$('msgs'),w=$('msgsWrap'),mm=$('miniMsgs');
   const stick=lastSessionId!==j.active_session||w.scrollHeight-w.scrollTop-w.clientHeight<100;
   const oldScroll=w.scrollTop;
   if(historyKey!==lastHistoryKey){
-    root.replaceChildren(...history.map(m=>messageNode(m)));
+    const fragment=document.createDocumentFragment();history.forEach(m=>fragment.appendChild(messageNode(m)));root.replaceChildren(fragment);
     mm.replaceChildren(...history.slice(-12).map(m=>messageNode(m)));
     lastHistoryKey=historyKey;lastSessionId=j.active_session;
   }
@@ -991,6 +1042,7 @@ function saveProvider(){
 }
 /* ---------- prefs ---------- */
 function loadPrefs(){
+  try{$('brainOnlineCross').checked=!!Lola.brainOnlineShared()}catch(e){}
   let j;try{j=JSON.parse(Lola.prefsJson())}catch(e){return}
   $('fontSize').value=j.font_size||17;$('fontSizeLabel').textContent=(j.font_size||17)+'px';
   document.documentElement.style.setProperty('--fs',(j.font_size||17)+'px');
@@ -1148,7 +1200,8 @@ function toggleAssistant(open){
   }
 }
 function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('statusLine').textContent='⚠ assistant: '+e.message}}
-function assClear(){try{Lola.assistantClear()}catch(e){}assLast='';pollAssistant()}
+function assNew(){try{Lola.assistantNew()}catch(e){}assLast='';pollAssistant()}
+function assClear(){if(!confirm('Permanently delete this assistant chat from the archive?'))return;try{Lola.assistantClear()}catch(e){}assLast='';pollAssistant()}
 function assSend(){
   const t=$('assInput').value.trim();if(!t)return;
   try{if(!Lola.assistantChat(t))return;$('assInput').value='';pollAssistant()}
@@ -1156,18 +1209,18 @@ function assSend(){
 }
 function pollAssistant(){
   let st;try{st=JSON.parse(Lola.assistantState())}catch(e){return}
-  const msgs=(st.messages||[]).slice();
+  const msgs=archiveRows(st,true).slice();
   if(st.local_preview)msgs.push({role:'assistant',content:st.local_preview});
   $('assInput').disabled=!!st.pending;
   $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Assistant is thinking…'):'Ask the assistant…';
-  const key=JSON.stringify(msgs);if(key===assLast)return;
+  const key=JSON.stringify([st.session_key,msgs.length,msgs[0]?.row,msgs[msgs.length-1]?.row,st.local_preview]);if(key===assLast)return;
   assLast=key;
   const root=$('assMsgs');root.innerHTML='';
   if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Uses the provider bound above (or the active one).<br>Its history is independent of your main chats.</div>'}
   msgs.forEach(m=>{
     const d=document.createElement('div');d.className='m '+(m.role==='user'?'user':'assistant');
     if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
-    else{const x=document.createElement('div');x.className='txt';x.textContent=m.content;d.appendChild(x)}
+    else{const x=document.createElement('div');x.className='txt';answerContent(x,m.content);d.appendChild(x)}
     root.appendChild(d);
   });
   root.scrollTop=root.scrollHeight;
@@ -1184,12 +1237,8 @@ function tick(){
   if($('sheet-plugins').classList.contains('on'))refreshProviders();
   if($('workCol').classList.contains('on'))refreshWorks();
   /* top bar: show active chat title */
-  try{
-    const sj=JSON.parse(Lola.sessionsJson());
-    const cur=(sj.sessions||[]).find(s=>s.id===j.active_session);
-    $('topTitleTxt').textContent=cur?cur.title:'New chat';
-  }catch(e){}
-  if($('drawer').classList.contains('on'))refreshSessions();
+  if(j)$('topTitleTxt').textContent=j.active_title||'New chat';
+  if($('drawer').classList.contains('on'))refreshSessions(false);
   /* active work chip */
   const cw=$('ctxWork');
   if(cw){

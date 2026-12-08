@@ -4,7 +4,7 @@ import java.io.File
 import java.util.Locale
 
 /** Canonical logs are the source of truth. Retrieval never deletes or rewrites history. */
-class BrainMemory(private val archives:List<Archive>) {
+class BrainMemory(private val archives:List<Archive>,private val works:WorksStore?=null) {
     data class Archive(val name:String,val sessions:ChatSessions)
     data class Hit(val ref:String,val title:String,val role:String,val excerpt:String,val chars:Int,val score:Int,val createdAt:Long,val row:Long)
     data class Search(val hits:List<Hit>,val sessions:Int,val messages:Long,val failedSessions:Int) {
@@ -12,15 +12,15 @@ class BrainMemory(private val archives:List<Archive>) {
     }
     companion object {
         private val words=Regex("[A-Za-z_][A-Za-z_0-9]{1,}")
-        private val stop=setOf("the","and","for","this","that","with","from","please","what","where","when","how","why","can","you","your","our","aku","kau","ko","dia","yang","dan","dalam","untuk","boleh","buat","nak","saya","tolong","semak","ingat","recall","reuse","previous","history","memory","continue","sambung","balik","semula","last","lama","chat","code","coding","generated","generate","fix","repair","improve","brain","agent","offline","online","all","source","hi","hello","hey","hai","thanks","terima","kasih","ok","okay")
+        private val stop=setOf("the","and","for","this","that","with","from","please","what","where","when","how","why","can","you","your","our","aku","kau","ko","dia","yang","dan","dalam","untuk","boleh","buat","nak","saya","tolong","semak","ingat","recall","reuse","previous","history","memory","continue","sambung","balik","semula","last","lama","chat","code","coding","generated","generate","fix","repair","improve","brain","agent","offline","online","all","source","hi","hello","hey","hai","thanks","terima","kasih","ok","okay","apa","itu","adalah","macam","mana")
         private val refPattern=Regex("(chat|assistant)/([A-Za-z0-9_-]{1,64})@([0-9]+)#([0-9]+)")
         private val failure=listOf("[LOCAL","[L0","[L7","[AI error]","[agent failed]","[MEMORY]")
         private val credentials=Regex("""(?i)(?:\b(?:gsk_|hf_|sk-|ghp_|github_pat_|AIza)[A-Za-z0-9_-]{12,}|\b(?:api[_ -]?key|password|secret|access[_ -]?token)\s*[:=]\s*["']?[^\s"']{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)""")
-        fun forRoot(root:File)=BrainMemory(listOf(Archive("chat",ChatSessions(File(root,"chat"))),Archive("assistant",ChatSessions(File(root,"assistant")))))
-        fun terms(text:String):Set<String> = words.findAll(text.lowercase(Locale.ROOT)).map { it.value }.filter { it !in stop }.toSet()
+        fun forRoot(root:File)=BrainMemory(listOf(Archive("chat",ChatSessions(File(root,"chat"))),Archive("assistant",ChatSessions(File(root,"assistant")))),WorksStore(File(root,"works")))
+        fun terms(text:String):Set<String> = words.findAll(text.lowercase(Locale.ROOT)).map { it.value }.filter { it !in stop }.distinct().sortedByDescending { it.length }.take(32).toSet()
         private val reuse=Regex("""\b(recall|reuse|remember|ingat|sambung|guna semula|guna balik|previous|continue)\b""",RegexOption.IGNORE_CASE)
         fun reuseIntent(text:String):Boolean=reuse.containsMatchIn(text)
-        fun isCommand(text:String):Boolean = text.trim().let { it=="/memory"||it.startsWith("/memory ")||it=="/recall"||it.startsWith("/recall ") }
+        fun isCommand(text:String):Boolean = text.trim().let { it=="/memory"||it.startsWith("/memory ")||it=="/recall"||it.startsWith("/recall ")||it=="/reuse"||it.startsWith("/reuse ") }
         fun usable(m:ChatMessage):Boolean = (m.role=="user"||m.role=="assistant") && !isCommand(m.content) && !(m.role=="assistant"&&failure.any{m.content.startsWith(it)})
         fun safeForOnline(m:ChatMessage):Boolean = usable(m)&&!credentials.containsMatchIn(m.content)
         /** Extract source characters around query matches, without inventing summaries. */
@@ -116,7 +116,25 @@ class BrainMemory(private val archives:List<Archive>) {
     fun command(text:String,activeArchive:String,sessionId:String):String? {
         val value=text.trim()
         if(!isCommand(value))return null
-        if(value=="/memory"||value=="/recall")return "[MEMORY] Use /memory <keywords>, /memory all <keywords>, or /recall <source ID>. Searches run on this device."
+        if(value=="/memory"||value=="/recall"||value=="/reuse")return "[MEMORY] Use /memory <keywords>, /memory all <keywords>, /recall <source ID>, or /reuse <source ID> <filename> [block number or raw]. All run on this device."
+        if(value.startsWith("/reuse ")) {
+            val args=value.removePrefix("/reuse ").trim().split(Regex("\\s+"))
+            if(args.size !in 2..3)return "[MEMORY] Usage: /reuse <source ID> <filename> [block number or raw]"
+            val m=exact(args[0])?:return "[MEMORY] Archived source not found."
+            val store=works?:return "[MEMORY] Work storage is unavailable in this runtime."
+            return try {
+                val source=if(args.getOrNull(2)=="raw")m.content else {
+                    val fences=Regex("(?ms)^[ \\t]*\\u0060\\u0060\\u0060[^\\r\\n]*\\r?\\n(.*?)^[ \\t]*\\u0060\\u0060\\u0060[ \\t]*(?:\\r?\\n|$)")
+                    val blocks=fences.findAll(m.content).map { it.groupValues[1] }.toList()
+                    if(blocks.isEmpty())return "[MEMORY] No complete fenced code block. Use raw to explicitly copy the entire message."
+                    val n=args.getOrNull(2)?.toIntOrNull() ?: if(args.size==2&&blocks.size==1)1 else return "[MEMORY] Source has "+blocks.size+" code blocks. Specify a block number."
+                    require(n in 1..blocks.size) { "Code block not found" }
+                    blocks[n-1]
+                }
+                val (wid,file)=store.createRecalledCopy(args[1],source,args[0])
+                "[MEMORY] Exact recalled code saved: Work → "+wid+" / "+file.filename+" ("+file.sizeBytes+" bytes). Source "+args[0]+". Original unchanged; read-back verified; compile/test not run."
+            } catch(e:Exception) {"[MEMORY] Reuse failed: "+e.message}
+        }
         if(value.startsWith("/recall ")) {
             val ref=value.removePrefix("/recall ").trim()
             val m=exact(ref)?:return "[MEMORY] Source not found, deleted or invalid: "+ref

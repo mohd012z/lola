@@ -394,6 +394,25 @@ class WorksStore(private val root: File) {
         } catch(e:Exception) { removeWork(id); throw e }
     }
 
+    /** Explicit archive reuse into a NEW work. Never overwrite or execute code. */
+    @Synchronized
+    fun createRecalledCopy(filename:String,text:String,sourceRef:String):Pair<String,WorkFile> {
+        require(filename.isNotBlank()&&filename.length<=128&&filename!="."&&filename!=".."&&!filename.any{it=='/'||it=='\\'||it=='\n'||it=='\r'||it=='\t'}) { "Use a simple filename" }
+        require(text.isNotEmpty()&&text.toByteArray(Charsets.UTF_8).size<=4*1024*1024) { "Recalled copy is empty or exceeds 4 MiB" }
+        val id=createWork("Recalled "+filename)
+        try {
+            val fileId="f"+java.util.UUID.randomUUID().toString().replace("-","")
+            val wd=workDir(id)
+            val dest=File(wd,fileId)
+            check(dest.createNewFile()) { "Copy exists" }
+            dest.writeText(text,Charsets.UTF_8)
+            File(wd,fileId+".name").writeText(filename)
+            File(wd,"source-ref.txt").writeText(sourceRef)
+            check(dest.readText(Charsets.UTF_8)==text) { "Recalled copy read-back mismatch" }
+            return id to WorkFile(id,fileId,filename,dest.length(),dest.absolutePath)
+        } catch(e:Exception){removeWork(id);throw e}
+    }
+
     fun removeFile(workId: String, fileId: String): Boolean {
         validateId(workId)
         if (fileId.contains('/') || fileId.contains('\\')) throw WorksError("invalid file id")
@@ -559,22 +578,17 @@ class ChatSessions(private val dir: File) {
     }
 
     fun list(): List<Session> {
-        val ds = dir.listFiles { f -> f.isDirectory } ?: return emptyList()
-        return ds.mapNotNull { d ->
-            val j = metaOf(d.name).takeIf { it.isFile }?.readText() ?: return@mapNotNull null
-            fun g(key: String, default: String = ""): String =
-                Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
-                    ?.groupValues?.get(1)?.let { unescJson(it) } ?: default
-            fun b(key: String): String? =
-                Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
-                    ?.groupValues?.get(1)?.let { unescJson(it) }
-            fun n(key: String): Long =
-                Regex("\"$key\"\\s*:\\s*(-?\\d+)").find(j)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-            Session(d.name, g("title", d.name), b("work_id"), n("created_at"), b("provider_id"))
-        }.sortedByDescending { it.createdAt }
+        val ds=dir.listFiles { f -> f.isDirectory } ?: return emptyList()
+        return ds.mapNotNull { d -> runCatching { get(d.name) }.getOrNull() }.sortedByDescending { it.createdAt }
     }
-
-    fun get(id: String): Session? { validateId(id); return list().firstOrNull { it.id == id } }
+    fun get(id:String):Session? {
+        validateId(id)
+        val f=metaOf(id)
+        if(!f.isFile)return null
+        val obj=runCatching { org.json.JSONObject(f.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
+        fun nullable(key:String):String?=if(obj.isNull(key))null else obj.optString(key).takeIf { it.isNotBlank() }
+        return Session(id,obj.optString("title",id),nullable("work_id"),obj.optLong("created_at",0),nullable("provider_id"))
+    }
 
     fun rename(id: String, title: String) {
         val s = get(id) ?: throw SessionsError("unknown session: $id")
@@ -617,6 +631,8 @@ class ChatSessions(private val dir: File) {
     }
     private data class CachedPage(val bytes:Long,val modified:Long,val page:Page)
     private val tailCache=LinkedHashMap<String,CachedPage>(16,0.75f,true)
+    private data class CachedCount(val bytes:Long,val modified:Long,val count:Long)
+    private val countCache=LinkedHashMap<String,CachedCount>(64,0.75f,true)
     companion object {
         private val locks=Array(64){Any()}
     }
@@ -675,13 +691,26 @@ class ChatSessions(private val dir: File) {
             val page=Page(queue.toList(),count,eligible>queue.size.toLong())
             if(latest) synchronized(tailCache) {
                 tailCache[key]=CachedPage(bytes,modified,page)
-                while(tailCache.size>24)tailCache.remove(tailCache.keys.first())
+                while(tailCache.size>8)tailCache.remove(tailCache.keys.first())
+            }
+            synchronized(countCache) {
+                countCache[id]=CachedCount(bytes,modified,count)
+                while(countCache.size>1024)countCache.remove(countCache.keys.first())
             }
             return page
         }
     }
     fun recent(id:String,limit:Int=80):List<ChatMessage> = page(id,limit=limit).entries.map { it.message }
-    fun count(id:String):Long=page(id,limit=80).total
+    fun count(id:String):Long {
+        validateId(id)
+        val f=logOf(id)
+        synchronized(lock(id)) {
+            synchronized(countCache) {
+                countCache[id]?.takeIf { it.bytes==f.length()&&it.modified==f.lastModified()&&metaOf(id).isFile }?.let { return it.count }
+            }
+            return page(id,limit=80).total
+        }
+    }
     fun at(id:String,row:Long):ChatMessage? {
         if(row<=0)return null
         var result:ChatMessage?=null
@@ -695,6 +724,7 @@ class ChatSessions(private val dir: File) {
             if(!d.exists())return false
             d.listFiles()?.forEach { it.delete() }
             synchronized(tailCache) { tailCache.keys.removeAll { it.startsWith(id+":") } }
+            synchronized(countCache) { countCache.remove(id) }
             return d.delete()
         }
     }
@@ -710,6 +740,7 @@ class ChatSessions(private val dir: File) {
             require(metaOf(id).isFile) { "Chat session no longer exists" }
             logOf(id).appendText("v2:"+msg.role+"\t"+org.json.JSONObject.quote(msg.content)+"\n",Charsets.UTF_8)
             synchronized(tailCache) { tailCache.keys.removeAll { it.startsWith(id+":") } }
+            synchronized(countCache) { countCache.remove(id) }
         }
     }
     /** Explicit deletion only; no automatic pruning. */
