@@ -4,3 +4,6 @@ Inspired by public Claude Code explore-plan-implement-verify patterns and OpenAI
 
 ## Phase 2
 Bounded lexical symbol and import-hint index, in-memory LRU for revision-keyed private copies; SAF is always re-read. Android display-name lookup uses OpenableColumns. Live preview updates only the streaming node instead of rebuilding history on every token batch. Diff blocks display added/removed lines without executing HTML. No full AST, persistent repo index, automatic patch application, or compiler integration. Import hints are not verified dependency edges.
+
+## Patch preview
+In Local Only Work agent chat, `preview patch Demo.kt ...` requests a single structured replacement. Exact full-line unique anchor, selected path and source hash are checked on a complete imported UTF-8 LF file <=64 KiB. The UI renders a copyable diff; nothing is applied or executed. Models may return invalid JSON or anchors and the request will fail honestly. Folder references, large files and CRLF files are intentionally excluded from this first version.

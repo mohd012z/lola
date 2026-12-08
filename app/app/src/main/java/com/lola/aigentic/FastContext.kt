@@ -21,7 +21,7 @@ object FastContext {
             (if(it.imports.isNotEmpty()) "\nIMPORT HINTS " + it.imports.joinToString("; ") else "") + "\n" + it.text
         }
     }
-    private fun requestedNames(request: String) = names.findAll(request)
+    fun requestedNames(request: String) = names.findAll(request)
         .map { it.value.lowercase(Locale.ROOT) }
         .filter { it.substringAfterLast('.', "") in extensions }
         .distinct().toList()

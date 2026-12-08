@@ -640,7 +640,9 @@ class MainActivity : AppCompatActivity() {
             var reply: String
             val root = File(filesDir, "models")
             val localRoute = offline || (provider == null && LocalGguf.selected(root))
-            if (useAgent && localRoute && requestWork != null && FastContext.wantsEvidence(msg) && !LocalWebsiteProject.matches(msg)) {
+            if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
+                reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
+            } else if (useAgent && localRoute && requestWork != null && (FastContext.wantsEvidence(msg) || PatchPreview.requested(msg)) && !LocalWebsiteProject.matches(msg)) {
                 chatPhase = "Searching selected workspace"
                 reply = try {
                     val candidates = mutableListOf<FastContext.Candidate>()
@@ -666,8 +668,22 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         chatSessions.append(sid, ChatMessage("tool", "Selected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last + (it.symbol?.let { s -> " (" + s + ")" } ?: "") }))
                         chatPhase = "Preparing evidence-based answer"
-                        LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
-                            maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
+                        if (PatchPreview.requested(msg)) {
+                            val hit = found.hits.singleOrNull() ?: error("Specify one exact source filename for a patch preview")
+                            require(FastContext.requestedNames(msg).size == 1) { "Specify one exact source filename" }
+                            val source = worksStore.files(requestWork).singleOrNull { it.filename == hit.path }
+                                ?: error("Patch preview requires an unambiguous imported file, not a folder reference")
+                            val file = File(source.path)
+                            val snapshot = PatchPreview.snapshot(hit.path,file)
+                            val raw = LocalGguf.answer(root, PatchPreview.prompt(msg,hit), emptyList(), prefs.template, "main:" + sid,
+                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE")
+                            chatPhase = "Verifying patch anchor"
+                            require(PatchPreview.snapshot(hit.path,file).sha256 == snapshot.sha256) { "Source changed during generation; retry" }
+                            PatchPreview.render(snapshot,PatchPreview.parse(raw))
+                        } else {
+                            LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
+                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
+                        }
                     }
                 } catch (e: Exception) {
                     chatError = "workspace inference: " + e.message
