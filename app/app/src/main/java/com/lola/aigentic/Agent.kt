@@ -1,6 +1,7 @@
 package com.lola.aigentic
 
 import java.io.File
+import org.json.JSONArray
 
 /**
  * Chat agent (AutoClaw-style, LOLA evidence discipline):
@@ -44,66 +45,43 @@ class ChatAgent(
         "Each step: {\"tool\": <name>, \"args\": {<string args only>}, \"rationale\": <<=20 words>}.\n" +
         "Context: $context\n" +
         "Request: $request\n" +
-        "Reply with ONLY a JSON array of step objects."
+        "If no specialized tool applies, choose status. Reply with ONLY a JSON array of step objects."
 
     private fun parsePlan(raw: String): List<AgentStep> {
-        val m = Regex("\\[(\\s*\\{.*\\}\\s*,?\\s*)*\\]", RegexOption.DOT_MATCHES_ALL).find(raw)
-        if (m == null) {
-            // try the whole response as an object array
-            val s = raw.indexOf('['); val e = raw.lastIndexOf(']')
-            if (s < 0 || e <= s) throw AgentError("planner returned no JSON array: " + raw.take(160))
-            val text = raw.substring(s, e + 1)
-            val out = mutableListOf<AgentStep>()
-            var i = 0
-            while (i < text.length) {
-                val os = text.indexOf('{', i); val oe = text.indexOf('}', os)
-                if (os < 0 || oe < 0) break
-                val obj = text.substring(os, oe + 1)
-                val tool = gstr(obj, "tool"); val rat = gstr(obj, "rationale")
-                val args = gargs(obj)
-                if (tool.isNotBlank()) out += AgentStep(tool, args, rat)
-                i = oe + 1
+        // Accept a bare JSON array or fenced JSON, never execute model text.
+        val cleaned = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val array = try { JSONArray(cleaned) } catch (e: Exception) {
+            throw AgentError("planner returned invalid JSON")
+        }
+        return (0 until minOf(array.length(), 6)).map { i ->
+            val obj = array.getJSONObject(i)
+            val args = obj.optJSONObject("args") ?: throw AgentError("planner args must be an object")
+            val values = mutableMapOf<String, String>()
+            val keys = args.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = args.get(key)
+                if (value !is String) throw AgentError("planner args must be strings")
+                values[key] = value
             }
-            return out
+            AgentStep(obj.getString("tool"), values, obj.optString("rationale"))
         }
-        // fallback handled above; parse objects generically
-        return parseObjects(m.value)
-    }
-
-    private fun parseObjects(text: String): List<AgentStep> {
-        val out = mutableListOf<AgentStep>()
-        var i = 0
-        while (i < text.length) {
-            val os = text.indexOf('{', i); val oe = text.indexOf('}', os)
-            if (os < 0 || oe < 0) break
-            val obj = text.substring(os, oe + 1)
-            val tool = gstr(obj, "tool"); val rat = gstr(obj, "rationale")
-            if (tool.isNotBlank()) out += AgentStep(tool, gargs(obj), rat)
-            i = oe + 1
-        }
-        return out
-    }
-
-    private fun gstr(obj: String, key: String): String =
-        Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(obj)?.groupValues?.get(1) ?: ""
-
-    private fun gargs(obj: String): Map<String, String> {
-        val m = Regex("\"args\"\\s*:\\s*\\{(.*?)\\}").find(obj) ?: return emptyMap()
-        val out = mutableMapOf<String, String>()
-        for (pair in m.groupValues[1].split(",")) {
-            val pm = Regex("\"([^\"]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(pair) ?: continue
-            out[pm.groupValues[1]] = pm.groupValues[2]
-        }
-        return out
     }
 
     /** Run the agent for [request]. [provider] null => honest L0 plan. */
-    fun run(request: String, context: String, provider: Provider?): Result {
+    fun run(request: String, context: String, provider: Provider?, local: ((String) -> String)? = null): Result {
         val req = request.trim()
         if (req.isEmpty()) throw AgentError("empty request")
         val planned: List<AgentStep>
         val source: String
-        if (provider != null) {
+        if (local != null) {
+            try {
+                planned = parsePlan(local(planPrompt(req, context.take(400))))
+                source = "GGUF:local"
+            } catch (e: Exception) {
+                throw AgentError("local planning failed: " + e.message)
+            }
+        } else if (provider != null) {
             try {
                 val raw = client.complete(
                     provider,
@@ -139,7 +117,13 @@ class ChatAgent(
             return Result(source, planned, rejected, emptyList(),
                 "[agent] every proposed step was rejected: " + rejected.joinToString("; "))
         }
-        var answer = if (provider != null) {
+        var answer = if (local != null) {
+            try {
+                local("Answer the user request. Distinguish generated code from verified observations. Never claim unperformed actions.\nRequest: " + req.take(1000) + "\nObservations: " + observations.joinToString(" | ").take(1400))
+            } catch (e: Exception) {
+                throw AgentError("local answer failed: " + e.message)
+            }
+        } else if (provider != null) {
             try {
                 client.complete(provider, buildList {
                     add(ChatMessage("system", "FINAL ANSWER: Answer the user's request using ONLY the observations provided. " +
