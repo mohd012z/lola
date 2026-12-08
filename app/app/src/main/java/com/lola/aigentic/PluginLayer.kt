@@ -376,6 +376,24 @@ class WorksStore(private val root: File) {
         }
     }
 
+    /** Save only a new app-private workspace. No overwrite, execution or network. */
+    @Synchronized
+    fun createPatchedCopy(filename:String,text:String):Pair<String,WorkFile> {
+        require(filename.isNotBlank() && filename.length<=128 && !filename.any { it=='/'||it=='\\'||it=='\n'||it=='\r'||it=='\t' } && filename!="." && filename!="..") { "Invalid copy filename" }
+        require(text.toByteArray(Charsets.UTF_8).size<=70*1024) { "Patched copy too large" }
+        val id=createWork("Patched copy " + filename)
+        try {
+            val fileId="f"+java.util.UUID.randomUUID().toString().replace("-","")
+            val wd=workDir(id)
+            val dest=File(wd,fileId)
+            check(dest.createNewFile()) { "Copy exists" }
+            dest.writeText(text,Charsets.UTF_8)
+            File(wd,fileId+".name").writeText(filename)
+            check(dest.readText(Charsets.UTF_8)==text) { "Copy read-back mismatch" }
+            return id to WorkFile(id,fileId,filename,dest.length(),dest.absolutePath)
+        } catch(e:Exception) { removeWork(id); throw e }
+    }
+
     fun removeFile(workId: String, fileId: String): Boolean {
         validateId(workId)
         if (fileId.contains('/') || fileId.contains('\\')) throw WorksError("invalid file id")

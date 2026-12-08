@@ -53,12 +53,6 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK" && echo "zipalign OK"
           ls -lh "$APK"
           sha256sum "$APK"
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-aigentic-apk
-          path: app/app/build/outputs/apk/debug/app-debug.apk
-
       - name: Build actual Aigentic instrumentation APK
         working-directory: app
         run: ./gradlew assembleDebugAndroidTest --no-daemon
@@ -98,6 +92,25 @@ jobs:
           name: lola-aigentic-offline-proof
           path: /tmp/lola-offline-*.txt
           if-no-files-found: warn
+
+      - name: Upload JVM test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-aigentic-jvm-test-results
+          path: app/app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: warn
+      - name: Upload verified staging APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-aigentic-apk
+          path: app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Report precise evidence boundary
+        if: always()
+        run: |
+          echo '### Android verification' >> "$GITHUB_STEP_SUMMARY"
+          echo 'See individual compile, unit test, signed APK, and emulator steps. Device speed and model answer correctness are not established by this workflow.' >> "$GITHUB_STEP_SUMMARY"
 
   # Verifies the HF_TOKEN repo secret (used by the v0.2.7 HuggingFace
   # provider). The token is NEVER printed — only its format, length and

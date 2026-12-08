@@ -664,9 +664,9 @@ class MainActivity : AppCompatActivity() {
                     if (found.explicitMissing.isNotEmpty()) {
                         "Cannot uniquely locate: " + found.explicitMissing.joinToString(", ") + ". Select the correct workspace or specify the relative path."
                     } else if (found.hits.isEmpty()) {
-                        "No relevant readable source located in this workspace. Specify a filename or symbol, or use Chat mode for a general coding question."
+                        "No relevant readable source located. " + found.coverage() + " Specify a filename or symbol, or use Chat mode for a general coding question."
                     } else {
-                        chatSessions.append(sid, ChatMessage("tool", "Selected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last + (it.symbol?.let { s -> " (" + s + ")" } ?: "") }))
+                        chatSessions.append(sid, ChatMessage("tool", found.coverage() + "\nSelected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last + (it.symbol?.let { s -> " (" + s + ")" } ?: "") }))
                         chatPhase = "Preparing evidence-based answer"
                         if (PatchPreview.requested(msg)) {
                             val hit = found.hits.singleOrNull() ?: error("Specify one exact source filename for a patch preview")
@@ -679,7 +679,14 @@ class MainActivity : AppCompatActivity() {
                                 maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE")
                             chatPhase = "Verifying patch anchor"
                             require(PatchPreview.snapshot(hit.path,file).sha256 == snapshot.sha256) { "Source changed during generation; retry" }
-                            PatchPreview.render(snapshot,PatchPreview.parse(raw))
+                            val proposal=PatchPreview.parse(raw)
+                            val diff=PatchPreview.render(snapshot,proposal)
+                            if (PatchPreview.wantsCopy(msg)) {
+                                val modified=PatchPreview.applyToText(snapshot,proposal)
+                                val (wid,created)=worksStore.createPatchedCopy(snapshot.path,modified)
+                                chatSessions.append(sid,ChatMessage("tool","Saved separate copy: Work $wid / " + created.filename + " (" + created.sizeBytes + " bytes); original unchanged"))
+                                diff + "\n\nPatched copy saved in Work → " + wid + " / " + created.filename + ". Read-back verified; syntax and functional tests NOT RUN."
+                            } else diff
                         } else {
                             LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
                                 maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
