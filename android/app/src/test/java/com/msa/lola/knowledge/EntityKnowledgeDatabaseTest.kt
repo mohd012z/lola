@@ -12,7 +12,8 @@ class EntityKnowledgeDatabaseTest {
     @Test fun persistsImportedFactsAndRejectsOverwritesAtomically() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.deleteDatabase("entity_knowledge.db")
-        EntityKnowledgeDatabase(context).use { db ->
+        val db = EntityKnowledgeDatabase(context)
+        try {
             assertTrue(db.find("what is gguf")!!.curated)
             assertEquals(1, db.importPack("entity\tquestion\tanswer\tsource\nmanual\tWhat is X?\tY\tManual p4".byteInputStream()))
             assertFalse(db.find("what is x")!!.curated)
@@ -21,8 +22,15 @@ class EntityKnowledgeDatabaseTest {
             assertTrue(runCatching { db.importPack(invalid.byteInputStream()) }.isFailure)
             assertEquals(before, db.count())
             assertNull(db.find("new alias"))
+        } finally {
+            db.close()
         }
-        EntityKnowledgeDatabase(context).use { db -> assertEquals("Y", db.find("what is x")!!.answer) }
-        context.deleteDatabase("entity_knowledge.db")
+        val reopened = EntityKnowledgeDatabase(context)
+        try {
+            assertEquals("Y", reopened.find("what is x")!!.answer)
+        } finally {
+            reopened.close()
+            context.deleteDatabase("entity_knowledge.db")
+        }
     }
 }
