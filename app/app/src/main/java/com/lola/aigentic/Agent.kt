@@ -175,8 +175,8 @@ class ChatAgent(
  * tested off-device.
  */
 object FolderRef {
-    const val MAX_DEPTH = 3
-    const val MAX_ENTRIES = 500
+    const val MAX_DEPTH = 64
+    const val MAX_ENTRIES = 100_000
 
     /** A file node: (folder-relative path, size bytes). */
     data class FileNode(val path: String, val sizeBytes: Long)
