@@ -1,0 +1,110 @@
+package com.lola.aigentic
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import java.util.Locale
+
+/** User-curated knowledge. Original chat archive is unchanged. */
+class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
+    SQLiteOpenHelper(context.applicationContext,dbName,null,1),KnowledgeAccess {
+    data class Note(val id:Long,val title:String,val body:String,val scope:String)
+    init { setWriteAheadLoggingEnabled(true) }
+    override fun onCreate(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)")
+        db.execSQL("CREATE INDEX notes_scope ON notes(scope,id)")
+        db.execSQL("CREATE VIRTUAL TABLE notes_fts USING fts4(title,body,tokenize=unicode61)")
+        db.execSQL("CREATE TABLE agents (name TEXT PRIMARY KEY COLLATE NOCASE, instructions TEXT NOT NULL)")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){error("Explicit knowledge migration required")}
+    fun add(scope:String?,title:String,body:String):Long {
+        require(title.isNotBlank()&&title.length<=160){"Note title: 1–160 characters"}
+        require(body.isNotBlank()&&body.length<=65536){"Note body: 1–65536 characters"}
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            val id=db.insertOrThrow("notes",null,ContentValues().apply{put("scope",scope.orEmpty());put("title",title);put("body",body)})
+            db.insertOrThrow("notes_fts",null,ContentValues().apply{put("docid",id);put("title",title);put("body",body)})
+            db.setTransactionSuccessful();return id
+        }finally{db.endTransaction()}
+    }
+    fun delete(scope:String?,id:Long):Boolean {
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            val n=db.delete("notes","id=? AND scope=?",arrayOf(id.toString(),scope.orEmpty()))
+            if(n==1)db.delete("notes_fts","docid=?",arrayOf(id.toString()))
+            db.setTransactionSuccessful();return n==1
+        }finally{db.endTransaction()}
+    }
+    fun search(query:String,scope:String?):List<Note> {
+        val tokens=Regex("[A-Za-z0-9]{2,}").findAll(query.lowercase(Locale.ROOT)).map{it.value}
+            .filter{it !in setOf("the","and","for","with","please","apa","yang","dan","untuk","semak","guna","reuse","recall","how","what","fix")}.distinct().take(12).toList()
+        if(tokens.isEmpty())return emptyList()
+        val match=tokens.joinToString(" OR "){"\""+it+"\""}
+        return readableDatabase.rawQuery("SELECT n.id,n.title,n.body,n.scope FROM notes_fts JOIN notes n ON n.id=notes_fts.docid WHERE notes_fts MATCH ? AND (n.scope=? OR n.scope='') ORDER BY n.id DESC LIMIT 12",arrayOf(match,scope.orEmpty())).use{c->
+            buildList{while(c.moveToNext())add(Note(c.getLong(0),c.getString(1),c.getString(2),c.getString(3)))}
+        }
+    }
+    fun list(scope:String?):List<Note> = readableDatabase.query("notes",arrayOf("id","title","body","scope"),"scope=? OR scope=''",arrayOf(scope.orEmpty()),null,null,"id DESC","50").use{c->
+        buildList{while(c.moveToNext())add(Note(c.getLong(0),c.getString(1),c.getString(2),c.getString(3)))}
+    }
+    fun note(scope:String?,id:Long):Note?=readableDatabase.query("notes",arrayOf("id","title","body","scope"),"id=? AND (scope=? OR scope='')",arrayOf(id.toString(),scope.orEmpty()),null,null,null,"1").use{c->
+        if(c.moveToFirst())Note(c.getLong(0),c.getString(1),c.getString(2),c.getString(3))else null
+    }
+    private fun name(value:String):String=value.trim().lowercase(Locale.ROOT).also{require(it.matches(Regex("[a-z0-9_-]{1,32}"))){"Agent name: 1–32 letters, digits, underscores or hyphens"}}
+    fun saveAgent(agentName:String,instructions:String){
+        require(instructions.isNotBlank()&&instructions.length<=350){"Agent instructions: 1–350 characters"}
+        writableDatabase.insertWithOnConflict("agents",null,ContentValues().apply{put("name",name(agentName));put("instructions",instructions)},SQLiteDatabase.CONFLICT_REPLACE).also{check(it!=-1L){"Agent save failed"}}
+    }
+    fun agent(agentName:String):String?=readableDatabase.query("agents",arrayOf("instructions"),"name=?",arrayOf(name(agentName)),null,null,null,"1").use{if(it.moveToFirst())it.getString(0)else null}
+    fun agents():List<String> = readableDatabase.query("agents",arrayOf("name"),null,null,null,null,"name ASC").use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
+    override fun invocation(text:String):KnowledgeAccess.Invocation?{
+        if(!text.trim().startsWith("/agent run "))return null
+        val a=text.trim().removePrefix("/agent run ").split('|',limit=2)
+        require(a.size==2&&a[1].isNotBlank()){"Usage: /agent run NAME | request"}
+        val id=name(a[0]);return KnowledgeAccess.Invocation(id,agent(id)?:error("Agent not found: "+id),a[1].trim())
+    }
+    override fun context(query:String,scope:String?):String {
+        val found=search(query,scope).take(3)
+        if(found.isEmpty())return ""
+        return buildString{
+            append("User knowledge notes, unverified. Recheck current evidence.\n")
+            for(n in found){
+                val prefix="[KB#"+n.id+" "+n.title.take(80)+"] "
+                val left=520-length-prefix.length-1
+                if(left<40)break
+                append(prefix).append(BrainMemory.excerpt(n.body,BrainMemory.terms(query),minOf(300,left))).append('\n')
+            }
+        }
+    }
+    override fun command(text:String,scope:String?):String? {
+        val t=text.trim()
+        if(!KnowledgeRouting.isCommand(t)||t.startsWith("/agent run "))return null
+        return try{
+            when {
+                t=="/kb"->"[KNOWLEDGE] /kb add TITLE | body, /kb search keywords, /kb list, /kb read ID, /kb delete ID"
+                t.startsWith("/kb add ")->{
+                    val a=t.removePrefix("/kb add ").split('|',limit=2);require(a.size==2){"Usage: /kb add TITLE | body"}
+                    "[KNOWLEDGE] Saved user note KB#"+add(scope,a[0].trim(),a[1].trim())+". Local, unverified."
+                }
+                t=="/kb list"||t.startsWith("/kb search ")->{
+                    val notes=if(t=="/kb list")list(scope)else search(t.removePrefix("/kb search "),scope)
+                    "[KNOWLEDGE] "+if(notes.isEmpty())"No matching notes." else notes.joinToString("\n\n"){"KB#"+it.id+" "+it.title+"\n"+it.body.take(300)}
+                }
+                t.startsWith("/kb read ")->{
+                    val n=note(scope,t.removePrefix("/kb read ").trim().toLong())?:error("Note not found in scope")
+                    "[KNOWLEDGE] KB#"+n.id+" "+n.title+"\n"+n.body
+                }
+                t.startsWith("/kb delete ")->"[KNOWLEDGE] "+if(delete(scope,t.removePrefix("/kb delete ").trim().toLong()))"Note deleted from KB." else "Note not found in current scope."
+                t=="/agent"->"[AGENT PROFILE] /agent create NAME | instructions, /agent list, /agent run NAME | request, /agent delete NAME"
+                t.startsWith("/agent create ")->{
+                    val a=t.removePrefix("/agent create ").split('|',limit=2);require(a.size==2){"Usage: /agent create NAME | instructions"}
+                    saveAgent(a[0],a[1].trim());"[AGENT PROFILE] Saved "+name(a[0])+". Run explicitly using /agent run NAME | request."
+                }
+                t=="/agent list"->"[AGENT PROFILE] "+agents().ifEmpty{listOf("No profiles yet")}.joinToString(", ")
+                t.startsWith("/agent delete ")->"[AGENT PROFILE] "+if(writableDatabase.delete("agents","name=?",arrayOf(name(t.removePrefix("/agent delete "))))==1)"Deleted." else "Not found."
+                else->"[KNOWLEDGE] Unknown local command. Use /kb or /agent."
+            }
+        }catch(e:Exception){"[KNOWLEDGE] "+(e.message?:"Operation failed")}
+    }
+}
