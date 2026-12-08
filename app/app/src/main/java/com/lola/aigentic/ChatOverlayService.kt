@@ -143,7 +143,7 @@ class ChatOverlayService : Service() {
             onReply = {},
             localOnly = { LocalGguf.offline(File2(ctx, "models")) },
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },
-            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) }
+            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template, "overlay:" + (runner?.activeSession ?: "default")) }
         )
         runner?.activeSession = sessions.list().firstOrNull()?.id
     }
@@ -205,6 +205,9 @@ class ChatOverlayService : Service() {
         header.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         })
+        val stop=TextView(this).apply { text="■";textSize=16f;setTextColor(Color.LTGRAY);setPadding(dp(10f),0,dp(8f),0) }
+        stop.setOnClickListener { runner?.activeSession?.let { LocalGguf.stop("overlay:" + it) } }
+        header.addView(stop)
         header.addView(close)
 
         msgsView = TextView(this).apply {
@@ -301,7 +304,7 @@ class ChatOverlayService : Service() {
         thread(name="lola-mini-send"){
             try {
                 val daily=DailyAndroid.command(this,text)
-                if(daily==null)r.run(text,false) else {val sid=r.ensureSession();r.sessions.append(sid,ChatMessage("local_user",text));r.sessions.append(sid,ChatMessage("local_assistant",daily))}
+                if(daily==null)r.run(text,text.startsWith("/auto ",true)) else {val sid=r.ensureSession();r.sessions.append(sid,ChatMessage("local_user",text));r.sessions.append(sid,ChatMessage("local_assistant",daily))}
             } finally {mainHandler.post{input?.isEnabled=true}}
         }
     }
