@@ -32,12 +32,7 @@ object SkillMemory {
     }
     fun decorate(root: File, role: String, template: String): String {
         val base = template.ifBlank { Preferences.DEFAULT_TEMPLATE }
-        val skill = when (role) {
-            "CODE" -> "For code: preserve interfaces; propose focused edits and tests; never claim unrun tests passed."
-            "ANALYSIS" -> "For analysis: distinguish observations from hypotheses; cite provided offsets or lines; do not invent tool results."
-            else -> "Give concise answers; identify uncertainty."
-        }
-        val extra = "\n" + skill + note(root,role).takeIf { it.isNotBlank() }?.let { "\nUser skill: " + it }.orEmpty()
+        val extra=note(root,role).takeIf{it.isNotBlank()}?.let{"\nUser skill: "+it}.orEmpty()
         return base + extra.take((1200-base.length).coerceAtLeast(0))
     }
 }

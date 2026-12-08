@@ -104,7 +104,7 @@ Java_com_lola_aigentic_LocalGguf_nativeLoadModel(JNIEnv* env, jobject, jstring p
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray prompt, jint max_new_tokens) {
+Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray system_prompt, jbyteArray prompt, jint max_new_tokens, jfloat temperature) {
 #ifndef LOLA_HAS_LLAMA_CPP
     jclass ex = env->FindClass("java/lang/IllegalStateException");
     env->ThrowNew(ex, "llama.cpp runtime is not packaged");
@@ -115,7 +115,11 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
         env->ThrowNew(ex, "Invalid max token budget");
         return nullptr;
     }
-    if (prompt == nullptr) return env->NewByteArray(0);
+    if (prompt == nullptr || system_prompt == nullptr) return env->NewByteArray(0);
+    if (!(temperature >= 0.0f && temperature <= 1.0f)) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), "Invalid sampling temperature");
+        return nullptr;
+    }
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_model == nullptr || g_ctx == nullptr) {
         jclass ex = env->FindClass("java/lang/IllegalStateException");
@@ -126,7 +130,15 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
     const jsize length = env->GetArrayLength(prompt);
     std::string text(static_cast<size_t>(length), '\0');
     if (length > 0) env->GetByteArrayRegion(prompt, 0, length, reinterpret_cast<jbyte*>(text.data()));
+    const jsize system_length = env->GetArrayLength(system_prompt);
+    std::string system(static_cast<size_t>(system_length), '\0');
+    if (system_length > 0) env->GetByteArrayRegion(system_prompt, 0, system_length, reinterpret_cast<jbyte*>(system.data()));
     if (env->ExceptionCheck()) return nullptr;
+    // Native chat APIs use C strings. Reject NUL rather than silently truncating.
+    if (text.find('\0') != std::string::npos || system.find('\0') != std::string::npos) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), "NUL in chat input");
+        return nullptr;
+    }
 
     if (aborted()) {
         jclass ex = env->FindClass("java/lang/IllegalStateException");
@@ -142,19 +154,30 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
         env->ThrowNew(ex, "Model has no chat template; select an instruction GGUF");
         return nullptr;
     }
-    llama_chat_message msg = {"user", text.c_str()};
-    std::vector<char> formatted(text.size() * 2 + 1024);
-    int32_t n = llama_chat_apply_template(tmpl, &msg, 1, true, formatted.data(), static_cast<int32_t>(formatted.size()));
-    if (n >= static_cast<int32_t>(formatted.size())) {
-        formatted.resize(static_cast<size_t>(n) + 1);
-        n = llama_chat_apply_template(tmpl, &msg, 1, true, formatted.data(), static_cast<int32_t>(formatted.size()));
+    // Prefer distinct system/user roles. Some instruction templates accept
+    // only user messages; explicitly fall back without losing instructions.
+    std::vector<char> formatted((system.size()+text.size())*2+1024);
+    auto apply = [&](const llama_chat_message* messages, size_t count) -> int32_t {
+        int32_t n=llama_chat_apply_template(tmpl,messages,count,true,formatted.data(),static_cast<int32_t>(formatted.size()));
+        if(n>=static_cast<int32_t>(formatted.size())) {
+            formatted.resize(static_cast<size_t>(n)+1);
+            n=llama_chat_apply_template(tmpl,messages,count,true,formatted.data(),static_cast<int32_t>(formatted.size()));
+        }
+        return n;
+    };
+    llama_chat_message messages[]={{"system",system.c_str()},{"user",text.c_str()}};
+    int32_t n=apply(messages,2);
+    if(n<0||n>=static_cast<int32_t>(formatted.size())||
+       std::string(formatted.data(),static_cast<size_t>(n)).find(system)==std::string::npos) {
+        std::string combined=system+"\n"+text;
+        llama_chat_message fallback={"user",combined.c_str()};
+        n=apply(&fallback,1);
     }
-    if (n < 0 || n >= static_cast<int32_t>(formatted.size())) {
-        jclass ex = env->FindClass("java/lang/IllegalStateException");
-        env->ThrowNew(ex, "Unsupported model chat template");
+    if(n<0||n>=static_cast<int32_t>(formatted.size())) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),"Unsupported model chat template");
         return nullptr;
     }
-    text.assign(formatted.data(), static_cast<size_t>(n));
+    text.assign(formatted.data(),static_cast<size_t>(n));
     const llama_vocab* vocab = llama_model_get_vocab(g_model);
     int32_t count = llama_tokenize(vocab, text.c_str(), static_cast<int32_t>(text.size()), nullptr, 0, true, true);
     if (count >= 0) count = std::max<int32_t>(count, static_cast<int32_t>(text.size()) + 8);
@@ -212,7 +235,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
     llama_sampler* sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.95f, 1));
-    llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
+    llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     renew_phase_deadline();
@@ -223,7 +246,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
     for (int32_t i = 0; i < output_budget && !aborted(); ++i) {
         const llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
-        llama_sampler_accept(sampler, token);
+        // llama_sampler_sample already accepts the selected token.
         output += token_piece(vocab, token);
         { std::lock_guard<std::mutex> lock(g_preview_mutex); g_preview = output; }
         g_tokens.store(i + 1);
