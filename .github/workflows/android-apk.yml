@@ -38,17 +38,7 @@ jobs:
           find app/build/outputs/apk -name "*androidTest*.apk" -print
           ls -la app/build/outputs/apk/androidTest/debug/
       - name: Verify APK package structure
-        run: |
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          test -f "$APK"
-          unzip -l "$APK" | tee /tmp/lola-apk-contents.txt
-          grep -q "lib/arm64-v8a/liblola_llama.so" /tmp/lola-apk-contents.txt
-          grep -q "AndroidManifest.xml" /tmp/lola-apk-contents.txt"
-          for abi in arm64-v8a x86_64; do
-            unzip -p "$APK" "lib/$abi/liblola_llama.so" > "/tmp/lola-$abi.so"
-            test "$(stat -c%s "/tmp/lola-$abi.so")" -gt 1000000
-            readelf -Ws "/tmp/lola-$abi.so" | grep "Java_com_msa_lola_engine_JniGgufNativeBridge_nativeRuntimeLinked" > /dev/null
-          done
+        run: python3 ../scripts/verify_native_apk.py app/build/outputs/apk/debug/app-debug.apk
       - name: Report real-runtime proof boundary
         run: |
           test -f "third_party/llama.cpp/CMakeLists.txt"

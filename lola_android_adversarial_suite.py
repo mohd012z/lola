@@ -13,9 +13,8 @@ Keystore (not the JVM unit-test key provider):
   - androidTest: CredentialAtRestInstrumentedTest (real Keystore round-trip,
     plaintext token absent from the secrets file / DataStore / files dir, fresh
     IV per envelope, GCM tamper detection)
-  - the model-dependent RealGgufInferenceInstrumentedTest is @Ignore'd by
-    default (no model in CI) so the suite runs green and can be run explicitly
-    on-device with the lolaModelPath argument
+  - the model-dependent RealGgufInferenceInstrumentedTest skips only without
+    the lolaModelPath argument; explicit CI model runs must execute one test
   - .github/workflows/android-apk.yml: the build job compiles + uploads the
     androidTest APK (assembleDebugAndroidTest) and the connected-check job
     installs both APKs and `am instrument`s the two suites
@@ -60,8 +59,12 @@ def run_android_adversarial_suite_smoke(root: Path | None = None) -> dict:
     checks.append(("credential_walks_datastore", "walkForPlaintext(datastoreDir)" in cred))
     checks.append(("credential_fresh_iv", "fresh IV per envelope" in cred))
     checks.append(("credential_gcm_tamper", "CipherEnvelopeException" in cred and "corrupted" in cred))
-    # 3. the model-dependent test is @Ignore'd (runs explicitly with lolaModelPath)
-    checks.append(("gguf_test_ignored_by_default", "@Ignore" in gguf and "lolaModelPath" in gguf))
+    # 3. no unconditional skip; explicitly provisioned runs must execute.
+    checks.append(("gguf_test_conditional_skip",
+                   "@Ignore(" not in gguf and "assumeTrue(" in gguf
+                   and "!modelPath.isNullOrBlank()" in gguf and "lolaModelPath" in gguf
+                   and "RealGgufInferenceInstrumentedTest" in yml
+                   and "OK \\(1 test\\)" in yml))
     # 4. the workflow: build compiles + uploads the androidTest APK, connected-check runs it
     checks.append(("workflow_builds_androidtest_apk", "assembleDebugAndroidTest" in yml))
     checks.append(("workflow_uploads_androidtest_apk", "lola-debug-androidtest-apk" in yml))
