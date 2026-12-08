@@ -184,6 +184,13 @@ class MainActivity : AppCompatActivity() {
         } else toast("Folder selection cancelled — no changes made")
     }
 
+    private val pickNewWorkFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) ui {
+            importFolderToWork(uri, true)
+            webView.evaluateJavascript("seg('work');refreshWorks();", null)
+        }
+    }
+
     private val micPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { ok -> if (ok) beginVoiceListening() }
@@ -249,8 +256,10 @@ class MainActivity : AppCompatActivity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                blockNetworkLoads = true
                 mediaPlaybackRequiresUserGesture = true
             }
+            webChromeClient = android.webkit.WebChromeClient()
             addJavascriptInterface(Bridge(), "Lola")
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
@@ -480,29 +489,22 @@ class MainActivity : AppCompatActivity() {
     /** Persist a SAF folder reference in the work. Files inside stay where
      *  they are; the app lists/reads them on demand (the LLM/agent decides
      *  what to read). */
-    private fun importFolderToWork(uri: Uri) {
-        val workId = activeWork ?: worksStore.createWork("Work ${worksStore.works().size + 1}")
-        if (activeWork != workId) { activeWork = workId; saveActiveWork(workId) }
+    private fun importFolderToWork(uri: Uri, newWork: Boolean = false) {
         try {
             // CRITICAL: OpenDocumentTree does not persist access by itself —
             // without this the saved reference stops working after the picker
             // closes / the app is backgrounded.
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-            runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
-                .onFailure { runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            val name = DocumentFile.fromTreeUri(this, uri)?.name ?: "folder"
-            val root = DocumentFile.fromTreeUri(this, uri)
-            if (root == null || !root.canRead()) {
-                toast("Cannot read selected folder. Choose a folder in Android Files and grant access.")
-                return
-            }
-            worksStore.addFolder(workId, name, uri.toString())
-            val canRead = runCatching { root.listFiles().isNotEmpty() }.getOrNull()
-            toast(when (canRead) {
-                true -> "Folder \"$name\" added — files accessible"
-                false -> "Folder \"$name\" added — folder is empty or files are not visible"
-                null -> "Folder \"$name\" added — unable to verify contents"
-            })
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val root = DocumentFile.fromTreeUri(this, uri) ?: error("Cannot open folder")
+            check(root.canRead()) { "Folder is not readable" }
+            val name = root.name ?: "Work folder"
+            val existing = worksStore.works().firstOrNull { w -> (w["folders"] as List<WorkFolder>).any { it.uri == uri.toString() } }
+            val workId = if (newWork) (existing?.get("id") as? String) ?: worksStore.createWork(name)
+                else activeWork ?: worksStore.createWork(name)
+            if (worksStore.folders(workId).none { it.uri == uri.toString() }) worksStore.addFolder(workId, name, uri.toString())
+            activeWork = workId; saveActiveWork(workId)
+            activeSession = chatSessions.list().firstOrNull { it.workId == workId }?.id ?: chatSessions.create("Work · " + name,workId)
+            toast("Folder reference saved: " + name)
         } catch (e: Exception) {
             toast("Folder import failed: " + e.message)
         }
@@ -557,7 +559,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun ensureSession(): String {
         activeSession?.let { sid -> if (chatSessions.get(sid) != null) return sid }
-        val sid = chatSessions.create("Chat", activeWork)
+        val sid = chatSessions.create("Chat", null)
         activeSession = sid
         return sid
     }
@@ -634,15 +636,15 @@ class MainActivity : AppCompatActivity() {
                 ?.takeIf { it != null && it.isNotBlank() }
                 ?.takeIf { pid -> providerStore.get(pid) != null }
             val offline = LocalGguf.offline(File(filesDir, "models"))
-            val provider = if (offline) null else bound?.let { providerStore.get(it) } ?: providerStore.active
+            val provider = if (offline || requestWork != null || useAgent) null else bound?.let { providerStore.get(it) } ?: providerStore.active
             val history = chatSessions.load(sid).takeLast(31)
             chatSessions.append(sid, ChatMessage("user", msg))
             var reply: String
             val root = File(filesDir, "models")
-            val localRoute = offline || (provider == null && LocalGguf.selected(root))
+            val localRoute = requestWork != null || offline || (provider == null && LocalGguf.selected(root))
             if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
                 reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
-            } else if (useAgent && localRoute && requestWork != null && (FastContext.wantsEvidence(msg) || PatchPreview.requested(msg)) && !LocalWebsiteProject.matches(msg)) {
+            } else if (useAgent && localRoute && requestWork != null && !LocalWebsiteProject.matches(msg)) {
                 chatPhase = "Searching selected workspace"
                 reply = try {
                     val candidates = mutableListOf<FastContext.Candidate>()
@@ -1148,7 +1150,7 @@ class MainActivity : AppCompatActivity() {
             val w = worksStore.works().firstOrNull { it["id"] == workId } ?: return ""
             activeWork = workId
             saveActiveWork(workId)
-            val sid = chatSessions.create("Work chat · ${w["name"]}", workId)
+            val sid = chatSessions.list().firstOrNull { it.workId == workId }?.id ?: chatSessions.create("Work chat · ${w["name"]}", workId)
             activeSession = sid
             return sid
         }
@@ -1293,6 +1295,22 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun pickWorkFolder() = ui { pickWorkFolder.launch(null) }
+        @android.webkit.JavascriptInterface
+        fun pickNewWorkFolder() = ui { pickNewWorkFolder.launch(null) }
+        @android.webkit.JavascriptInterface
+        fun enterMode(mode: String): String {
+            val current = activeSession?.let { chatSessions.get(it) }
+            if (mode == "work") {
+                val ws=worksStore.works()
+                if (current?.workId != null && ws.any { it["id"] == current.workId }) return current.id
+                val wid=activeWork?.takeIf { id->ws.any{it["id"]==id} } ?: chatSessions.list().firstOrNull { entry->entry.workId!=null && ws.any{it["id"]==entry.workId} }?.workId ?: (ws.firstOrNull()?.get("id") as? String) ?: return ""
+                return workChat(wid)
+            }
+            activeWork=null;saveActiveWork(null)
+            if(current!=null && current.workId==null)return current.id
+            val sid=chatSessions.list().firstOrNull{it.workId==null}?.id ?: chatSessions.create("Chat",null)
+            activeSession=sid;return sid
+        }
 
         /** Offline inventory of a SAF folder reference; metadata only, never pretend it is OCR. */
         /** Capability report: imported GGUF is not equivalent to an executable local model. */
@@ -1364,7 +1382,8 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun newChat(title: String): String {
-            val sid = chatSessions.create(title.ifBlank { "Chat " + (chatSessions.list().size + 1) }, activeWork)
+            activeWork = null; saveActiveWork(null)
+            val sid = chatSessions.create(title.ifBlank { "Chat " + (chatSessions.list().size + 1) }, null)
             activeSession = sid
             return sid
         }
@@ -1386,11 +1405,21 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun deleteSession(id: String): Boolean {
-            val ok = chatSessions.delete(id)
-            if (ok) {
-                activeSession = if (activeSession == id) chatSessions.list().firstOrNull()?.id else activeSession
-            }
+            if (chatPending && pendingSession == id) return false
+            val old=chatSessions.get(id) ?: return false
+            val ok=chatSessions.delete(id)
+            if(ok && activeSession==id){activeSession=chatSessions.list().firstOrNull{it.workId==old.workId}?.id;if(activeSession==null && old.workId!=null)workChat(old.workId)}
             return ok
+        }
+
+        @android.webkit.JavascriptInterface
+        fun requestDeleteSession(id: String) = ui {
+            android.app.AlertDialog.Builder(this@MainActivity).setTitle("Delete this chat?")
+                .setMessage("Only this chat history will be removed. Folder files remain.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Delete"){_,_->
+                    if(deleteSession(id))webView.evaluateJavascript("refreshSessions();tickImport();",null)
+                    else toast("Unable to delete — stop the active request first")
+                }.show()
         }
 
         @android.webkit.JavascriptInterface
@@ -1489,6 +1518,7 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun shareChat(): Boolean {
             val sid = activeSession ?: return false
+            if(chatSessions.get(sid)?.workId!=null){toast("Private Work cannot be shared");return false}
             val text = runCatching { chatSessions.exportText(sid) }.getOrNull() ?: return false
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
