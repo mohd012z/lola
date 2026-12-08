@@ -28,7 +28,8 @@ object PatchPreview {
     fun parse(raw:String):Proposal {
         val clean=raw.trim().removePrefix("\u0060\u0060\u0060json").removePrefix("\u0060\u0060\u0060").removeSuffix("\u0060\u0060\u0060").trim()
         val obj=JSONObject(clean)
-        require(obj.keySet()==setOf("path","before","after")) { "Unexpected patch fields" }
+        require(obj.keys().asSequence().toSet()==setOf("path","before","after")) { "Unexpected patch fields" }
+        require(listOf("path","before","after").all { obj.opt(it) is String }) { "Patch fields must be strings" }
         return Proposal(obj.getString("path"),obj.getString("before"),obj.getString("after"))
     }
     fun render(snapshot:Snapshot,p:Proposal):String {
