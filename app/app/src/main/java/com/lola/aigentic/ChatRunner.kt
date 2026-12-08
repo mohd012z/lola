@@ -75,12 +75,12 @@ class ChatRunner(
             }.onFailure { lastError="Memory lookup: "+it.message }.getOrDefault("") else ""
             val augmented=if(memory.isBlank())history else history+ChatMessage("memory",memory)
             val direct=FastContext.direct(msg)||(memory.isNotBlank()&&BrainMemory.reuseIntent(msg))
-            sessions.append(sid, ChatMessage("user", msg))
+            sessions.append(sid, ChatMessage("user", msg, localOnly=localRoute||command!=null||profile!=null||provider==null))
             if(command!=null) {
                 reply=command
             } else if(profile!=null){
                 reply=if(!localRoute)"[AGENT PROFILE] Select Local Only and an imported GGUF to run a custom agent." else try{
-                    "[AGENT PROFILE] "+(localAnswer?.invoke(profile.request,augmented,KnowledgeRouting.template(template(),profile))?:error("Local GGUF engine unavailable"))
+                    localAnswer?.invoke(profile.request,augmented,KnowledgeRouting.template(template(),profile))?:error("Local GGUF engine unavailable")
                 }catch(e:Exception){"[LOCAL error] "+e.message}
             } else if (localRoute && (!useAgent || direct)) {
                 reply = try {
@@ -89,7 +89,9 @@ class ChatRunner(
                     lastError = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
                 }
-            } else if (useAgent && !direct) {
+            } else if(useAgent&&provider!=null&&!localRoute&&scope!=null&&FastContext.wantsEvidence(msg)){
+                reply="[LOCAL access] Select Local Only to inspect private workspace files. No files were sent to the provider."
+            } else if (useAgent && !direct && (localRoute||provider==null)) {
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
@@ -131,8 +133,7 @@ class ChatRunner(
                         "model in the drawer → Plugins. The message was stored; retry when fixed."
                 }
             }
-            val archivedReply=if(localRoute&&command==null&&knowledge!=null)KnowledgeRouting.localReply(reply)else reply
-            sessions.append(sid, ChatMessage("assistant", archivedReply))
+            sessions.append(sid, ChatMessage("assistant",reply,localOnly=localRoute||command!=null||profile!=null||provider==null))
             onReply(reply)
         } finally {
             busy = false

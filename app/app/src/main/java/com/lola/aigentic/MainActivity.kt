@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity() {
     }
     override fun onStop(){
         super.onStop()
-        if(AppSecurity.enabled(this)&&!appLocked&&!authInFlight)showLocked()
+        if(AppSecurity.enabled(this)&&!appLocked)showLocked()
     }
     private lateinit var modelStore: ModelStore
     private lateinit var providerStore: ProviderStore
@@ -422,6 +422,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ttsSpeak(text: String) {
+        if(appLocked)return
         val t = tts ?: return
         if (!prefs.ttsEnabled) return
         t.setSpeechRate(prefs.ttsRate)
@@ -795,13 +796,13 @@ class MainActivity : AppCompatActivity() {
             }.onFailure { chatError="Memory lookup: "+it.message }.getOrDefault("") else ""
             val memoryHistory=if(memory.isBlank())emptyList() else listOf(ChatMessage("memory",memory))
             val augmentedHistory=history+memoryHistory
-            chatSessions.append(sid, ChatMessage("user", msg))
+            chatSessions.append(sid, ChatMessage("user",msg,localOnly=localRoute||command!=null||profile!=null||provider==null))
             if(command!=null) {
                 reply=command
             } else if(profile!=null){
                 reply=if(!localRoute)"[AGENT PROFILE] Select Local Only and an imported GGUF to run a custom agent." else try{
                     chatPhase="Custom agent: "+profile.name
-                    "[AGENT PROFILE] "+LocalGguf.answer(root,profile.request,augmentedHistory,KnowledgeRouting.template(prefs.template,profile),"main:"+sid)
+                    LocalGguf.answer(root,profile.request,augmentedHistory,KnowledgeRouting.template(prefs.template,profile),"main:"+sid)
                 }catch(e:Exception){"[LOCAL error] "+e.message}
             } else if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
                 reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
@@ -882,7 +883,9 @@ class MainActivity : AppCompatActivity() {
                     chatError = "local website: " + e.message
                     "[LOCAL project error] " + e.message
                 }
-            } else if (useAgent && !FastContext.direct(msg) && !(requestWork==null && memory.isNotBlank() && BrainMemory.reuseIntent(msg))) {
+            } else if(useAgent&&provider!=null&&!localRoute&&requestWork!=null&&FastContext.wantsEvidence(msg)){
+                reply="[LOCAL access] Select Local Only to inspect private workspace files. No files were sent to the provider."
+            } else if (useAgent && (localRoute||provider==null) && !FastContext.direct(msg) && !(requestWork==null && memory.isNotBlank() && BrainMemory.reuseIntent(msg))) {
                 chatPhase = "Planning and checking tools"
                 chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
@@ -927,8 +930,7 @@ class MainActivity : AppCompatActivity() {
                         else "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
                 }
             }
-            val archivedReply=if(localRoute&&command==null)KnowledgeRouting.localReply(reply) else reply
-            chatSessions.append(sid, ChatMessage("assistant", archivedReply))
+            chatSessions.append(sid, ChatMessage("assistant",reply,localOnly=localRoute||command!=null||profile!=null||provider==null))
           } catch (e: Exception) {
             chatError = "chat failed: " + (e.message ?: e.javaClass.simpleName)
           } catch (e: LinkageError) {
@@ -1423,10 +1425,10 @@ class MainActivity : AppCompatActivity() {
                         KnowledgeRouting.merge(old,if(localRoute)knowledge.context(query,null)else "")
                     }.onFailure { assistantError="Memory lookup: "+it.message }.getOrDefault("") else ""
                     val augmented=if(memory.isBlank())history else history+ChatMessage("memory",memory)
-                    assistantSessions.append(sid, ChatMessage("user", msg))
+                    assistantSessions.append(sid, ChatMessage("user",msg,localOnly=localRoute||command!=null||profile!=null||provider==null))
                     val reply=if(command!=null)command else if(profile!=null){
                         if(!localRoute)"[AGENT PROFILE] Select Local Only and an imported GGUF to run a custom agent."
-                        else "[AGENT PROFILE] "+LocalGguf.answer(root,profile.request,augmented,KnowledgeRouting.template(prefs.template,profile),"assistant:"+sid)
+                        else LocalGguf.answer(root,profile.request,augmented,KnowledgeRouting.template(prefs.template,profile),"assistant:"+sid)
                     }else if (localRoute) {
                         LocalGguf.answer(root, msg, augmented, prefs.template, "assistant:" + sid)
                     } else if (provider != null) {
@@ -1437,8 +1439,7 @@ class MainActivity : AppCompatActivity() {
                             add(ChatMessage("user", msg))
                         })
                     } else "[L0] Select an active GGUF or enable a cloud provider."
-                    val archivedReply=if(localRoute&&command==null)KnowledgeRouting.localReply(reply) else reply
-                    assistantSessions.append(sid, ChatMessage("assistant", archivedReply))
+                    assistantSessions.append(sid, ChatMessage("assistant",reply,localOnly=localRoute||command!=null||profile!=null||provider==null))
                 } catch (e: Exception) {
                     assistantError = e.message ?: e.javaClass.simpleName
                     runCatching { assistantSessions.append(sid, ChatMessage("assistant", "[AI error] " + assistantError)) }

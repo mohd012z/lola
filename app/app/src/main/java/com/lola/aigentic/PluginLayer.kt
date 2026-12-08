@@ -132,7 +132,7 @@ class ProviderStore(private val dir: File,private val codec:CredentialCodec?=nul
 // Chat client (OpenAI-compatible)
 // --------------------------------------------------------------------------
 
-data class ChatMessage(val role: String, val content: String)
+data class ChatMessage(val role: String, val content: String, val localOnly: Boolean = false)
 
 open class ChatClient {
     class ChatError(msg: String) : Exception(msg)
@@ -650,8 +650,9 @@ class ChatSessions(private val dir: File) {
         if(t<=0)return null
         val role=line.substring(0,t)
         val raw=line.substring(t+1)
-        return if(role.startsWith("v2:")) {
-            runCatching { ChatMessage(role.removePrefix("v2:"),org.json.JSONArray("["+raw+"]").getString(0)) }.getOrNull()
+        return if(role.startsWith("v3:")||role.startsWith("v2:")) {
+            val privateLocal=role.startsWith("v3:")
+            runCatching { ChatMessage(role.substringAfter(':'),org.json.JSONArray("["+raw+"]").getString(0),privateLocal) }.getOrNull()
         } else ChatMessage(role,raw)
     }
     /** Stream canonical rows with stable 1-based source IDs; no history count cap. */
@@ -800,7 +801,7 @@ class ChatSessions(private val dir: File) {
                 val terminated=java.io.RandomAccessFile(log,"r").use { f -> f.seek(f.length()-1);f.read()==10 }
                 if(!terminated)log.appendText("\n",Charsets.UTF_8)
             }
-            log.appendText("v2:"+msg.role+"\t"+org.json.JSONObject.quote(msg.content)+"\n",Charsets.UTF_8)
+            log.appendText((if(msg.localOnly)"v3:" else "v2:")+msg.role+"\t"+org.json.JSONObject.quote(msg.content)+"\n",Charsets.UTF_8)
             synchronized(tailCache) { tailCache.keys.removeAll { it.startsWith(id+":") } }
             synchronized(countCache) { countCache.remove(id) }
         }

@@ -14,6 +14,50 @@ class KnowledgePrivacyTest {
         assertFalse(BrainMemory.safeForOnline(ChatMessage("user","/kb add private | invoiceTotal")))
         assertFalse(BrainMemory.safeForOnline(ChatMessage("assistant","[KNOWLEDGE] confidential note")))
     }
+    @Test fun localConversationProvenanceSurvivesRestartWithoutChangingText(){
+        val root=Files.createTempDirectory("lola-private-history").toFile()
+        try {
+            val sessions=ChatSessions(root)
+            val id=sessions.create("private",null)
+            val original=ChatMessage("user","private invoiceTotal\n    source",true)
+            sessions.append(id,original)
+            sessions.append(id,ChatMessage("assistant","private invoiceTotal result",true))
+            sessions.append(id,ChatMessage("user","online invoiceTotal"))
+            val reopened=ChatSessions(root)
+            assertEquals(original,reopened.at(id,1))
+            assertEquals(original.content,reopened.load(id).first().content)
+            assertTrue(BrainMemory.usable(original))
+            assertFalse(BrainMemory.safeForOnline(original))
+            val context=ConversationContext.history(reopened.load(id))
+            assertEquals(listOf(ChatMessage("user","online invoiceTotal")),context)
+            val brain=BrainMemory(listOf(BrainMemory.Archive("chat",reopened)))
+            assertTrue(brain.context("invoiceTotal","chat",id,false).contains("private invoiceTotal"))
+            assertFalse(brain.context("invoiceTotal","chat",id,true).contains("private invoiceTotal"))
+        }finally{root.deleteRecursively()}
+    }
+    @Test fun cloudAgentDoesNotExecuteLocalToolsOrLeakOfflineTurns(){
+        val root=Files.createTempDirectory("lola-private-route").toFile()
+        try{
+            val sessions=ChatSessions(File(root,"chat"))
+            val providers=ProviderStore(File(root,"providers"))
+            providers.save(Provider("stub","stub","https://example.invalid","","model",true))
+            var offline=true
+            var calls=0
+            var wire=""
+            val client=object:ChatClient(){
+                override fun complete(p:Provider,messages:List<ChatMessage>):String{calls++;wire=messages.joinToString("\n"){it.content};return "cloud"}
+            }
+            val r=ChatRunner(providers,sessions,client,{error("local tools must not run")},{"system"},{"PRIVATE_WORKSPACE"},{"status"},
+                localOnly={offline},localSelected={true},localAnswer={_,_,_->"SECRET_PRIVATE_RESPONSE"})
+            r.run("SECRET_PRIVATE_REQUEST invoiceTotal",false)
+            offline=false
+            r.run("analyse invoiceTotal",true)
+            assertEquals(1,calls)
+            assertFalse(wire.contains("SECRET_PRIVATE"))
+            assertFalse(wire.contains("PRIVATE_WORKSPACE"))
+            assertEquals("SECRET_PRIVATE_REQUEST invoiceTotal",sessions.load(r.activeSession!!).first().content)
+        }finally{root.deleteRecursively()}
+    }
     @Test fun profileUsesLocalModelAndKnowledgeAndNeverCloud(){
         val root=Files.createTempDirectory("lola-profile-routing").toFile()
         try{
