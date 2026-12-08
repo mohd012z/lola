@@ -214,7 +214,7 @@ class MainActivity : AppCompatActivity() {
         providerStore = ProviderStore(File(filesDir, "providers"))
         worksStore = WorksStore(File(filesDir, "works"))
         chatSessions = ChatSessions(File(filesDir, "chat"))
-        activeSession = chatSessions.list().firstOrNull()?.id
+        activeSession = chatSessions.list().firstOrNull { it.workId == null && !isSpecial(it.id) }?.id
         prefs = loadPrefs()
         // API 33+: ask once for the notification the overlay service shows.
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -786,15 +786,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         fun worksSummary(): String {
-            val ws = worksStore.works()
-            if (ws.isEmpty()) return "E1 observed: 0 works (file workspaces)"
+            val ws = worksStore.works().filter { it["id"] == workId }
+            if (ws.isEmpty()) return "E1 observed: no workspace bound"
             return "E1 observed: " + ws.joinToString("; ") {
                 "\"${it["name"]}\" (${(it["files"] as List<WorkFile>).size} files)${if (it["id"] == activeWork) " [ACTIVE]" else ""}"
             }
         }
         fun sessionsSummary(): String {
-            val ss = chatSessions.list()
-            if (ss.isEmpty()) return "E1 observed: 0 chat sessions"
+            val ss = chatSessions.list().filter { it.workId == workId && !isSpecial(it.id) }
+            if (ss.isEmpty()) return "E1 observed: no sessions in this scope"
             return "E1 observed: " + ss.take(10).joinToString("; ") {
                 "\"${it.title}\" (${chatSessions.load(it.id).size} msgs)${if (it.id == activeSession) " [ACTIVE]" else ""}"
             }
@@ -814,7 +814,7 @@ class MainActivity : AppCompatActivity() {
                 val prov = providerStore.active
                 "E1 observed: reachable ${env.reachableLevels.joinToString("")}; " +
                     "active_model=${activeModelId ?: "none"}; provider=${prov?.let { "\"${it.name}\"(" + it.model + ")" } ?: "none"}; " +
-                    "session=${activeSession ?: "none"}; work=${activeWork ?: "none"}"
+                    "work=${workId ?: "none"}"
             },
             readFile = { fileId ->
                 val wid = workId ?: throw AgentTools.AgentToolsError("no active work")
@@ -1206,8 +1206,8 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantEnsure()
             val root = File(filesDir, "models")
             val offline = LocalGguf.offline(root)
-            val provider = if (offline) null else assistantSessions.get(sid)?.providerId
-                ?.let { assistantProviders.get(it) } ?: assistantProviders.active
+            val agent = msg.startsWith("/auto ",true)
+            val provider = if (offline || agent) null else assistantSessions.get(sid)?.providerId?.let { assistantProviders.get(it) }
             assistantPending = true
             assistantError = null
             Thread {
@@ -1216,7 +1216,13 @@ class MainActivity : AppCompatActivity() {
                     val privateDaily = DailyAndroid.isCommand(msg)
                     val daily = if (privateDaily) DailyAndroid.command(this@MainActivity,msg) else null
                     assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
-                    val reply = if (daily != null) daily else if (offline || (provider == null && LocalGguf.selected(root))) {
+                    val reply = if (daily != null) daily else if (agent && LocalGguf.selected(root)) {
+                        val res = ChatAgent(chatClient,agentTools(null)).run(msg,"Private assistant; no workspace bound",null) { prompt ->
+                            LocalGguf.answer(root,prompt,emptyList(),prefs.template,"assistant:" + sid,maxTokensOverride=384,timeoutSeconds=240)
+                        }
+                        res.observations.forEach { assistantSessions.append(sid,ChatMessage("local_tool",it)) }
+                        res.answer
+                    } else if (offline || (provider == null && LocalGguf.selected(root))) {
                         LocalGguf.answer(root, msg, history, prefs.template, "assistant:" + sid)
                     } else if (provider != null) {
                         chatClient.complete(provider, buildList {
@@ -1243,11 +1249,7 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantEnsure()
             val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
             assistantSessions.bindProvider(sid, id)
-            if (id != null) {
-                assistantProviders.list().filter { it.enabled }.forEach { p ->
-                    if (p.id != id) assistantProviders.save(p.copy(enabled = false))
-                }
-            }
+            // Session binding must not modify global provider state.
         }
 
         @android.webkit.JavascriptInterface
@@ -1430,7 +1432,7 @@ class MainActivity : AppCompatActivity() {
             val old=chatSessions.get(id) ?: return false
             val ok=chatSessions.delete(id)
             if (ok) sessionJobs.forget(id)
-            if(ok && activeSession==id){activeSession=chatSessions.list().firstOrNull{it.workId==old.workId}?.id;if(activeSession==null && old.workId!=null)workChat(old.workId)}
+            if(ok && activeSession==id){activeSession=chatSessions.list().firstOrNull{it.workId==old.workId && !isSpecial(it.id)}?.id;if(activeSession==null && old.workId!=null)workChat(old.workId)}
             return ok
         }
 
@@ -1451,7 +1453,8 @@ class MainActivity : AppCompatActivity() {
                 if (sessionJobs.get(sid)?.running == true) { toast("This session is busy"); return }
                 sessionJobs.forget(sid)
                 chatSessions.clear(sid)
-                val fresh = chatSessions.create("Chat", activeWork)
+                val mode = listOf("daily","bubble").firstOrNull{specialId(it)==sid}
+                val fresh = if(mode!=null) specialSession(mode) else chatSessions.create("Chat", activeWork)
                 activeSession = fresh
             }
         }
@@ -1461,6 +1464,7 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun bindProviderForSession(providerId: String): Boolean {
             val sid = activeSession ?: return false
+            if(isSpecial(sid)||chatSessions.get(sid)?.workId!=null)return false
             return runCatching {
                 chatSessions.bindProvider(sid, providerId.ifBlank { null })
             }.isSuccess
