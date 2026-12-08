@@ -26,6 +26,7 @@
     </service>
 
 
+        <receiver android:name=".DailyReminderReceiver" android:exported="false" />
         <activity
             android:name="com.lola.aigentic.MainActivity"
             android:exported="true"
