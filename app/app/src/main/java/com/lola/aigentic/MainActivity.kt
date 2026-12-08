@@ -637,12 +637,20 @@ class MainActivity : AppCompatActivity() {
                 ?.takeIf { pid -> providerStore.get(pid) != null }
             val offline = LocalGguf.offline(File(filesDir, "models"))
             val provider = if (offline || requestWork != null || useAgent) null else bound?.let { providerStore.get(it) } ?: providerStore.active
-            val history = chatSessions.load(sid).takeLast(31)
-            chatSessions.append(sid, ChatMessage("user", msg))
+            val history = chatSessions.load(sid).filter { it.role == "user" || it.role == "assistant" }.takeLast(31)
+            val privateDaily = requestWork == null && DailyAndroid.isCommand(msg)
+            val daily = if(privateDaily) DailyAndroid.command(this,msg) else null
+            chatSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
             var reply: String
             val root = File(filesDir, "models")
             val localRoute = requestWork != null || offline || (provider == null && LocalGguf.selected(root))
-            if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
+            if (daily != null) {
+                reply = daily
+                if(msg.equals("/daily",true)){
+                    val unresolved=history.filter{it.role=="user" && LocalDaily.candidate(it.content)}.map{it.content.take(240)}.distinct().takeLast(5)
+                    if(unresolved.isNotEmpty())reply+="\nPossible unresolved issues (confirm current status):\n"+unresolved.joinToString("\n")
+                }
+            } else if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
                 reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
             } else if (useAgent && localRoute && requestWork != null && !LocalWebsiteProject.matches(msg)) {
                 chatPhase = "Searching selected workspace"
@@ -758,7 +766,7 @@ class MainActivity : AppCompatActivity() {
                         else "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
                 }
             }
-            chatSessions.append(sid, ChatMessage("assistant", reply))
+            chatSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
           } catch (e: Exception) {
             chatError = "chat failed: " + (e.message ?: e.javaClass.simpleName)
           } catch (e: LinkageError) {
@@ -1103,7 +1111,7 @@ class MainActivity : AppCompatActivity() {
             val sid = activeSession
             val arr = JSONArray()
             if (sid != null) chatSessions.load(sid).takeLast(80).forEach {
-                arr.put(JSONObject().put("role", it.role).put("content", it.content))
+                arr.put(JSONObject().put("role", it.role.removePrefix("local_")).put("content", it.content))
             }
             return JSONObject()
                 .put("messages", arr)
