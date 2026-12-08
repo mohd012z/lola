@@ -302,17 +302,42 @@ class WorksStore(private val root: File) {
         return WorkFile(workId, fileId, filename.ifBlank { src.name }, dest.length(), dest.absolutePath)
     }
 
+    /** Save a generated page in a new app-private workspace. Never overwrite imported data. */
+    @Synchronized
+    fun createGeneratedWebsite(html: String): Pair<String, WorkFile> {
+        require(html.toByteArray(Charsets.UTF_8).size <= 256 * 1024) { "Generated file too large" }
+        val id = createWork("Generated website")
+        try {
+            val wd = workDir(id)
+            val fileId = "f" + java.util.UUID.randomUUID().toString().replace("-", "")
+            val dest = File(wd, fileId)
+            check(dest.createNewFile()) { "Generated file already exists" }
+            dest.writeText(html, Charsets.UTF_8)
+            File(wd, fileId + ".name").writeText("index.html")
+            check(dest.readText(Charsets.UTF_8) == html) { "Generated file verification failed" }
+            return id to WorkFile(id, fileId, "index.html", dest.length(), dest.absolutePath)
+        } catch (e: Exception) {
+            removeWork(id)
+            throw e
+        }
+    }
+
     fun removeFile(workId: String, fileId: String): Boolean {
         validateId(workId)
         if (fileId.contains('/') || fileId.contains('\\')) throw WorksError("invalid file id")
-        return File(workDir(workId), fileId).delete()
+        val removed = File(workDir(workId), fileId).delete()
+        if (removed) File(workDir(workId), fileId + ".name").delete()
+        return removed
     }
 
     fun files(workId: String): List<WorkFile> {
         validateId(workId)
         val wd = workDir(workId)
         val files = wd.listFiles { f -> f.isFile && f.name.startsWith("f") && !f.name.contains('.') } ?: return emptyList()
-        return files.map { WorkFile(workId, it.name, it.name, it.length(), it.absolutePath) }
+        return files.map { f ->
+            val label = File(wd, f.name + ".name").takeIf { it.isFile }?.readText()?.take(128) ?: f.name
+            WorkFile(workId, f.name, label, f.length(), f.absolutePath)
+        }
             .sortedBy { it.path }
     }
 
