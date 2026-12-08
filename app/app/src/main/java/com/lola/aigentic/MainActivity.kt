@@ -532,13 +532,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val f = File.createTempFile("hf_", ".gguf", cacheDir)
                 tmp = f
-                val c = (java.net.URL(hfUrl(rec)).openConnection() as java.net.HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 20_000
-                    readTimeout = 60_000
-                    instanceFollowRedirects = true
-                    setRequestProperty("Accept-Encoding", "identity")
-                }
+                val c = HfDownloadPolicy.open(hfUrl(rec))
                 conn = c
                 val code = c.responseCode
                 if (code == 401 || code == 403) error("Model requires access approval; open model page and import manually")

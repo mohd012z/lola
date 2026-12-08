@@ -79,6 +79,7 @@ Java_com_lola_aigentic_LocalGguf_nativeLoadModel(JNIEnv* env, jobject, jstring p
     free_runtime();
     llama_backend_init();
     llama_model_params mparams = llama_model_default_params();
+    mparams.check_tensors = true;
     mparams.progress_callback = load_progress;
     mparams.progress_callback_user_data = nullptr;
     g_model = llama_model_load_from_file(raw, mparams);

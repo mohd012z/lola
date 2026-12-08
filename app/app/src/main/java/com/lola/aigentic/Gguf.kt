@@ -18,9 +18,9 @@ import java.io.RandomAccessFile
 object Gguf {
     const val MAGIC = 0x46554747.toInt() // b"GGUF" little-endian
     val KNOWN_VERSIONS = setOf(1, 2, 3)
-    const val MAX_TENSOR_COUNT = 10_000_000L
-    const val MAX_KV_COUNT = 10_000_000L
-    const val MAX_ARRAY_COUNT = 10_000_000L
+    const val MAX_TENSOR_COUNT = 100_000L
+    const val MAX_KV_COUNT = 100_000L
+    const val MAX_ARRAY_COUNT = 2_000_000L
     const val MAX_STRING_LEN = 1L shl 20
     const val DEFAULT_PARSE_LIMIT = 64L * 1024 * 1024
 
@@ -57,7 +57,7 @@ object Gguf {
                 ?: (metadata["general.context_length"] as? Number)?.toLong()
         val fileType: Int? = (metadata["general.file_type"] as? Number)?.toInt()
         val totalParams: Long
-            get() = tensors.fold(0L) { acc, t -> acc + t.dimensions.fold(1L) { a, b -> a * b } }
+            get() = tensors.fold(0L) { acc, t -> Math.addExact(acc, t.dimensions.fold(1L) { a, b -> Math.multiplyExact(a, b) }) }
     }
 
     /** Bounded little-endian reader over a RandomAccessFile (max [limit] bytes). */
@@ -104,7 +104,7 @@ object Gguf {
 
         fun string(): String {
             val len = u64()
-            if (len > MAX_STRING_LEN) throw GgufError("implausibly long GGUF string: $len bytes")
+            if (len < 0 || len > MAX_STRING_LEN) throw GgufError("implausibly long GGUF string: $len bytes")
             return take(len.toInt()).toString(Charsets.UTF_8)
         }
 
@@ -113,7 +113,7 @@ object Gguf {
             VT.I8 -> i8().toLong()
             VT.U16 -> u16().toLong()
             VT.I16 -> i16().toLong()
-            VT.U32 -> u32().toLong()
+            VT.U32 -> u32().toLong() and 0xffffffffL
             VT.I32 -> i32().toLong()
             VT.F32 -> f32()
             VT.BOOL -> { val b = u8(); if (b > 1) throw GgufError("invalid GGUF bool value: $b"); b == 1 }
@@ -121,7 +121,7 @@ object Gguf {
             VT.ARRAY -> {
                 val etype = u32()
                 val count = u64()
-                if (count > MAX_ARRAY_COUNT) throw GgufError("implausibly large GGUF array: $count")
+                if (count < 0 || count > MAX_ARRAY_COUNT || etype == VT.ARRAY) throw GgufError("implausibly large GGUF array: $count")
                 (0L until count).map { value(etype) }
             }
             VT.U64 -> u64()
@@ -142,7 +142,7 @@ object Gguf {
             val version = r.u32()
             val tensorCount = r.u64()
             val kvCount = r.u64()
-            if (tensorCount > MAX_TENSOR_COUNT || kvCount > MAX_KV_COUNT)
+            if (tensorCount < 0 || kvCount < 0 || tensorCount > MAX_TENSOR_COUNT || kvCount > MAX_KV_COUNT)
                 throw GgufError("implausible counts: tensor=$tensorCount kv=$kvCount")
 
             val issues = mutableListOf<String>()
@@ -160,6 +160,7 @@ object Gguf {
                     issues += "unknown value type $vtype in key '$key'"
                     break // cannot safely skip an unknown-typed value; stop metadata
                 }
+                if (metadata.containsKey(key)) throw GgufError("duplicate metadata key")
                 metadata[key] = r.value(vtype)
             }
 
@@ -168,10 +169,10 @@ object Gguf {
             for (i in 0 until tensorCount.toInt()) {
                 val name = r.string()
                 val nd = r.u32()
-                if (nd > 4) throw GgufError("tensor '$name' has $nd dimensions (>4)")
-                val dims = LongArray(nd) { r.u64() }
+                if (nd !in 1..4) throw GgufError("tensor '$name' has $nd dimensions (>4)")
+                val dims = LongArray(nd) { r.u64().also { if (it <= 0) throw GgufError("invalid dimension") } }
                 val type = r.u32()
-                val offset = r.u64()
+                val offset = r.u64().also { if (it < 0) throw GgufError("invalid offset") }
                 tensors += TensorInfo(name, nd, dims, type, offset)
             }
 
