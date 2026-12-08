@@ -20,6 +20,8 @@ import com.msa.lola.model.AndroidModelLoader
 import com.msa.lola.security.SecretStore
 import com.msa.lola.settings.LolaProviderSettingsScreen
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.msa.lola.engine.RoutingMode
 import kotlinx.coroutines.launch
 
@@ -31,20 +33,19 @@ fun LolaLiveChatScreen(
     secrets: SecretStore,
     factory: ProviderFactory,
 ) {
-    var showSettings by remember { mutableStateOf(false) }
-    if (showSettings) {
-        LolaProviderSettingsScreen(configRepo, secrets, factory) { showSettings = false }
-        return
-    }
-    var prompt by remember { mutableStateOf("") }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var modeMenu by remember { mutableStateOf(false) }
+    var attachMenu by remember { mutableStateOf(false) }
+    var showStatus by remember { mutableStateOf(false) }
+    var prompt by rememberSaveable { mutableStateOf("") }
     var state: ChatBridgeState by remember { mutableStateOf(ChatBridgeState.Idle) }
     var stopRequested by remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf(RoutingMode.AUTO) }
+    var mode by rememberSaveable { mutableStateOf(RoutingMode.AUTO) }
     // Phase A: agent mode — the cloud orchestrates with lola's real tools
     // (local_answer -> on-device engine, recall -> memory). When on, sending
     // routes to bridge.submitAgent and the routing chips below are ignored.
-    var agentMode by remember { mutableStateOf(false) }
-    var mseepeeMode by remember { mutableStateOf(false) }
+    var agentMode by rememberSaveable { mutableStateOf(false) }
+    var mseepeeMode by rememberSaveable { mutableStateOf(false) }
     // Phase A: live agent progress line ("agent • round 2 • calling local_answer").
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -61,15 +62,28 @@ fun LolaLiveChatScreen(
         }
     }
     var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
+    var modelBusy by remember { mutableStateOf(true) }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            val health = modelLoader.importAndLoad(uri)
-            modelStatus = health.detail
+            modelBusy = true
+            modelStatus = "Loading GGUF…"
+            try {
+                modelStatus = modelLoader.importAndLoad(uri).detail
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                modelStatus = "Model load failed: ${e.message ?: "unknown"}"
+            } finally { modelBusy = false }
         }
     }
     LaunchedEffect(Unit) {
-        val health = modelLoader.restoreActive()
-        modelStatus = health.detail
+        try {
+            modelStatus = modelLoader.restoreActive().detail
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            modelStatus = "Model restore failed: ${e.message ?: "unknown"}"
+        } finally { modelBusy = false }
     }
 
     // P45 (thread P19E, §6): screen-close / rotation cancels every in-flight
@@ -92,31 +106,85 @@ fun LolaLiveChatScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("LOLA", style = MaterialTheme.typography.headlineMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (mseepeeMode) "MSEEPE" else if (agentMode) "AGENT" else mode.name, style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { showSettings = true }) { Text("Provider") }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { modelPicker.launch(arrayOf("application/octet-stream", "application/*")) }) {
-                Text("Select GGUF")
-            }
-            Text(modelStatus, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        }
-
+    val loading = state is ChatBridgeState.Loading
+    val selectedMode = when {
+        mseepeeMode -> "MSEEPEE"
+        agentMode -> "Agent"
+        mode == RoutingMode.LOCAL_ONLY -> "Local only"
+        mode == RoutingMode.HYBRID -> "Hybrid"
+        else -> "Auto"
+    }
+    if (showSettings) {
+        LolaProviderSettingsScreen(configRepo, secrets, factory) { showSettings = false }
+        return
+    }
+    if (showStatus) {
+        AlertDialog(
+            onDismissRequest = { showStatus = false },
+            title = { Text("Runtime & workspace") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Mode: $selectedMode")
+                    Text("Model: $modelStatus")
+                    Text("Workspace: $workStatus")
+                    Text("Local only prevents cloud fallback. Agent, MSEEPEE, Auto and Hybrid may use configured providers.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showStatus = false }) { Text("Close") } },
+        )
+    }
+    Column(
+        Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { folderPicker.launch(null) }) { Text("Import Work folder") }
-            Spacer(Modifier.width(8.dp))
-            Text(workStatus, style = MaterialTheme.typography.bodySmall)
+            Text("MSA.LOLA", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box {
+                TextButton(onClick = { modeMenu = true }, enabled = !loading && !modelBusy,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("$selectedMode ▾") }
+                DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                    RoutingMode.entries.forEach { item ->
+                        val label = when (item) {
+                            RoutingMode.LOCAL_ONLY -> "Local only · no cloud"
+                            RoutingMode.AUTO -> "Auto · cloud capable"
+                            RoutingMode.HYBRID -> "Hybrid · cloud capable"
+                        }
+                        DropdownMenuItem(text = { Text(label) }, onClick = {
+                            mode = item; agentMode = false; mseepeeMode = false; modeMenu = false
+                        })
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("Agent · cloud capable") }, onClick = {
+                        agentMode = true; mseepeeMode = false; modeMenu = false
+                    })
+                    DropdownMenuItem(text = { Text("MSEEPEE · engineering") }, onClick = {
+                        mseepeeMode = true; agentMode = false; modeMenu = false
+                    })
+                }
+            }
+            TextButton(onClick = { showSettings = true }, enabled = !loading && !modelBusy,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("Settings") }
         }
+        TextButton(onClick = { showStatus = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp)) {
+            Text(modelStatus, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Details")
+        }
+        HorizontalDivider()
 
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             when (val current = state) {
-                ChatBridgeState.Idle -> Text("Ask LOLA anything.")
+                ChatBridgeState.Idle -> Column(Modifier.fillMaxWidth().padding(top = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("How can I help?", style = MaterialTheme.typography.headlineSmall)
+                    Text("Ask a question, analyze code, or import a local work folder using +.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text("For private work, select Local only before sending.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 ChatBridgeState.Loading -> Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -166,52 +234,33 @@ fun LolaLiveChatScreen(
             }
         }
 
-        // Phase A: agent toggle. When on, it supersedes the routing chips
-        // (the agent path is cloud-orchestrated with on-device tools).
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
-                selected = mseepeeMode,
-                onClick = { mseepeeMode = !mseepeeMode; if (mseepeeMode) agentMode = false },
-                label = { Text("MSEEPE") },
-            )
-            FilterChip(
-                selected = agentMode,
-                onClick = { agentMode = !agentMode; if (agentMode) mseepeeMode = false },
-                label = { Text("Agent") },
-                trailingIcon = {
-                    Text(
-                        if (agentMode) "ON" else "OFF",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                },
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                if (mseepeeMode) "Coding • research • summaries (review first)" else "Cloud plans • lola tools execute",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.align(Alignment.CenterVertically),
-            )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            RoutingMode.entries.forEach { item ->
-                FilterChip(
-                    selected = !agentMode && !mseepeeMode && mode == item,
-                    enabled = !agentMode && !mseepeeMode,
-                    onClick = { mode = item },
-                    label = { Text(item.name) },
-                )
+        HorizontalDivider()
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom) {
+            Box {
+                OutlinedButton(onClick = { attachMenu = true }, enabled = !loading && !modelBusy,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    contentPadding = PaddingValues(0.dp)) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                    DropdownMenuItem(text = { Text("Import Work folder") }, onClick = {
+                        attachMenu = false; folderPicker.launch(null)
+                    })
+                    DropdownMenuItem(text = { Text("Select GGUF model") }, onClick = {
+                        attachMenu = false; modelPicker.launch(arrayOf("application/octet-stream", "application/*"))
+                    })
+                    DropdownMenuItem(text = { Text("Workspace & model details") }, onClick = {
+                        attachMenu = false; showStatus = true
+                    })
+                }
             }
-        }
-
-        val loading = state is ChatBridgeState.Loading
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = prompt,
                 onValueChange = { prompt = it },
                 modifier = Modifier.weight(1f),
                 label = { Text(if (mseepeeMode) "MSEEPE task" else if (agentMode) "Message (agent)" else "Message") },
                 enabled = !loading,
+                minLines = 1,
+                maxLines = 4,
             )
             // P45 (thread P19E, §9 Concurrency): Stop mid-generation — the
             // transport aborts the live connection, the session is CANCELLED,
@@ -220,7 +269,7 @@ fun LolaLiveChatScreen(
                 Button(onClick = {
                     stopRequested = true
                     if (!bridge.stopCurrent()) state = ChatBridgeState.Stopped
-                }) { Text("Stop") }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop") }
             } else {
                 Button(
                     onClick = {
@@ -251,7 +300,8 @@ fun LolaLiveChatScreen(
                             if (state is ChatBridgeState.Ready) prompt = ""
                         }
                     },
-                    enabled = prompt.isNotBlank(),
+                    enabled = prompt.isNotBlank() && !modelBusy,
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(if (agentMode || mseepeeMode) "Run" else "Send") }
             }
         }
