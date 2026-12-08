@@ -23,6 +23,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: app/**/*.gradle*
       - name: Install Android SDK platform + build tools
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -85,12 +87,16 @@ jobs:
             grep -F 'OK (1 test)' /tmp/lola-offline-proof.txt
             adb logcat -d -s LOLA_OFFLINE_PROOF:I | tee /tmp/lola-offline-native.txt
             grep -F 'Native GGUF generated two responses' /tmp/lola-offline-native.txt
+            adb shell am instrument -w -r -e class com.lola.aigentic.SecurityKnowledgeTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-security-knowledge.txt
+            grep -F 'OK (3 tests)' /tmp/lola-security-knowledge.txt
       - name: Upload real inference evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lola-aigentic-offline-proof
-          path: /tmp/lola-offline-*.txt
+          path: |
+            /tmp/lola-offline-*.txt
+            /tmp/lola-security-knowledge.txt
           if-no-files-found: warn
 
       - name: Upload JVM test evidence

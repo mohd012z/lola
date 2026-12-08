@@ -1,0 +1,69 @@
+package com.lola.aigentic
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class SecurityKnowledgeTest {
+    @Test fun sqliteFtsScopeAndDeletionSurviveRestart(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="test-knowledge-"+java.util.UUID.randomUUID()+".db"
+        try {
+            val a=KnowledgeStore(ctx,name)
+            val id=a.add("alpha","Invoice calculation","invoiceTotal uses subtotal")
+            a.add("beta","Invoice calculation","invoiceTotal other workspace")
+            a.add(null,"Invoice rule","invoiceTotal general note")
+            assertEquals(2,a.search("invoiceTotal","alpha").size)
+            assertFalse(a.context("invoiceTotal","alpha").contains("other workspace"))
+            a.close()
+            val reopened=KnowledgeStore(ctx,name)
+            try {
+                assertEquals("invoiceTotal uses subtotal",reopened.note("alpha",id)?.body)
+                assertNull(reopened.note("beta",id))
+                assertFalse(reopened.delete("beta",id))
+                assertTrue(reopened.delete("alpha",id))
+                assertNull(reopened.note("alpha",id))
+                assertEquals(1,reopened.search("invoiceTotal","alpha").size)
+                assertTrue(reopened.search("missing\" OR *","alpha").isEmpty())
+            }finally{reopened.close()}
+        }finally{ctx.deleteDatabase(name)}
+    }
+    @Test fun userCreatedAgentPersistsAndResolvesExplicitRequest(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="test-agent-"+java.util.UUID.randomUUID()+".db"
+        try {
+            KnowledgeStore(ctx,name).use{it.saveAgent("hermes","Explain root cause and tests.")}
+            KnowledgeStore(ctx,name).use{db->
+                val agent=db.invocation("/agent run hermes | explain Kotlin")!!
+                assertEquals("hermes",agent.name)
+                assertEquals("explain Kotlin",agent.request)
+                assertTrue(KnowledgeRouting.template("system",agent).contains("Explain root cause and tests."))
+                assertNull(db.invocation("explain Kotlin"))
+                assertTrue(db.command("/agent delete hermes",null)!!.contains("Deleted"))
+                assertNull(db.agent("hermes"))
+            }
+        }finally{ctx.deleteDatabase(name)}
+    }
+    @Test fun androidKeystoreMigratesLegacyKeyAndRejectsWrongIdentity(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(ctx.cacheDir,"test-provider-"+java.util.UUID.randomUUID()).apply{mkdirs()}
+        try{
+            val id="test-provider"
+            val secret="fixture-not-a-real-provider-key"
+            ProviderStore(dir).save(Provider(id,"Test","https://example.invalid",secret,"model",true))
+            val secured=ProviderStore(dir,AndroidCredentialVault)
+            assertEquals(secret,secured.get(id)?.apiKey)
+            val json=org.json.JSONObject(File(dir,id+".json").readText())
+            assertEquals("",json.getString("api_key"))
+            assertFalse(File(dir,id+".json").readText().contains(secret))
+            val encrypted=json.getString("api_key_encrypted")
+            assertEquals(secret,AndroidCredentialVault.open(id,encrypted))
+            assertTrue(runCatching{AndroidCredentialVault.open("wrong-id",encrypted)}.isFailure)
+            assertNotEquals(encrypted,AndroidCredentialVault.seal(id,secret))
+        }finally{dir.deleteRecursively()}
+    }
+}

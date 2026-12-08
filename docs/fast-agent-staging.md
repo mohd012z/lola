@@ -35,3 +35,6 @@ Android platform BiometricPrompt (API 30+, Class 3 or device credential) and dev
 
 ## SQLite knowledge and agent profiles
 User-curated KB uses Android SQLite WAL and FTS4 with parameterized query, atomic notes/index updates and work scope plus general notes. Commands /kb add/search/list/read/delete and /agent create/list/delete/run. Explicit custom profile uses the local GGUF model, with no autonomous tools or provider calls. Main, Assistant and Overlay connect to the same store; KB snippets are injected into local memory. Profile commands/results are filtered from automatic online history. This is not a complete agent SDK, full archive migration, document OCR pipeline, or encrypted database. Delete a KB note does not erase its historical chat records.
+
+## Window manager and security instrumentation
+External overlay has draggable title and resize grip, bounded dimensions/position, scrollable transcript and preferences restored when reopened. App lock deliberately blocks the external overlay, and main activity is resizable. Android emulator instrumentation verifies real SQLite FTS scope/deletion/reopen, persisted custom profile and Android Keystore migration/identity authentication. It does not prove physical biometric matching or overlay ergonomics. Gradle dependency cache is enabled to reduce repeat downloads; Maven 429 can still block first builds.
