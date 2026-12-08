@@ -43,11 +43,16 @@ jobs:
           test -f "$APK"
           unzip -l "$APK" | tee /tmp/lola-apk-contents.txt
           grep -q "lib/arm64-v8a/liblola_llama.so" /tmp/lola-apk-contents.txt
-          grep -q "AndroidManifest.xml" /tmp/lola-apk-contents.txt
+          grep -q "AndroidManifest.xml" /tmp/lola-apk-contents.txt"
+          for abi in arm64-v8a x86_64; do
+            unzip -p "$APK" "lib/$abi/liblola_llama.so" > "/tmp/lola-$abi.so"
+            test "$(stat -c%s "/tmp/lola-$abi.so")" -gt 1000000
+            readelf -Ws "/tmp/lola-$abi.so" | grep "Java_com_msa_lola_engine_JniGgufNativeBridge_nativeRuntimeLinked" > /dev/null
+          done
       - name: Report real-runtime proof boundary
         run: |
           test -f "third_party/llama.cpp/CMakeLists.txt"
-          echo "Pinned llama.cpp source was compiled through the Android native build."
+          echo "APK native libraries passed size and JNI linked-runtime symbol checks; actual inference requires device testing."
           echo "::warning::Install, launch, real GGUF load/inference, lifecycle, and physical resource behavior require emulator/device evidence."
       - id: apk_upload
         continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
@@ -63,6 +68,11 @@ jobs:
           name: lola-debug-androidtest-apk-build-verified
           path: android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+      - name: Download small real GGUF for offline proof
+        run: |
+          curl --fail --location --retry 3 --output /tmp/model.gguf https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q2_K.gguf
+          test "$(stat -c%s /tmp/model.gguf)" -gt 80000000
+          test "$(stat -c%s /tmp/model.gguf)" -lt 100000000
       - name: Require usable KVM for device QA
         run: |
           if [ ! -c /dev/kvm ]; then
@@ -174,3 +184,9 @@ jobs:
             # purpose.)
             grep -q "OK (" /tmp/instr-adversarial.txt
             grep -q "OK (" /tmp/instr-credential.txt
+            adb push /tmp/model.gguf /data/local/tmp/lola-model.gguf
+            adb shell svc wifi disable
+            adb shell svc data disable || true
+            adb shell am instrument -w -r -e lolaModelPath /data/local/tmp/lola-model.gguf -e class com.msa.lola.engine.RealGgufInferenceInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner > /tmp/real-gguf.txt 2>&1
+            cat /tmp/real-gguf.txt
+            grep -Eq 'OK \(1 test\)' /tmp/real-gguf.txt

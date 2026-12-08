@@ -4,7 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -13,7 +13,7 @@ import java.io.File
  * P48 (thread P19H): the real-runtime proof boundary — a REAL GGUF model is
  * loaded through the JNI and used to generate text offline on a device.
  *
- * P48 @Ignore's this by default: the connectedCheck CI job runs WITHOUT the
+ * P48 skips only when no explicit model argument is provided: the connectedCheck CI job runs WITHOUT the
  * lolaModelPath argument (no model is provisioned there), and a missing
  * required argument used to hard-fail the suite. Run it explicitly on a
  * device/emulator with the argument:
@@ -24,11 +24,11 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class RealGgufInferenceInstrumentedTest {
     @Test
-    @Ignore("P48: requires the lolaModelPath instrumentation argument; CI runs the P19H adversarial suite without a model — run explicitly on-device when a GGUF fixture is available")
     fun loadsRealModelAndGeneratesOfflineText() = runBlocking {
         val args = InstrumentationRegistry.getArguments()
         val modelPath = args.getString("lolaModelPath")
-            ?: error("lolaModelPath instrumentation argument is required")
+        assumeTrue("Explicit real-model run requires lolaModelPath", !modelPath.isNullOrBlank())
+        requireNotNull(modelPath)
         val model = File(modelPath)
         assertTrue("GGUF model missing: $modelPath", model.isFile)
 

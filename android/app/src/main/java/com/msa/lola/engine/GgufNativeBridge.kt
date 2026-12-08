@@ -17,6 +17,7 @@ interface GgufNativeBridge {
     fun loadModel(path: String, config: GgufRuntimeConfig = GgufRuntimeConfig()): Boolean
     fun generate(prompt: String, maxNewTokens: Int = 128): String
     fun unload()
+    fun lastError(): String = "Native model load failed"
 }
 
 class UnavailableGgufNativeBridge : GgufNativeBridge {

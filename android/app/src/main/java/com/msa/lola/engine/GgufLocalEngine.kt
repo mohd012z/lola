@@ -21,11 +21,17 @@ class GgufLocalEngine(
         }
         native.unload()
         ready = native.loadModel(path, config)
+        // Retry with smaller context only for context allocation failures.
+        val effective = if (!ready && config.contextTokens > 512 && native.lastError().startsWith("Context allocation failed")) {
+            val compact = config.copy(contextTokens = 512, maxNewTokens = minOf(config.maxNewTokens, 128))
+            ready = native.loadModel(path, compact)
+            compact
+        } else config
         modelPath = if (ready) path else null
-        if (ready) runtimeConfig = config
+        if (ready) runtimeConfig = effective
         return ProviderHealth(
             ready,
-            if (ready) "GGUF model loaded" else "Native GGUF runtime unavailable or model load failed"
+            if (ready) "GGUF model loaded" else native.lastError()
         )
     }
 

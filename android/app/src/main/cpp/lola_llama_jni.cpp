@@ -4,13 +4,28 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <android/log.h>
+#include <cstdint>
 
-#ifdef LOLA_HAS_LLAMA_CPP
-#include "llama.h"
+#ifndef LOLA_HAS_LLAMA_CPP
+#error Real llama.cpp runtime is mandatory
 #endif
+#include "llama.h"
 
 namespace {
 std::mutex g_mutex;
+std::mutex g_error_mutex;
+std::string g_load_error;
+void runtime_log(ggml_log_level level, const char* text, void*) {
+    if (text == nullptr) return;
+    if (level == GGML_LOG_LEVEL_ERROR) {
+        std::lock_guard<std::mutex> guard(g_error_mutex);
+        g_load_error.append(text);
+        if (g_load_error.size() > 2048) g_load_error.erase(0, g_load_error.size() - 2048);
+    }
+    if (level == GGML_LOG_LEVEL_ERROR || level == GGML_LOG_LEVEL_WARN)
+        __android_log_write(level == GGML_LOG_LEVEL_ERROR ? ANDROID_LOG_ERROR : ANDROID_LOG_WARN, "LOLA-GGUF", text);
+}
 #ifdef LOLA_HAS_LLAMA_CPP
 llama_model* g_model = nullptr;
 llama_context* g_ctx = nullptr;
@@ -48,20 +63,30 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeLoadModel(JNIEnv* env, jobjec
     if (raw == nullptr) return JNI_FALSE;
     std::lock_guard<std::mutex> lock(g_mutex);
     free_runtime();
+    { std::lock_guard<std::mutex> guard(g_error_mutex); g_load_error.clear(); }
+    llama_log_set(runtime_log, nullptr);
     llama_backend_init();
     llama_model_params mparams = llama_model_default_params();
+    mparams.n_gpu_layers = 0;
+    mparams.use_mmap = true;
     g_model = llama_model_load_from_file(raw, mparams);
     env->ReleaseStringUTFChars(path, raw);
-    if (g_model == nullptr) return JNI_FALSE;
+    if (g_model == nullptr) {
+        std::lock_guard<std::mutex> guard(g_error_mutex);
+        g_load_error = "Model loader rejected GGUF: " + g_load_error;
+        return JNI_FALSE;
+    }
 
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(context_tokens);
-    cparams.n_batch = static_cast<uint32_t>(std::min<jint>(512, context_tokens));
+    cparams.n_batch = static_cast<uint32_t>(std::min<jint>(256, context_tokens));
+    cparams.n_ubatch = cparams.n_batch;
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
     cparams.n_threads = static_cast<int32_t>(std::min<unsigned>(static_cast<unsigned>(threads), hw));
     cparams.n_threads_batch = cparams.n_threads;
     g_ctx = llama_init_from_model(g_model, cparams);
     if (g_ctx == nullptr) {
+        { std::lock_guard<std::mutex> guard(g_error_mutex); g_load_error = "Context allocation failed: " + g_load_error; }
         free_runtime();
         return JNI_FALSE;
     }
@@ -142,4 +167,17 @@ Java_com_msa_lola_engine_JniGgufNativeBridge_nativeUnload(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     free_runtime();
 #endif
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_msa_lola_engine_JniGgufNativeBridge_nativeLastError(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> guard(g_error_mutex);
+    // JNI modified UTF-8 is not arbitrary UTF-8; diagnostics use ASCII safely.
+    std::string safe = g_load_error;
+    for (char& c : safe) if (static_cast<unsigned char>(c) >= 128 || c == '\0') c = '?';
+    return env->NewStringUTF(safe.c_str());
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_msa_lola_engine_JniGgufNativeBridge_nativeRuntimeLinked(JNIEnv*, jobject) {
+    return llama_max_devices() > 0 ? JNI_TRUE : JNI_FALSE;
 }
