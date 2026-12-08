@@ -299,7 +299,10 @@ class ChatOverlayService : Service() {
         if(r.busy || input?.isEnabled==false)return
         input?.setText("");input?.isEnabled=false
         thread(name="lola-mini-send"){
-            try { r.run(text,false) } finally {mainHandler.post{input?.isEnabled=true}}
+            try {
+                val daily=DailyAndroid.command(this,text)
+                if(daily==null)r.run(text,false) else {val sid=r.ensureSession();r.sessions.append(sid,ChatMessage("local_user",text));r.sessions.append(sid,ChatMessage("local_assistant",daily))}
+            } finally {mainHandler.post{input?.isEnabled=true}}
         }
     }
 
@@ -316,7 +319,7 @@ class ChatOverlayService : Service() {
                             lastRendered = log.size
                             val sb = StringBuilder()
                             log.takeLast(14).forEach { m ->
-                                val who = when (m.role) {
+                                val who = when (m.role.removePrefix("local_")) {
                                     "user" -> "You"
                                     "assistant" -> "LOLA"
                                     "agent" -> "LOLA·agent"
