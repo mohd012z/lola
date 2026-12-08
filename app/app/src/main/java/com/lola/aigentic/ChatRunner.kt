@@ -59,14 +59,14 @@ class ChatRunner(
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
             val localRoute = offline || (provider == null && localSelected())
-            if (!useAgent && localRoute) {
+            if (localRoute && (!useAgent || FastContext.direct(msg))) {
                 reply = try {
                     localAnswer?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")
                 } catch (e: Exception) {
                     lastError = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
                 }
-            } else if (useAgent) {
+            } else if (useAgent && !FastContext.direct(msg)) {
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
@@ -96,7 +96,7 @@ class ChatRunner(
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", template()))
-                    addAll(history)
+                    addAll(ConversationContext.history(history))
                     add(ChatMessage("user", msg))
                 }
                 try {

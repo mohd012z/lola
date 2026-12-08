@@ -47,6 +47,55 @@ class EngineeringTaskTest {
     @Test(expected=IllegalArgumentException::class) fun unexpectedFieldsRejected() {
         PatchPreview.parse("""{"path":"A.kt","before":"x","after":"y","command":"run"}""")
     }
+    /** Execute only a hard-coded, trusted test fixture on the Linux JVM CI runner.
+     *  No generated or user-provided source is executed by the APK. */
+    @Test fun repairedJavaFixtureCompilesAndPassesWhileOriginalFails() {
+        val root=Files.createTempDirectory("lola-executable-fixture").toFile()
+        try {
+            val original=File(root,"Calculator.java").apply {
+                writeText("public class Calculator {\n    static int add(int a,int b) { return a-b; }\n    public static void main(String[] args) { if(add(4,3)!=7 || add(-2,5)!=3 || add(0,0)!=0) throw new AssertionError(\"wrong sum\"); }\n}\n")
+            }
+            val snapshot=PatchPreview.snapshot("Calculator.java",original)
+            val proposal=PatchPreview.Proposal("Calculator.java","    static int add(int a,int b) { return a-b; }","    static int add(int a,int b) { return a+b; }")
+            val corrected=PatchPreview.applyToText(snapshot,proposal)
+            val beforeOut=File(root,"before").apply { mkdirs() }
+            val afterOut=File(root,"after").apply { mkdirs() }
+            val fixedSource=File(afterOut,"Calculator.java").apply { writeText(corrected) }
+            val compiler=javax.tools.ToolProvider.getSystemJavaCompiler() ?: error("JDK compiler missing")
+            assertEquals(0,compiler.run(null,null,null,"-d",beforeOut.absolutePath,original.absolutePath))
+            assertEquals(0,compiler.run(null,null,null,"-d",afterOut.absolutePath,fixedSource.absolutePath))
+            val javaBin=File(System.getProperty("java.home"),"bin/java").absolutePath
+            fun run(dir:File):Int {
+                val proc=ProcessBuilder(javaBin,"-cp",dir.absolutePath,"Calculator").redirectErrorStream(true).start()
+                if(!proc.waitFor(10,java.util.concurrent.TimeUnit.SECONDS)) {
+                    proc.destroyForcibly()
+                    error("Fixture execution timed out")
+                }
+                return proc.exitValue()
+            }
+            assertNotEquals("Buggy fixture must fail actual assertion",0,run(beforeOut))
+            assertEquals("Corrected fixture must pass actual assertions",0,run(afterOut))
+            assertEquals(snapshot.text,original.readText())
+        } finally { root.deleteRecursively() }
+    }
+    @Test fun onlineContextExcludesInternalLogsAndErrors() {
+        val history=listOf(ChatMessage("user","question"),ChatMessage("tool","internal source"),ChatMessage("assistant","[LOCAL error] timeout"),ChatMessage("assistant","answer"))
+        assertEquals(listOf(ChatMessage("user","question"),ChatMessage("assistant","answer")),ConversationContext.history(history))
+        assertTrue(ConversationContext.history(listOf(ChatMessage("user","x".repeat(13000)))).isEmpty())
+    }
+    @Test fun overlaySimpleAgentRequestMakesExactlyOneModelCall() {
+        val root=Files.createTempDirectory("lola-fast-overlay").toFile()
+        try {
+            val store=ProviderStore(File(root,"providers"))
+            val sessions=ChatSessions(File(root,"sessions"))
+            val client=object:ChatClient(){override fun complete(p:Provider,messages:List<ChatMessage>):String=error("cloud must not be called")}
+            var calls=0
+            val runner=ChatRunner(store,sessions,client,{error("planner must not run")},{"system"},{"work"},{""},localOnly={true},localSelected={true},localAnswer={_,_,_->calls++;"direct answer"})
+            runner.run("Apa itu Kotlin?",true)
+            assertEquals(1,calls)
+            assertEquals("direct answer",sessions.load(runner.activeSession!!).last().content)
+        } finally { root.deleteRecursively() }
+    }
     @Test fun saveIsExplicit() {
         assertFalse(PatchPreview.wantsCopy("preview patch A.kt"))
         assertTrue(PatchPreview.wantsCopy("create patched copy A.kt"))

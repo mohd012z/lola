@@ -748,7 +748,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", prefs.template))
-                    addAll(history.filter { it.role in listOf("user","assistant") }.takeLast(12))
+                    addAll(ConversationContext.history(history))
                     add(ChatMessage("user", msg))
                 }
                 try {
@@ -1214,7 +1214,7 @@ class MainActivity : AppCompatActivity() {
                     } else if (provider != null) {
                         chatClient.complete(provider, buildList {
                             add(ChatMessage("system", prefs.template))
-                            addAll(history)
+                            addAll(ConversationContext.history(history))
                             add(ChatMessage("user", msg))
                         })
                     } else "[L0] Select an active GGUF or enable a cloud provider."
