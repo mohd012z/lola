@@ -148,7 +148,8 @@ class ChatOverlayService : Service() {
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },
             localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) },
             brain=BrainMemory.forRoot(ctx.filesDir),
-            crossOnlineRecall={ctx.getSharedPreferences("lola",Context.MODE_PRIVATE).getBoolean("brain_online_cross",false)}
+            crossOnlineRecall={ctx.getSharedPreferences("lola",Context.MODE_PRIVATE).getBoolean("brain_online_cross",false)},
+            knowledge=KnowledgeStore(ctx)
         )
         // attach the main app's active session if the activity is alive
         MainActivity.state()?.let { sid -> runner?.activeSession = sid }

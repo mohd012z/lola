@@ -21,7 +21,7 @@ class BrainMemory(private val archives:List<Archive>,private val works:WorksStor
         private val reuse=Regex("""\b(recall|reuse|remember|ingat|sambung|guna semula|guna balik|previous|continue)\b""",RegexOption.IGNORE_CASE)
         fun reuseIntent(text:String):Boolean=reuse.containsMatchIn(text)
         fun isCommand(text:String):Boolean = text.trim().let { it=="/memory"||it.startsWith("/memory ")||it=="/recall"||it.startsWith("/recall ")||it=="/reuse"||it.startsWith("/reuse ") }
-        fun usable(m:ChatMessage):Boolean = (m.role=="user"||m.role=="assistant") && !isCommand(m.content) && !(m.role=="assistant"&&failure.any{m.content.startsWith(it)})
+        fun usable(m:ChatMessage):Boolean = (m.role=="user"||m.role=="assistant") && !KnowledgeRouting.privateMessage(m) && !isCommand(m.content) && !(m.role=="assistant"&&failure.any{m.content.startsWith(it)})
         fun safeForOnline(m:ChatMessage):Boolean = usable(m)&&!credentials.containsMatchIn(m.content)
         private fun priorFailure(m:ChatMessage):Boolean=m.role=="assistant"&&!m.content.startsWith("[MEMORY]")&&failure.any{m.content.startsWith(it)}
         private fun observed(m:ChatMessage):Boolean=m.role=="tool"&&(m.content.contains("E1 observed:")||m.content.contains("E2 cited-local:")||m.content.startsWith("Saved separate copy:")||m.content.contains("Selected sources:"))
@@ -143,7 +143,7 @@ class BrainMemory(private val archives:List<Archive>,private val works:WorksStor
         )
         val q=requirements+code+evidence+problems
         val stats=a.sessions.visitMatching(s.id,q,emptySet()){row,m->
-            if(isCommand(m.content)||m.content.startsWith("[MEMORY]")||(online&&!safeForOnline(m)))return@visitMatching
+            if(isCommand(m.content)||KnowledgeRouting.privateMessage(m)||m.content.startsWith("[MEMORY]")||(online&&!safeForOnline(m)))return@visitMatching
             val lower=m.content.lowercase(Locale.ROOT)
             val category=when {
                 priorFailure(m)&&!online->"Prior failures (avoid repeating)"

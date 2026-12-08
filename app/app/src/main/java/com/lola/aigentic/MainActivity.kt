@@ -89,6 +89,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun showLocked(){
         appLocked=true
+        staticPreviewDialog?.dismiss()
         promptedSinceLock=false
         if(::webView.isInitialized){webView.onPause();webView.visibility=android.view.View.GONE}
         runCatching{tts?.stop()}
@@ -150,6 +151,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var worksStore: WorksStore
     private lateinit var chatSessions: ChatSessions
     private val archiveBrain by lazy { BrainMemory.forRoot(filesDir) }
+    private val knowledge by lazy { KnowledgeStore(applicationContext) }
+    private var staticPreviewDialog:android.app.AlertDialog?=null
     private fun shareOnlineRecall():Boolean = getSharedPreferences("lola",Context.MODE_PRIVATE).getBoolean("brain_online_cross",false)
     private val chatClient = ChatClient()
     private val chatAgent: ChatAgent by lazy {
@@ -395,7 +398,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val dialog=android.app.AlertDialog.Builder(this).setTitle("Static HTML preview · scripts disabled").setView(preview).setPositiveButton("Close",null).create()
-        dialog.setOnDismissListener{preview.stopLoading();preview.destroy()}
+        staticPreviewDialog?.dismiss()
+        staticPreviewDialog=dialog
+        dialog.setOnDismissListener{preview.stopLoading();preview.destroy();if(staticPreviewDialog===dialog)staticPreviewDialog=null}
         dialog.show()
         preview.loadDataWithBaseURL(null,html,"text/html","UTF-8",null)
     }
@@ -777,15 +782,25 @@ class MainActivity : AppCompatActivity() {
             val root = File(filesDir, "models")
             val localRoute = offline || (provider == null && LocalGguf.selected(root))
             chatPhase = "Retrieving chat brain"
-            val command = archiveBrain.command(msg,"chat",sid)
-            val memory = if(command==null && (localRoute||provider!=null)) runCatching {
-                archiveBrain.context(msg,"chat",sid,online=!localRoute,crossOnline=shareOnlineRecall())
+            val invocation=runCatching{knowledge.invocation(msg)}
+            val profile=invocation.getOrNull()
+            val query=profile?.request?:msg
+            val command=archiveBrain.command(msg,"chat",sid)?:knowledge.command(msg,requestWork)
+                ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
+            val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching {
+                val old=archiveBrain.context(query,"chat",sid,online=!localRoute,crossOnline=shareOnlineRecall())
+                KnowledgeRouting.merge(old,if(localRoute)knowledge.context(query,requestWork)else "")
             }.onFailure { chatError="Memory lookup: "+it.message }.getOrDefault("") else ""
             val memoryHistory=if(memory.isBlank())emptyList() else listOf(ChatMessage("memory",memory))
             val augmentedHistory=history+memoryHistory
             chatSessions.append(sid, ChatMessage("user", msg))
             if(command!=null) {
                 reply=command
+            } else if(profile!=null){
+                reply=if(!localRoute)"[AGENT PROFILE] Select Local Only and an imported GGUF to run a custom agent." else try{
+                    chatPhase="Custom agent: "+profile.name
+                    "[AGENT PROFILE] "+LocalGguf.answer(root,profile.request,augmentedHistory,KnowledgeRouting.template(prefs.template,profile),"main:"+sid)
+                }catch(e:Exception){"[LOCAL error] "+e.message}
             } else if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
                 reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
             } else if (useAgent && localRoute && requestWork != null && (FastContext.wantsEvidence(msg) || PatchPreview.requested(msg)) && !LocalWebsiteProject.matches(msg)) {
@@ -1395,13 +1410,21 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val history = assistantSessions.recent(sid)
                     val localRoute=offline||(provider==null&&LocalGguf.selected(root))
-                    val command=archiveBrain.command(msg,"assistant",sid)
-                    val memory=if(command==null&&(localRoute||provider!=null))runCatching {
-                        archiveBrain.context(msg,"assistant",sid,online=!localRoute,crossOnline=shareOnlineRecall())
+                    val invocation=runCatching{knowledge.invocation(msg)}
+                    val profile=invocation.getOrNull()
+                    val query=profile?.request?:msg
+                    val command=archiveBrain.command(msg,"assistant",sid)?:knowledge.command(msg,null)
+                        ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
+                    val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching {
+                        val old=archiveBrain.context(query,"assistant",sid,online=!localRoute,crossOnline=shareOnlineRecall())
+                        KnowledgeRouting.merge(old,if(localRoute)knowledge.context(query,null)else "")
                     }.onFailure { assistantError="Memory lookup: "+it.message }.getOrDefault("") else ""
                     val augmented=if(memory.isBlank())history else history+ChatMessage("memory",memory)
                     assistantSessions.append(sid, ChatMessage("user", msg))
-                    val reply = if(command!=null)command else if (localRoute) {
+                    val reply=if(command!=null)command else if(profile!=null){
+                        if(!localRoute)"[AGENT PROFILE] Select Local Only and an imported GGUF to run a custom agent."
+                        else "[AGENT PROFILE] "+LocalGguf.answer(root,profile.request,augmented,KnowledgeRouting.template(prefs.template,profile),"assistant:"+sid)
+                    }else if (localRoute) {
                         LocalGguf.answer(root, msg, augmented, prefs.template, "assistant:" + sid)
                     } else if (provider != null) {
                         chatClient.complete(provider, buildList {

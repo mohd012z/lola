@@ -25,7 +25,8 @@ class ChatRunner(
     val localSelected: () -> Boolean = { false },
     val localAnswer: ((String, List<ChatMessage>, String) -> String)? = null,
     val brain:BrainMemory?=null,
-    val crossOnlineRecall:()->Boolean={false}
+    val crossOnlineRecall:()->Boolean={false},
+    val knowledge:KnowledgeAccess?=null
 ) {
     private val archiveBrain=brain?:BrainMemory(listOf(BrainMemory.Archive("chat",sessions)))
     class ChatError(msg: String) : Exception(msg)
@@ -61,15 +62,26 @@ class ChatRunner(
             val history = sessions.recent(sid)
             var reply: String
             val localRoute = offline || (provider == null && localSelected())
-            val command=archiveBrain.command(msg,"chat",sid)
-            val memory=if(command==null&&(localRoute||provider!=null))runCatching {
-                archiveBrain.context(msg,"chat",sid,online=!localRoute,crossOnline=crossOnlineRecall())
+            val scope=sessions.get(sid)?.workId
+            val invocation=runCatching{knowledge?.invocation(msg)}
+            val profile=invocation.getOrNull()
+            val query=profile?.request?:msg
+            val command=archiveBrain.command(msg,"chat",sid)?:knowledge?.command(msg,scope)
+                ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
+                ?:if(KnowledgeRouting.isCommand(msg)&&knowledge==null)"[KNOWLEDGE] Unavailable in this runtime" else null
+            val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching{
+                val old=archiveBrain.context(query,"chat",sid,online=!localRoute,crossOnline=crossOnlineRecall())
+                KnowledgeRouting.merge(old,if(localRoute)knowledge?.context(query,scope).orEmpty()else "")
             }.onFailure { lastError="Memory lookup: "+it.message }.getOrDefault("") else ""
             val augmented=if(memory.isBlank())history else history+ChatMessage("memory",memory)
             val direct=FastContext.direct(msg)||(memory.isNotBlank()&&BrainMemory.reuseIntent(msg))
             sessions.append(sid, ChatMessage("user", msg))
             if(command!=null) {
                 reply=command
+            } else if(profile!=null){
+                reply=if(!localRoute)"[AGENT PROFILE] Select Local Only and an imported GGUF to run a custom agent." else try{
+                    "[AGENT PROFILE] "+(localAnswer?.invoke(profile.request,augmented,KnowledgeRouting.template(template(),profile))?:error("Local GGUF engine unavailable"))
+                }catch(e:Exception){"[LOCAL error] "+e.message}
             } else if (localRoute && (!useAgent || direct)) {
                 reply = try {
                     localAnswer?.invoke(msg, augmented, template()) ?: error("Local GGUF engine unavailable")

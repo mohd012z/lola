@@ -241,6 +241,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <span class="ctx" onclick="shareChat()">⇪ Share</span>
       <span class="ctx" onclick="openDrawer()">🕗 History</span>
       <span class="ctx" onclick="brainSearch()">🧠 Brain</span>
+      <span class="ctx" onclick="knowledgeMenu()">📚 KB / Agent</span>
     </div>
     <div id="composer">
       <button class="cbtn" title="Attach a work file" onclick="attachWork()">＋</button>
@@ -782,6 +783,20 @@ function loadOlder(assistant){
     if(assistant){assLast='';pollAssistant()}else{lastRenderKey='';lastHistoryKey='';renderMsgs(a.last)}
     wrap.scrollTop=scroll+Math.max(0,wrap.scrollHeight-height);
   }catch(e){$('statusLine').textContent='⚠ History: '+e.message}
+}
+function knowledgeMenu(){
+  const action=prompt('Local knowledge & agent creator:\n1 Add note\n2 Search notes\n3 List notes\n4 Create/update agent\n5 Run custom agent\n6 List agents\n7 Read note\n8 Delete note\n9 Delete agent','1');
+  if(!action)return;let cmd='';
+  if(action==='1'){const title=prompt('Note title');if(!title)return;const body=prompt('Knowledge text');if(body)cmd='/kb add '+title+' | '+body}
+  if(action==='2'){const q=prompt('Search notes');if(q)cmd='/kb search '+q}
+  if(action==='3')cmd='/kb list';
+  if(action==='4'){const n=prompt('Agent name (letters, digits, _ or -)');if(!n)return;const i=prompt('Agent instructions (up to 350 characters)');if(i)cmd='/agent create '+n+' | '+i}
+  if(action==='5'){const n=prompt('Agent name');if(!n)return;const q=prompt('Request (Local Only mode)');if(q)cmd='/agent run '+n+' | '+q}
+  if(action==='6')cmd='/agent list';
+  if(action==='7'){const n=prompt('KB ID number');if(n)cmd='/kb read '+n}
+  if(action==='8'){const n=prompt('KB ID number');if(n&&confirm('Delete this note from SQLite? Historical chat copies are separate.'))cmd='/kb delete '+n}
+  if(action==='9'){const n=prompt('Agent name');if(n&&confirm('Delete agent profile?'))cmd='/agent delete '+n}
+  if(cmd){$('chatInput').value=cmd;send()}
 }
 function brainSearch(){
   const q=prompt('Search the entire local history. Use "all keywords" for all workspaces, /recall SOURCE for the exact message, or /reuse SOURCE filename [block or raw] to save code.','');
