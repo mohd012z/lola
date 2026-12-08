@@ -8,7 +8,7 @@ import java.util.Locale
 
 /** User-curated knowledge. Original chat archive is unchanged. */
 class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
-    SQLiteOpenHelper(context.applicationContext,dbName,null,1),KnowledgeAccess {
+    SQLiteOpenHelper(context.applicationContext,dbName,null,2),KnowledgeAccess {
     data class Note(val id:Long,val title:String,val body:String,val scope:String)
     init { setWriteAheadLoggingEnabled(true) }
     override fun onCreate(db:SQLiteDatabase){
@@ -16,8 +16,84 @@ class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
         db.execSQL("CREATE INDEX notes_scope ON notes(scope,id)")
         db.execSQL("CREATE VIRTUAL TABLE notes_fts USING fts4(title,body,tokenize=unicode61)")
         db.execSQL("CREATE TABLE agents (name TEXT PRIMARY KEY COLLATE NOCASE, instructions TEXT NOT NULL)")
+        createSkillTables(db)
     }
-    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){error("Explicit knowledge migration required")}
+    private fun createSkillTables(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE skill_versions (name TEXT NOT NULL, revision INTEGER NOT NULL, instruction TEXT NOT NULL, PRIMARY KEY(name,revision))")
+        db.execSQL("CREATE TABLE agent_skills (agent TEXT NOT NULL, skill TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(agent,skill))")
+        db.execSQL("CREATE TABLE skill_outcomes (scope TEXT NOT NULL, outcome TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(scope,outcome))")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){
+        if(oldVersion==1&&newVersion==2)createSkillTables(db)
+        else error("Unsupported knowledge migration")
+    }
+    fun saveSkill(skillName:String,instruction:String):Int{
+        val id=name(skillName)
+        require(SkillPolicy.get(id)==null){"Built-in skill names are reserved"}
+        require(instruction.isNotBlank()&&instruction.length<=220){"Skill instructions: 1–220 characters"}
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            val last=db.rawQuery("SELECT COALESCE(MAX(revision),0) FROM skill_versions WHERE name=?",arrayOf(id)).use{it.moveToFirst();it.getInt(0)}
+            val next=last+1
+            db.insertOrThrow("skill_versions",null,ContentValues().apply{put("name",id);put("revision",next);put("instruction",instruction)})
+            db.setTransactionSuccessful();return next
+        }finally{db.endTransaction()}
+    }
+    private fun skillVersion(id:String,revision:Int?=null):Pair<Int,String>?{
+        SkillPolicy.get(id)?.let{return if(revision==null||it.version==revision)it.version to it.instruction else null}
+        val selection=if(revision==null)"name=?" else "name=? AND revision=?"
+        val args=if(revision==null)arrayOf(id)else arrayOf(id,revision.toString())
+        return readableDatabase.query("skill_versions",arrayOf("revision","instruction"),selection,args,null,null,"revision DESC","1").use{
+            if(it.moveToFirst())it.getInt(0) to it.getString(1) else null
+        }
+    }
+    fun bindSkills(agentName:String,ids:List<String>){
+        val id=name(agentName)
+        require(agent(id)!=null){"Unknown agent"}
+        val clean=ids.map(::name).distinct()
+        require(clean.size<=2){"Choose at most two skills per compact agent"}
+        val versions=clean.map{skill->skill to (skillVersion(skill)?:error("Unknown skill: "+skill)).first}
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            db.delete("agent_skills","agent=?",arrayOf(id))
+            versions.forEachIndexed{pos,(skill,rev)->db.insertOrThrow("agent_skills",null,ContentValues().apply{
+                put("agent",id);put("skill",skill);put("revision",rev);put("position",pos)
+            })}
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+    fun boundSkills(agentName:String):List<String> {
+        val ids=readableDatabase.query("agent_skills",arrayOf("skill","revision"),"agent=?",arrayOf(name(agentName)),null,null,"position ASC").use{c->
+            buildList{while(c.moveToNext())add(c.getString(0) to c.getInt(1))}
+        }
+        return ids.map{(id,revision)->id+"@"+revision+": "+(skillVersion(id,revision)?.second?:error("Missing pinned skill"))}
+    }
+    fun recordPatchOutcome(scope:String?,outcome:String){
+        require(outcome in setOf("invalid_contract","anchor_verified"))
+        val db=writableDatabase;db.beginTransaction()
+        try{
+            db.execSQL("INSERT OR IGNORE INTO skill_outcomes(scope,outcome,count) VALUES(?,?,0)",arrayOf(scope.orEmpty(),outcome))
+            db.execSQL("UPDATE skill_outcomes SET count=count+1 WHERE scope=? AND outcome=?",arrayOf(scope.orEmpty(),outcome))
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+    fun lessons(scope:String?):String{
+        val counts=readableDatabase.query("skill_outcomes",arrayOf("outcome","count"),"scope=?",arrayOf(scope.orEmpty()),null,null,"outcome").use{c->
+            buildMap<String,Int>{while(c.moveToNext())put(c.getString(0),c.getInt(1))}
+        }
+        return "Patch contract failures: "+(counts["invalid_contract"]?:0)+
+            "; source anchors verified: "+(counts["anchor_verified"]?:0)+
+            ". These are validation outcomes, not functional test results."+
+            if((counts["invalid_contract"]?:0)>0)" Suggested skill: coding; require exact source anchor and JSON contract. Review before adding instructions." else ""
+    }
+    private fun skillList():String {
+        val built=SkillPolicy.cards.joinToString(", "){it.id+"@"+it.version}
+        val custom=readableDatabase.rawQuery("SELECT name,MAX(revision) FROM skill_versions GROUP BY name ORDER BY name",null).use{c->
+            buildList{while(c.moveToNext())add(c.getString(0)+"@"+c.getInt(1))}
+        }
+        return "Built-in: "+built+"\nCustom: "+custom.ifEmpty{listOf("none")}.joinToString(", ")
+    }
     fun add(scope:String?,title:String,body:String):Long {
         require(title.isNotBlank()&&title.length<=160){"Note title: 1–160 characters"}
         require(body.isNotBlank()&&body.length<=65536){"Note body: 1–65536 characters"}
@@ -62,7 +138,7 @@ class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
         if(!text.trim().startsWith("/agent run "))return null
         val a=text.trim().removePrefix("/agent run ").split('|',limit=2)
         require(a.size==2&&a[1].isNotBlank()){"Usage: /agent run NAME | request"}
-        val id=name(a[0]);return KnowledgeAccess.Invocation(id,agent(id)?:error("Agent not found: "+id),a[1].trim())
+        val id=name(a[0]);return KnowledgeAccess.Invocation(id,agent(id)?:error("Agent not found: "+id),a[1].trim(),boundSkills(id))
     }
     override fun context(query:String,scope:String?):String {
         val found=search(query,scope).take(3)
@@ -82,6 +158,17 @@ class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
         if(!KnowledgeRouting.isCommand(t)||t.startsWith("/agent run "))return null
         return try{
             when {
+                t=="/skill"||t=="/skill list"->"[KNOWLEDGE] "+skillList()+"\n/skill create NAME | instructions; /skill lessons; /agent skills NAME | skill1,skill2"
+                t.startsWith("/skill create ")->{
+                    val a=t.removePrefix("/skill create ").split('|',limit=2);require(a.size==2){"Usage: /skill create NAME | instructions"}
+                    "[KNOWLEDGE] Saved skill "+name(a[0])+"@"+saveSkill(a[0],a[1].trim())+". Existing agent bindings stay pinned."
+                }
+                t=="/skill lessons"->"[KNOWLEDGE] "+lessons(scope)
+                t.startsWith("/agent skills ")->{
+                    val a=t.removePrefix("/agent skills ").split('|',limit=2);require(a.size==2){"Usage: /agent skills NAME | skill1,skill2"}
+                    bindSkills(a[0],a[1].split(',').map{it.trim()}.filter{it.isNotEmpty()})
+                    "[AGENT PROFILE] Pinned skills: "+boundSkills(a[0]).joinToString("; ")
+                }
                 t=="/kb"->"[KNOWLEDGE] /kb add TITLE | body, /kb search keywords, /kb list, /kb read ID, /kb delete ID"
                 t.startsWith("/kb add ")->{
                     val a=t.removePrefix("/kb add ").split('|',limit=2);require(a.size==2){"Usage: /kb add TITLE | body"}
@@ -102,7 +189,16 @@ class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
                     saveAgent(a[0],a[1].trim());"[AGENT PROFILE] Saved "+name(a[0])+". Run explicitly using /agent run NAME | request."
                 }
                 t=="/agent list"->"[AGENT PROFILE] "+agents().ifEmpty{listOf("No profiles yet")}.joinToString(", ")
-                t.startsWith("/agent delete ")->"[AGENT PROFILE] "+if(writableDatabase.delete("agents","name=?",arrayOf(name(t.removePrefix("/agent delete "))))==1)"Deleted." else "Not found."
+                t.startsWith("/agent delete ")->{
+                    val id=name(t.removePrefix("/agent delete "))
+                    val db=writableDatabase;db.beginTransaction()
+                    try{
+                        db.delete("agent_skills","agent=?",arrayOf(id))
+                        val removed=db.delete("agents","name=?",arrayOf(id))
+                        db.setTransactionSuccessful()
+                        "[AGENT PROFILE] "+if(removed==1)"Deleted." else "Not found."
+                    }finally{db.endTransaction()}
+                }
                 else->"[KNOWLEDGE] Unknown local command. Use /kb or /agent."
             }
         }catch(e:Exception){"[KNOWLEDGE] "+(e.message?:"Operation failed")}

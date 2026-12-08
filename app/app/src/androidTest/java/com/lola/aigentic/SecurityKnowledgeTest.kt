@@ -48,6 +48,31 @@ class SecurityKnowledgeTest {
             }
         }finally{ctx.deleteDatabase(name)}
     }
+    @Test fun agentSkillsAreVersionPinnedAndLessonsAreScoped(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val file="test-skills-"+java.util.UUID.randomUUID()+".db"
+        try{
+            KnowledgeStore(ctx,file).use{db->
+                db.saveAgent("hermes","Check evidence.")
+                assertEquals(1,db.saveSkill("my-test","Use exact source lines."))
+                db.bindSkills("hermes",listOf("coding","my-test"))
+                assertEquals(2,db.saveSkill("my-test","New rule."))
+                assertTrue(db.boundSkills("hermes").any{it.contains("my-test@1: Use exact source lines.")})
+                db.recordPatchOutcome("alpha","invalid_contract")
+                db.recordPatchOutcome("alpha","anchor_verified")
+            }
+            KnowledgeStore(ctx,file).use{db->
+                val profile=db.invocation("/agent run hermes | repair code")!!
+                assertEquals(2,profile.skills.size)
+                assertTrue(KnowledgeRouting.template("system",profile).contains("Use exact source lines."))
+                assertFalse(KnowledgeRouting.template("system",profile).contains("New rule."))
+                assertTrue(db.lessons("alpha").contains("failures: 1"))
+                assertTrue(db.lessons("beta").contains("failures: 0"))
+                db.bindSkills("hermes",listOf("my-test"))
+                assertTrue(db.boundSkills("hermes").single().contains("my-test@2: New rule."))
+            }
+        }finally{ctx.deleteDatabase(file)}
+    }
     @Test fun androidKeystoreMigratesLegacyKeyAndRejectsWrongIdentity(){
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val dir=File(ctx.cacheDir,"test-provider-"+java.util.UUID.randomUUID()).apply{mkdirs()}

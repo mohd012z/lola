@@ -844,8 +844,15 @@ class MainActivity : AppCompatActivity() {
                                 maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE")
                             chatPhase = "Verifying patch anchor"
                             require(PatchPreview.snapshot(hit.path,file).sha256 == snapshot.sha256) { "Source changed during generation; retry" }
-                            val proposal=PatchPreview.parse(raw)
-                            val diff=PatchPreview.render(snapshot,proposal)
+                            val validated=try {
+                                val proposal=PatchPreview.parse(raw)
+                                proposal to PatchPreview.render(snapshot,proposal)
+                            }catch(e:Exception){
+                                runCatching{knowledge.recordPatchOutcome(requestWork,"invalid_contract")}
+                                throw e
+                            }
+                            val (proposal,diff)=validated
+                            runCatching{knowledge.recordPatchOutcome(requestWork,"anchor_verified")}
                             if (PatchPreview.wantsCopy(msg)) {
                                 val modified=PatchPreview.applyToText(snapshot,proposal)
                                 val (wid,created)=worksStore.createPatchedCopy(snapshot.path,modified)
