@@ -619,7 +619,7 @@ class ChatSessions(private val dir: File) {
 
     fun append(id: String, msg: ChatMessage) {
         validateId(id)
-        dirOf(id).mkdirs()
+        if(!metaOf(id).isFile) throw SessionsError("Session no longer exists")
         require(msg.role.matches(Regex("[a-zA-Z_]+"))) { "Invalid chat role" }
         logOf(id).appendText("v2:" + msg.role + "\t" + org.json.JSONObject.quote(msg.content) + "\n")
     }
