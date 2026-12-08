@@ -40,7 +40,9 @@ class MainActivity : ComponentActivity() {
         // On-device skill learning ("train deeper"): a competence compiled from
         // episodes in the app's private files dir, reusable with no inference.
         val skillStore = SkillStore(File(filesDir, "skills"))
-        val controller = LolaRuntimeController(localEngine, skills = skillStore)
+        val knowledgeDb = com.msa.lola.knowledge.EntityKnowledgeDatabase(this)
+        val controller = LolaRuntimeController(localEngine, skills = skillStore,
+            knowledge = com.msa.lola.knowledge.KnowledgeCascade(knowledgeDb))
         val modelLoader = AndroidModelLoader(this, localEngine, onModelSwitch = { controller.stopCurrent() })
         val bridge = LolaChatBridge(controller)
         // P42 (thread P19C): REAL cloud injection — the composition root is the
@@ -70,7 +72,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                        LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                        LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory, knowledgeDb)
                     }
                 }
             }

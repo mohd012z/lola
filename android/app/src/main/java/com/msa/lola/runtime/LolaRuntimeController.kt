@@ -74,6 +74,7 @@ class LolaRuntimeController(
     // null = pre-change behavior (two-tool registry, byte-identical tools[]).
     // Injected at the composition root (MainActivity owns filesDir).
     private val skills: com.msa.lola.brain.SkillStore? = null,
+    private val knowledge: com.msa.lola.knowledge.KnowledgeCascade? = null,
 ) {
     val controllerId: String = UUID.randomUUID().toString().take(8)
 
@@ -184,7 +185,11 @@ class LolaRuntimeController(
                     return RuntimeAnswer(session, result)
                 }
             }
-            val result = router.generate(GenerateRequest(prompt = clean), mode, token)
+            // Exact, source-labelled knowledge hit: no neural call or cloud upload.
+            if (token.cancelled) throw Cancelled("generation cancelled")
+            val known = knowledge?.answer(clean)
+            if (token.cancelled) throw Cancelled("generation cancelled")
+            val result = known ?: router.generate(GenerateRequest(prompt = clean), mode, token)
             outcome = "DONE"
             provider = result.provider
             return RuntimeAnswer(session, result)

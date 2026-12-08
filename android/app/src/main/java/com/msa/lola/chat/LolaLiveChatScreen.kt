@@ -38,6 +38,7 @@ fun LolaLiveChatScreen(
     configRepo: ProviderConfigRepository,
     secrets: SecretStore,
     factory: ProviderFactory,
+    knowledgeDb: com.msa.lola.knowledge.EntityKnowledgeDatabase? = null,
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var modeMenu by remember { mutableStateOf(false) }
@@ -62,6 +63,31 @@ fun LolaLiveChatScreen(
     val starterUrl = "https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q2_K.gguf?download=true"
     val workIndex = remember { OfflineWorkIndex(context.contentResolver, java.io.File(context.filesDir, "mseepee-work")) }
     var workStatus by remember { mutableStateOf("No offline folder indexed") }
+    var knowledgeStatus by remember { mutableStateOf("Checking knowledge…") }
+    var knowledgeBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(knowledgeDb) {
+        knowledgeStatus = try {
+            val count = withContext(Dispatchers.IO) { knowledgeDb?.count() ?: 0L }
+            "$count local question aliases"
+        } catch (e: Exception) { "Knowledge database unavailable: ${e.message ?: "unknown"}" }
+    }
+    val knowledgePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && knowledgeDb != null && !knowledgeBusy) {
+            knowledgeBusy = true
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val stream = context.contentResolver.openInputStream(uri) ?: error("Cannot open knowledge pack")
+                        val added = knowledgeDb.importPack(stream)
+                        "Imported $added aliases · ${knowledgeDb.count()} total"
+                    }
+                    knowledgeStatus = result
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { knowledgeStatus = "Knowledge import failed: ${e.message ?: "unknown"}" }
+                finally { knowledgeBusy = false }
+            }
+        }
+    }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) scope.launch {
             workStatus = "Indexing offline folder…"
@@ -201,6 +227,7 @@ fun LolaLiveChatScreen(
                     Text("Mode: $selectedMode")
                     Text("GGUF: $statusText")
                     Text("Workspace: $workStatus")
+                    Text("Knowledge: $knowledgeStatus")
                     Text("Local only prevents cloud fallback. Agent, MSEEPEE, Auto and Hybrid may use configured providers.",
                         style = MaterialTheme.typography.bodySmall)
                 }
@@ -359,6 +386,10 @@ fun LolaLiveChatScreen(
                         } catch (e: Exception) {
                             sendNotice = "Cannot open download link. Use an Android browser."
                         }
+                    })
+                    DropdownMenuItem(text = { Text("Import knowledge pack (TSV)") }, enabled = knowledgeDb != null && !knowledgeBusy, onClick = {
+                        attachMenu = false
+                        knowledgePicker.launch(arrayOf("text/*", "application/octet-stream"))
                     })
                     DropdownMenuItem(text = { Text("Workspace & model details") }, onClick = {
                         attachMenu = false; showStatus = true
