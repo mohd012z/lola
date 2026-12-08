@@ -54,8 +54,8 @@ class ChatRunner(
         lastChat = System.currentTimeMillis()
         try {
             val offline = localOnly()
-            val provider = if (offline) null else resolveProvider()
-            val history = sessions.load(sid).takeLast(31)
+            val provider = if (offline || sessions.get(sid)?.workId != null || useAgent) null else resolveProvider()
+            val history = sessions.load(sid).filter { it.role == "user" || it.role == "assistant" }.takeLast(31)
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
             val localRoute = offline || (provider == null && localSelected())
