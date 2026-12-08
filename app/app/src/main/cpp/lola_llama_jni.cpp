@@ -28,6 +28,7 @@ std::atomic<int> g_prompt_tokens{0}, g_reused{0}, g_prefilled{0};
 std::atomic<int64_t> g_gen_start{0};
 int64_t clock_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 bool aborted() { const auto d = g_deadline.load(); return g_cancel.load() || (d > 0 && clock_ms() >= d); }
+const char* abort_reason() { return g_cancel.load() ? "Local inference cancelled by user" : "Local inference deadline exceeded"; }
 bool load_progress(float p, void*) { g_progress.store(static_cast<int>(p*100)); return !aborted(); }
 bool decode_abort(void*) { return aborted(); }
 #ifdef LOLA_HAS_LLAMA_CPP
@@ -191,7 +192,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
         g_cached.clear();
         llama_memory_clear(mem, true);
         jclass ex = env->FindClass("java/lang/IllegalStateException");
-        env->ThrowNew(ex, aborted() ? "Local inference cancelled or timed out" : "Failed to decode prompt");
+        env->ThrowNew(ex, aborted() ? abort_reason() : "Failed to decode prompt");
         return nullptr;
     }
 
@@ -224,7 +225,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
         g_cached.clear();
         llama_memory_clear(mem, true);
         jclass ex = env->FindClass("java/lang/IllegalStateException");
-        env->ThrowNew(ex, aborted() ? "Local inference cancelled or timed out" : "Token decode failed");
+        env->ThrowNew(ex, aborted() ? abort_reason() : "Token decode failed");
         return nullptr;
     }
     return utf8_bytes(env, output);
@@ -255,7 +256,7 @@ Java_com_lola_aigentic_LocalGguf_nativeEnd(JNIEnv*, jobject) { g_deadline.store(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_lola_aigentic_LocalGguf_nativeStatus(JNIEnv* env, jobject) {
     std::string s;
-    if (aborted()) s = "Stopping local inference (cooperative)";
+    if (aborted()) s = std::string(abort_reason()) + " | stage=" + std::to_string(g_stage.load()) + " | generated=" + std::to_string(g_tokens.load());
     else switch (g_stage.load()) {
         case 1: s = "Loading GGUF " + std::to_string(g_progress.load()) + "%"; break;
         case 2: s = "Creating inference context"; break;
