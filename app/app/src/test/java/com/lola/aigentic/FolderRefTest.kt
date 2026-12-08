@@ -80,9 +80,24 @@ class FolderRefTest {
                 ))
             ))
         ))
-        // l4.txt is at depth 4 > MAX_DEPTH(3): must NOT appear
-        val files = FolderRef.list(deep)
-        assertTrue(files.none { it.path == "l1/l2/l3/l4.txt" })
+        // An explicit small traversal budget must still be enforced.
+        val path = "l1/l2/l3/l4.txt"
+        assertTrue(FolderRef.list(deep, depth = 3).none { it.path == path })
+        assertTrue(FolderRef.list(deep).any { it.path == path })
+    }
+
+    @Test
+    fun `default depth cap enforces actual boundary`() {
+        assertEquals(64, FolderRef.MAX_DEPTH)
+        fun chain(depth: Int): Node {
+            val kids = mutableListOf(Node("at-$depth.txt", false, 1))
+            if (depth <= FolderRef.MAX_DEPTH) kids.add(chain(depth + 1))
+            return Node(if (depth == 1) "root" else "d$depth", true, kids = kids)
+        }
+        val files = FolderRef.list(chain(1))
+        assertEquals(FolderRef.MAX_DEPTH, files.size)
+        assertTrue(files.any { it.path.endsWith("at-" + FolderRef.MAX_DEPTH + ".txt") })
+        assertTrue(files.none { it.path.endsWith("at-" + (FolderRef.MAX_DEPTH + 1) + ".txt") })
     }
 
     @Test
