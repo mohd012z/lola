@@ -119,7 +119,7 @@ class ChatOverlayService : Service() {
     private fun buildRunner() {
         val ctx = applicationContext
         val providerStore = ProviderStore(File2(ctx, "providers"))
-        val sessions = ChatSessions(File2(ctx, "chat"))
+        val sessions = ChatSessions(File2(ctx, "overlay-chat"))
         val worksStore = WorksStore(File2(ctx, "works"))
         val client = ChatClient()
         runner = ChatRunner(
@@ -145,8 +145,7 @@ class ChatOverlayService : Service() {
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },
             localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) }
         )
-        // attach the main app's active session if the activity is alive
-        MainActivity.state()?.let { sid -> runner?.activeSession = sid }
+        runner?.activeSession = sessions.list().firstOrNull()?.id
     }
 
     private fun File2(ctx: Context, name: String) = java.io.File(ctx.filesDir, name)
@@ -209,7 +208,7 @@ class ChatOverlayService : Service() {
         header.addView(close)
 
         msgsView = TextView(this).apply {
-            text = "Mini chat — same session as the app.\nType below to message LOLA."
+            text = "Mini chat — separate history.\nType below to message LOLA."
             setTextColor(Color.parseColor("#d0d0d0"))
             textSize = 12f
             setPadding(0, 0, 0, dp(6f))
@@ -237,8 +236,11 @@ class ChatOverlayService : Service() {
         row.addView(send)
 
         root.addView(header)
-        root.addView(msgsView)
+        val scroll=android.widget.ScrollView(this).apply { addView(msgsView) }
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         root.addView(row)
+        val grip=TextView(this).apply {text="◢ Resize";textSize=14f;gravity=Gravity.END;setTextColor(Color.LTGRAY);setPadding(0,dp(8f),dp(8f),dp(8f))}
+        root.addView(grip)
         panel = root
 
         val type = if (Build.VERSION.SDK_INT >= 26)
@@ -249,14 +251,30 @@ class ChatOverlayService : Service() {
         // NOTE: no FLAG_NOT_FOCUSABLE — the chat input must take focus
         // (keyboard) to type; the panel is small and removed when closed.
         val params = WindowManager.LayoutParams(
-            dp(320f), WindowManager.LayoutParams.WRAP_CONTENT,
+            dp(320f), dp(340f),
             type,
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            0,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(8f); y = dp(90f)
         }
+        val geometry=getSharedPreferences("overlay_geometry",MODE_PRIVATE)
+        fun bounds(){val dm=resources.displayMetrics
+            params.width=params.width.coerceIn(minOf(dp(240f),dm.widthPixels),dm.widthPixels)
+            params.height=params.height.coerceIn(minOf(dp(190f),dm.heightPixels),dm.heightPixels)
+            params.x=params.x.coerceIn(0,maxOf(0,dm.widthPixels-params.width));params.y=params.y.coerceIn(0,maxOf(0,dm.heightPixels-params.height))}
+        params.width=dp(geometry.getFloat("width",320f));params.height=dp(geometry.getFloat("height",340f))
+        params.x=dp(geometry.getFloat("x",8f));params.y=dp(geometry.getFloat("y",90f));bounds()
+        fun gesture(view:View,resize:Boolean){var sx=0f;var sy=0f;var w=0;var h=0;var x=0;var y=0
+            view.setOnTouchListener { _,ev -> when(ev.actionMasked){
+                android.view.MotionEvent.ACTION_DOWN->{sx=ev.rawX;sy=ev.rawY;w=params.width;h=params.height;x=params.x;y=params.y;true}
+                android.view.MotionEvent.ACTION_MOVE->{val dx=(ev.rawX-sx).toInt();val dy=(ev.rawY-sy).toInt()
+                    if(resize){params.width=w+dx;params.height=h+dy}else{params.x=x+dx;params.y=y+dy};bounds();runCatching{wm?.updateViewLayout(root,params)};true}
+                android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{geometry.edit().putFloat("width",params.width/density).putFloat("height",params.height/density).putFloat("x",params.x/density).putFloat("y",params.y/density).apply();true}
+                else->false}}
+        }
+        gesture(title,false);gesture(grip,true)
         try {
             wm?.addView(root, params)
             panelShown = true
@@ -277,14 +295,11 @@ class ChatOverlayService : Service() {
     private fun sendInput() {
         val text = input?.text?.toString()?.trim() ?: return
         if (text.isEmpty()) return
-        input?.setText("")
-        val r = runner ?: return
-        val sid = r.activeSession ?: r.ensureSession()
-        r.activeSession = sid
-        thread(name = "lola-mini-send") {
-            // append the user line directly so it shows even if run() is busy-guarded
-            r.sessions.append(sid, ChatMessage("user", text))
-            r.run(text, false)
+        val r=runner ?: return
+        if(r.busy || input?.isEnabled==false)return
+        input?.setText("");input?.isEnabled=false
+        thread(name="lola-mini-send"){
+            try { r.run(text,false) } finally {mainHandler.post{input?.isEnabled=true}}
         }
     }
 
@@ -316,7 +331,7 @@ class ChatOverlayService : Service() {
                         }
                     }
                 } catch (_: Exception) {}
-                Thread.sleep(900)
+                try {Thread.sleep(900)}catch(_:InterruptedException){break}
             }
         }
     }
