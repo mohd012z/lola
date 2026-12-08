@@ -60,3 +60,6 @@ Private CPU Basic Space `mohd012z/msa-ai-hub` currently rejects stream=true, lim
 
 ## Post-HF integration audit
 HF review PR #1 created via scoped CI secret; no merge. Code Doctor failure 48097988731 traced to missing `LOLA HF staging PR` observer registration, now added without relaxing coverage. Native constrained patch generation stops at the first structurally closed outer object, accounting for escaped quotes and braces inside strings; GBNF and Kotlin schema/anchor validation remain required. Host C++ assertions cover split escapes and terminal whitespace. DETAIL may choose 4096 context only on known >=4096 training context and <=1 GiB model, native caps against training metadata, and context participates in model reload signature. No promise of device RAM or speed. Remove duplicate User prefix for single-message native requests. Deterministic calculator supports one explicit arithmetic operation using BigDecimal, no scripts; the raw GGUF benchmark remains unchanged to avoid inflating model accuracy. Physical ARM64 and current model accuracy pending.
+
+## External engineering research and ranked brain
+See docs/research/reverse-intelligence-adoption.md. FTS4 relevance replaces newest-first selection; scoped evidence-derived skill candidates remain inactive until explicitly reviewed. Android verification pending at commit time.

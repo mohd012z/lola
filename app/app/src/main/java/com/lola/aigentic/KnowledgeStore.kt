@@ -78,10 +78,20 @@ class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}
     }
-    fun lessons(scope:String?):String{
-        val counts=readableDatabase.query("skill_outcomes",arrayOf("outcome","count"),"scope=?",arrayOf(scope.orEmpty()),null,null,"outcome").use{c->
+    private fun outcomeCounts(scope:String?):Map<String,Int> =
+        readableDatabase.query("skill_outcomes",arrayOf("outcome","count"),"scope=?",arrayOf(scope.orEmpty()),null,null,"outcome").use{c->
             buildMap<String,Int>{while(c.moveToNext())put(c.getString(0),c.getInt(1))}
         }
+    private fun candidateReport(scope:String?):String {
+        val counts=outcomeCounts(scope)
+        val candidates=SkillCandidatePolicy.suggest(counts["invalid_contract"]?:0,counts["anchor_verified"]?:0)
+        if(candidates.isEmpty())return "No evidence-derived candidates in this workspace yet."
+        return candidates.joinToString("\n\n"){c->
+            "UNVALIDATED CANDIDATE: "+c.name+"\nEvidence: "+c.evidence+"\nReview command: /skill create "+c.name+" | "+c.instruction
+        }+"\nReview and evaluate before binding. No skill was created or activated."
+    }
+    fun lessons(scope:String?):String{
+        val counts=outcomeCounts(scope)
         return "Patch contract failures: "+(counts["invalid_contract"]?:0)+
             "; source anchors verified: "+(counts["anchor_verified"]?:0)+
             ". These are validation outcomes, not functional test results."+
@@ -117,8 +127,17 @@ class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
             .filter{it !in setOf("the","and","for","with","please","apa","yang","dan","untuk","semak","guna","reuse","recall","how","what","fix")}.distinct().take(12).toList()
         if(tokens.isEmpty())return emptyList()
         val match=tokens.joinToString(" OR "){"\""+it+"\""}
-        return readableDatabase.rawQuery("SELECT n.id,n.title,n.body,n.scope FROM notes_fts JOIN notes n ON n.id=notes_fts.docid WHERE notes_fts MATCH ? AND (n.scope=? OR n.scope='') ORDER BY n.id DESC LIMIT 12",arrayOf(match,scope.orEmpty())).use{c->
-            buildList{while(c.moveToNext())add(Note(c.getLong(0),c.getString(1),c.getString(2),c.getString(3)))}
+        // Rank all scoped matches; retain only the top twelve complete notes.
+        val best=java.util.PriorityQueue<Pair<FtsRelevance.Rank,Note>>(compareBy{it.first})
+        return readableDatabase.rawQuery("SELECT n.id,n.title,n.body,n.scope,matchinfo(notes_fts,'pcx') FROM notes_fts JOIN notes n ON n.id=notes_fts.docid WHERE notes_fts MATCH ? AND (n.scope=? OR n.scope='')",arrayOf(match,scope.orEmpty())).use{c->
+            while(c.moveToNext()){
+                val rank=FtsRelevance.rank(c.getBlob(4),c.getLong(0))
+                if(best.size<12||rank>best.peek().first){
+                    if(best.size==12)best.poll()
+                    best.add(rank to Note(c.getLong(0),c.getString(1),c.getString(2),c.getString(3)))
+                }
+            }
+            best.toList().sortedByDescending{it.first}.map{it.second}
         }
     }
     fun list(scope:String?):List<Note> = readableDatabase.query("notes",arrayOf("id","title","body","scope"),"scope=? OR scope=''",arrayOf(scope.orEmpty()),null,null,"id DESC","50").use{c->
@@ -158,12 +177,13 @@ class KnowledgeStore(context:Context,dbName:String="lola-knowledge.db"):
         if(!KnowledgeRouting.isCommand(t)||t.startsWith("/agent run "))return null
         return try{
             when {
-                t=="/skill"||t=="/skill list"->"[KNOWLEDGE] "+skillList()+"\n/skill create NAME | instructions; /skill lessons; /agent skills NAME | skill1,skill2"
+                t=="/skill"||t=="/skill list"->"[KNOWLEDGE] "+skillList()+"\n/skill create NAME | instructions; /skill lessons; /skill candidates; /agent skills NAME | skill1,skill2"
                 t.startsWith("/skill create ")->{
                     val a=t.removePrefix("/skill create ").split('|',limit=2);require(a.size==2){"Usage: /skill create NAME | instructions"}
                     "[KNOWLEDGE] Saved skill "+name(a[0])+"@"+saveSkill(a[0],a[1].trim())+". Existing agent bindings stay pinned."
                 }
                 t=="/skill lessons"->"[KNOWLEDGE] "+lessons(scope)
+                t=="/skill candidates"->"[KNOWLEDGE] "+candidateReport(scope)
                 t.startsWith("/agent skills ")->{
                     val a=t.removePrefix("/agent skills ").split('|',limit=2);require(a.size==2){"Usage: /agent skills NAME | skill1,skill2"}
                     bindSkills(a[0],a[1].split(',').map{it.trim()}.filter{it.isNotEmpty()})

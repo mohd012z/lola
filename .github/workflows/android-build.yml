@@ -92,7 +92,7 @@ jobs:
             adb logcat -d -s LOLA_OFFLINE_PROOF:I | tee /tmp/lola-offline-native.txt
             grep -F 'Native GGUF generated two responses' /tmp/lola-offline-native.txt
             adb shell am instrument -w -r -e class com.lola.aigentic.SecurityKnowledgeTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-security-knowledge.txt
-            grep -F 'OK (5 tests)' /tmp/lola-security-knowledge.txt
+            grep -F 'OK (6 tests)' /tmp/lola-security-knowledge.txt
             adb logcat -c
             adb shell am instrument -w -r -e class com.lola.aigentic.AigenticAccuracyTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-accuracy-run.txt
             adb logcat -d -s LOLA_ACCURACY:I | tee /tmp/lola-accuracy-native.txt

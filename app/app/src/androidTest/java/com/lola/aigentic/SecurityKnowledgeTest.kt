@@ -32,6 +32,37 @@ class SecurityKnowledgeTest {
             }finally{reopened.close()}
         }finally{ctx.deleteDatabase(name)}
     }
+    @Test fun rankedKnowledgeAndInertCandidatesSurviveRestart(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="ranked-knowledge-"+java.util.UUID.randomUUID()+".db"
+        try{
+            var original=0L
+            KnowledgeStore(ctx,name).use{db->
+                original=db.add("alpha","pump calibration","flow procedure")
+                repeat(23){db.add("alpha","pump","generic")}
+                db.add("beta","pump calibration flow","private beta")
+                db.add(null,"pump calibration","global note")
+                db.recordPatchOutcome("alpha","invalid_contract")
+                db.recordPatchOutcome("alpha","anchor_verified")
+            }
+            KnowledgeStore(ctx,name).use{db->
+                val ranked=db.search("pump calibration flow","alpha")
+                assertEquals(12,ranked.size)
+                assertEquals(original,ranked.first().id)
+                assertTrue(ranked.none{it.scope=="beta"})
+                assertTrue(db.context("pump calibration flow","alpha").contains("flow procedure"))
+                val before=db.command("/skill list","alpha")
+                val report=db.command("/skill candidates","alpha")!!
+                assertTrue(report.contains("UNVALIDATED CANDIDATE"))
+                assertTrue(report.contains("1 invalid patch contracts"))
+                assertTrue(report.contains("functional success not established"))
+                assertEquals(before,db.command("/skill list","alpha"))
+                assertTrue(db.command("/skill candidates","beta")!!.contains("No evidence-derived"))
+                assertTrue(db.delete("alpha",original))
+                assertTrue(db.search("pump calibration flow","alpha").none{it.id==original})
+            }
+        }finally{ctx.deleteDatabase(name)}
+    }
     @Test fun userCreatedAgentPersistsAndResolvesExplicitRequest(){
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val name="test-agent-"+java.util.UUID.randomUUID()+".db"
