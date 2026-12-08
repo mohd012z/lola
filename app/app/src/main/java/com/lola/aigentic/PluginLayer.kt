@@ -60,7 +60,12 @@ data class Provider(
     )
 }
 
-class ProviderStore(private val dir: File) {
+interface CredentialCodec {
+    fun seal(id:String,plain:String):String
+    fun open(id:String,sealed:String):String
+}
+
+class ProviderStore(private val dir: File,private val codec:CredentialCodec?=null) {
     class ProviderError(msg: String) : Exception(msg)
 
     private fun file(id: String) = File(dir, "$id.json")
@@ -77,22 +82,20 @@ class ProviderStore(private val dir: File) {
         require(p.baseUrl.isNotBlank()) { "base_url required" }
         require(p.model.isNotBlank()) { "model required" }
         val norm = p.copy(baseUrl = p.baseUrl.trimEnd('/').ifBlank { p.baseUrl })
-        val f = file(p.id)
-        f.writeText(
-            """
-            {
-              "id": "${J.esc(norm.id)}",
-              "name": "${J.esc(norm.name)}",
-              "base_url": "${J.esc(norm.baseUrl)}",
-              "api_key": "${J.esc(norm.apiKey)}",
-              "model": "${J.esc(norm.model)}",
-              "enabled": ${norm.enabled},
-              "format": "${J.esc(if (norm.format.isBlank()) "openai" else norm.format)}"
-            }
-            """.trimIndent()
-        )
-        runCatching { f.setReadable(false, false); f.setWritable(false, false) }
-        f.setReadable(true, false); f.setWritable(true, false)
+        val f=file(p.id)
+        val json=org.json.JSONObject().put("id",norm.id).put("name",norm.name).put("base_url",norm.baseUrl)
+            .put("model",norm.model).put("enabled",norm.enabled).put("format",norm.format.ifBlank{"openai"})
+        if(codec!=null){
+            json.put("api_key","")
+            if(norm.apiKey.isNotBlank())json.put("api_key_encrypted",codec.seal(norm.id,norm.apiKey))
+        }else json.put("api_key",norm.apiKey)
+        val temp=File.createTempFile("provider-",".tmp",dir)
+        try {
+            temp.setReadable(false,false);temp.setWritable(false,false)
+            temp.setReadable(true,true);temp.setWritable(true,true)
+            java.io.FileOutputStream(temp).use{it.write(json.toString().toByteArray(Charsets.UTF_8));it.fd.sync()}
+            check(temp.renameTo(f)){"Provider credential save failed"}
+        }finally{temp.delete()}
         return p
     }
 
@@ -105,14 +108,16 @@ class ProviderStore(private val dir: File) {
         val files = dir.listFiles { f -> f.name.endsWith(".json") } ?: return emptyList()
         return files.mapNotNull { f ->
             runCatching {
-                val j = f.readText()
-                fun g(key: String, default: String = ""): String =
-                    Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
-                        ?.groupValues?.get(1)?.let { unescJson(it) } ?: default
-                fun b(key: String): Boolean =
-                    Regex("\"$key\"\\s*:\\s*(true|false)").find(j)?.groupValues?.get(1) == "true"
-                Provider(g("id", f.name.removeSuffix(".json")), g("name", g("id")),
-                    g("base_url"), g("api_key"), g("model"), b("enabled"), g("format", "openai").ifBlank { "openai" })
+                val j=org.json.JSONObject(f.readText(Charsets.UTF_8))
+                val id=j.optString("id",f.name.removeSuffix(".json"))
+                validateId(id)
+                require(f.name==id+".json"){"Provider identity mismatch"}
+                val encrypted=j.optString("api_key_encrypted","")
+                val plain=j.optString("api_key","")
+                val key=if(encrypted.isNotBlank())(codec?:error("Encrypted credentials require device vault")).open(id,encrypted) else plain
+                val p=Provider(id,j.optString("name",id),j.optString("base_url"),key,j.optString("model"),j.optBoolean("enabled"),j.optString("format","openai").ifBlank{"openai"})
+                if(codec!=null&&encrypted.isBlank()&&plain.isNotBlank())save(p)
+                p
             }.getOrNull()
         }.sortedBy { it.id }
     }
@@ -127,7 +132,7 @@ class ProviderStore(private val dir: File) {
 // Chat client (OpenAI-compatible)
 // --------------------------------------------------------------------------
 
-data class ChatMessage(val role: String, val content: String)
+data class ChatMessage(val role: String, val content: String, val localOnly: Boolean = false)
 
 open class ChatClient {
     class ChatError(msg: String) : Exception(msg)
@@ -154,7 +159,8 @@ open class ChatClient {
     fun diagnose(p: Provider): String {
         val base = p.baseUrl.trimEnd('/').removeSuffix("/v1")
         val host = URL(base).host
-        val msa = mapOf("mohd012z-msa-hf-chat-turbo.hf.space" to "msa-hf-chat-turbo",
+        val msa = mapOf("mohd012z-msa-ai-hub.hf.space" to "msa-ai-hub",
+                        "mohd012z-msa-hf-chat-turbo.hf.space" to "msa-hf-chat-turbo",
                         "mohd012z-msa-hf-chat.hf.space" to "msa-hf-chat")
         val repo = msa[host]
         fun get(address: String): String {
@@ -188,10 +194,44 @@ open class ChatClient {
 
     /** Blocking call. [baseUrl] must be the host root (e.g.
      *  https://api.openai.com) — the client appends /v1/chat/completions. */
-    open fun complete(p: Provider, messages: List<ChatMessage>): String {
+    open fun complete(p: Provider, messages: List<ChatMessage>): String = request(p,messages,null)
+
+    /** Only the known CPU Space has this explicitly observed JSON-only contract. */
+    internal fun msaCpuSpace(p:Provider):Boolean=runCatching{
+        val u=URL(p.baseUrl)
+        u.protocol=="https"&&u.host.equals("mohd012z-msa-ai-hub.hf.space",true)&&
+            u.userInfo==null&&u.query==null&&u.ref==null&&u.path.trimEnd('/') in listOf("","/v1")&&
+            (u.port==-1||u.port==443)
+    }.getOrDefault(false)
+
+    internal fun prepareMessages(p:Provider,messages:List<ChatMessage>):List<ChatMessage>{
+        if(!msaCpuSpace(p))return messages.takeLast(32)
+        require(messages.isNotEmpty()){"Empty chat"}
+        val first=messages.firstOrNull()?.takeIf{it.role=="system"}
+        val last=messages.last()
+        val pinned=if(first!=null&&messages.size>1)listOf(first,last)else listOf(last)
+        var remaining=6000-pinned.sumOf{it.content.length}
+        require(remaining>=0){"MSA CPU Space: current request and system instructions exceed 6000 characters; shorten the request"}
+        val from=if(first!=null)1 else 0
+        val recent=mutableListOf<ChatMessage>()
+        for(m in messages.subList(from.coerceAtMost(messages.lastIndex),messages.lastIndex).asReversed()){
+            if(recent.size+pinned.size>=24||m.content.length>remaining)break
+            recent.add(0,m);remaining-=m.content.length
+        }
+        return (if(first!=null&&messages.size>1)listOf(first)else emptyList())+recent+last
+    }
+    /** Opt-in SSE only when supported; no automatic retry or paid fallback. */
+    fun completeStreaming(p: Provider, messages: List<ChatMessage>, onText: (String) -> Unit): String =
+        if(msaCpuSpace(p))request(p,messages,null).also(onText)else request(p,messages,onText)
+
+    private fun request(p: Provider, messages: List<ChatMessage>, onText: ((String) -> Unit)?): String {
         val base = p.baseUrl.trimEnd('/')
         val path = endpointPath(p)
         val url = URL(if (base.endsWith("/v1") && path.startsWith("/v1/")) base + path.removePrefix("/v1") else base + path)
+        require(url.protocol=="https"||url.protocol=="http"){"Only HTTP(S) endpoints supported"}
+        require(url.userInfo==null){"Credentials in URL are not supported"}
+        require(url.protocol=="https"||p.apiKey.isBlank()){"Use HTTPS for credentials"}
+        val prepared=prepareMessages(p,messages)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             instanceFollowRedirects = false
@@ -211,8 +251,10 @@ open class ChatClient {
         val body = buildString {
             append("{\"model\":\"")
             append(J.esc(p.model))
-            append("\",\"messages\":[")
-            messages.takeLast(32).forEachIndexed { i, m ->
+            append("\"")
+            if (onText != null) append(",\"stream\":true")
+            append(",\"messages\":[")
+            prepared.forEachIndexed { i, m ->
                 if (i > 0) append(",")
                 append("{\"role\":\"")
                 append(J.esc(m.role.ifBlank { "user" }))
@@ -227,6 +269,10 @@ open class ChatClient {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            if (code in 200..299 && onText != null && conn.contentType.orEmpty().contains("text/event-stream",true)) {
+                return stream?.bufferedReader()?.use { ChatResponseReader.sse(it,onText) }
+                    ?: throw ChatError("Empty streaming response")
+            }
             resp = stream?.bufferedReader()?.use { it.readText() }
             if (code !in 200..299) throw ChatError(explain(code, url.host, resp.orEmpty()))
         } catch (e: ChatError) {
@@ -236,9 +282,44 @@ open class ChatClient {
         } finally {
             conn.disconnect()
         }
-        val m = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(resp ?: "")
-            ?: throw ChatError("Invalid provider response: expected JSON chat completion")
-        return unescJson(m.groupValues[1])
+        return ChatResponseReader.json(resp.orEmpty()).also { onText?.invoke(it) }
+    }
+}
+
+/** Parse standard OpenAI-compatible response shapes. Ignore reasoning/tool data. */
+object ChatResponseReader {
+    fun json(raw: String): String {
+        val value = try {
+            org.json.JSONObject(raw).getJSONArray("choices").getJSONObject(0)
+                .getJSONObject("message").getString("content")
+        } catch (e: Exception) { throw ChatClient.ChatError("Invalid provider chat completion") }
+        if(value.isBlank()) throw ChatClient.ChatError("Provider returned no answer")
+        return value
+    }
+    fun sse(reader: java.io.BufferedReader, onText: (String) -> Unit): String {
+        val answer = StringBuilder()
+        var finished = false
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (!line.startsWith("data:")) continue
+            val data = line.substringAfter("data:").trim()
+            if (data == "[DONE]") { finished = true; break }
+            if (data.isEmpty()) continue
+            val obj = org.json.JSONObject(data)
+            if (obj.has("error")) throw ChatClient.ChatError("Provider stream returned an error")
+            val choice = obj.optJSONArray("choices")?.optJSONObject(0) ?: continue
+            val delta = choice.optJSONObject("delta")
+            val text = delta?.opt("content") as? String ?: ""
+            if(text.isNotEmpty()) {
+                if(answer.length + text.length > 262144) throw ChatClient.ChatError("Response exceeds display limit")
+                answer.append(text)
+                onText(answer.toString())
+            }
+            if (choice.opt("finish_reason") is String) finished = true
+        }
+        if (!finished) throw ChatClient.ChatError("Provider stream interrupted before completion")
+        if(answer.isBlank()) throw ChatClient.ChatError("Provider returned no answer")
+        return answer.toString()
     }
 }
 
@@ -295,11 +376,18 @@ class WorksStore(private val root: File) {
         if (!src.isFile) throw WorksError("file not found: " + src.path)
         val wd = workDir(workId)
         if (!wd.isDirectory) throw WorksError("unknown work: $workId")
-        val fileId = "f" + System.currentTimeMillis().toString(36) +
-            (src.name.hashCode() and 0xffff).toString(36)
+        val fileId = "f" + java.util.UUID.randomUUID().toString().replace("-", "")
         val dest = File(wd, fileId)
-        src.inputStream().use { fin -> dest.outputStream().use { fin.copyTo(it) } }
-        return WorkFile(workId, fileId, filename.ifBlank { src.name }, dest.length(), dest.absolutePath)
+        val label = filename.ifBlank { src.name }.take(128)
+        try {
+            src.inputStream().use { fin -> dest.outputStream().use { fin.copyTo(it) } }
+            File(wd, fileId + ".name").writeText(label)
+            return WorkFile(workId, fileId, label, dest.length(), dest.absolutePath)
+        } catch (e: Exception) {
+            dest.delete()
+            File(wd, fileId + ".name").delete()
+            throw e
+        }
     }
 
     /** Save a generated page in a new app-private workspace. Never overwrite imported data. */
@@ -320,6 +408,43 @@ class WorksStore(private val root: File) {
             removeWork(id)
             throw e
         }
+    }
+
+    /** Save only a new app-private workspace. No overwrite, execution or network. */
+    @Synchronized
+    fun createPatchedCopy(filename:String,text:String):Pair<String,WorkFile> {
+        require(filename.isNotBlank() && filename.length<=128 && !filename.any { it=='/'||it=='\\'||it=='\n'||it=='\r'||it=='\t' } && filename!="." && filename!="..") { "Invalid copy filename" }
+        require(text.toByteArray(Charsets.UTF_8).size<=70*1024) { "Patched copy too large" }
+        val id=createWork("Patched copy " + filename)
+        try {
+            val fileId="f"+java.util.UUID.randomUUID().toString().replace("-","")
+            val wd=workDir(id)
+            val dest=File(wd,fileId)
+            check(dest.createNewFile()) { "Copy exists" }
+            dest.writeText(text,Charsets.UTF_8)
+            File(wd,fileId+".name").writeText(filename)
+            check(dest.readText(Charsets.UTF_8)==text) { "Copy read-back mismatch" }
+            return id to WorkFile(id,fileId,filename,dest.length(),dest.absolutePath)
+        } catch(e:Exception) { removeWork(id); throw e }
+    }
+
+    /** Explicit archive reuse into a NEW work. Never overwrite or execute code. */
+    @Synchronized
+    fun createRecalledCopy(filename:String,text:String,sourceRef:String):Pair<String,WorkFile> {
+        require(filename.isNotBlank()&&filename.length<=128&&filename!="."&&filename!=".."&&!filename.any{it=='/'||it=='\\'||it=='\n'||it=='\r'||it=='\t'}) { "Use a simple filename" }
+        require(text.isNotEmpty()&&text.toByteArray(Charsets.UTF_8).size<=4*1024*1024) { "Recalled copy is empty or exceeds 4 MiB" }
+        val id=createWork("Recalled "+filename)
+        try {
+            val fileId="f"+java.util.UUID.randomUUID().toString().replace("-","")
+            val wd=workDir(id)
+            val dest=File(wd,fileId)
+            check(dest.createNewFile()) { "Copy exists" }
+            dest.writeText(text,Charsets.UTF_8)
+            File(wd,fileId+".name").writeText(filename)
+            File(wd,"source-ref.txt").writeText(sourceRef)
+            check(dest.readText(Charsets.UTF_8)==text) { "Recalled copy read-back mismatch" }
+            return id to WorkFile(id,fileId,filename,dest.length(),dest.absolutePath)
+        } catch(e:Exception){removeWork(id);throw e}
     }
 
     fun removeFile(workId: String, fileId: String): Boolean {
@@ -487,22 +612,17 @@ class ChatSessions(private val dir: File) {
     }
 
     fun list(): List<Session> {
-        val ds = dir.listFiles { f -> f.isDirectory } ?: return emptyList()
-        return ds.mapNotNull { d ->
-            val j = metaOf(d.name).takeIf { it.isFile }?.readText() ?: return@mapNotNull null
-            fun g(key: String, default: String = ""): String =
-                Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
-                    ?.groupValues?.get(1)?.let { unescJson(it) } ?: default
-            fun b(key: String): String? =
-                Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
-                    ?.groupValues?.get(1)?.let { unescJson(it) }
-            fun n(key: String): Long =
-                Regex("\"$key\"\\s*:\\s*(-?\\d+)").find(j)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-            Session(d.name, g("title", d.name), b("work_id"), n("created_at"), b("provider_id"))
-        }.sortedByDescending { it.createdAt }
+        val ds=dir.listFiles { f -> f.isDirectory } ?: return emptyList()
+        return ds.mapNotNull { d -> runCatching { get(d.name) }.getOrNull() }.sortedByDescending { it.createdAt }
     }
-
-    fun get(id: String): Session? { validateId(id); return list().firstOrNull { it.id == id } }
+    fun get(id:String):Session? {
+        validateId(id)
+        val f=metaOf(id)
+        if(!f.isFile)return null
+        val obj=runCatching { org.json.JSONObject(f.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
+        fun nullable(key:String):String?=if(obj.isNull(key))null else obj.optString(key).takeIf { it.isNotBlank() }
+        return Session(id,obj.optString("title",id),nullable("work_id"),obj.optLong("created_at",0),nullable("provider_id"))
+    }
 
     fun rename(id: String, title: String) {
         val s = get(id) ?: throw SessionsError("unknown session: $id")
@@ -539,39 +659,179 @@ class ChatSessions(private val dir: File) {
         return sb.toString()
     }
 
-    fun delete(id: String): Boolean {
-        validateId(id)
-        val d = dirOf(id)
-        if (!d.exists()) return false
-        d.listFiles()?.forEach { it.delete() }
-        return d.delete()
+    data class Entry(val row: Long,val message: ChatMessage)
+    data class Page(val entries: List<Entry>,val total: Long,val hasOlder: Boolean) {
+        val before: Long get() = entries.firstOrNull()?.row ?: 0L
     }
-
-    fun load(id: String): List<ChatMessage> {
+    private data class CachedPage(val bytes:Long,val modified:Long,val page:Page)
+    private val tailCache=LinkedHashMap<String,CachedPage>(16,0.75f,true)
+    private data class CachedCount(val bytes:Long,val modified:Long,val count:Long)
+    private val countCache=LinkedHashMap<String,CachedCount>(64,0.75f,true)
+    companion object {
+        private val locks=Array(64){Any()}
+    }
+    private fun lock(id:String):Any=locks[(logOf(id).absolutePath.hashCode() and Int.MAX_VALUE)%locks.size]
+    private fun decode(line:String):ChatMessage? {
+        val t=line.indexOf('\t')
+        if(t<=0)return null
+        val role=line.substring(0,t)
+        val raw=line.substring(t+1)
+        return if(role.startsWith("v3:")||role.startsWith("v2:")) {
+            val privateLocal=role.startsWith("v3:")
+            runCatching { ChatMessage(role.substringAfter(':'),org.json.JSONArray("["+raw+"]").getString(0),privateLocal) }.getOrNull()
+        } else ChatMessage(role,raw)
+    }
+    /** Stream canonical rows with stable 1-based source IDs; no history count cap. */
+    fun visit(id:String,visitor:(Long,ChatMessage)->Boolean) {
         validateId(id)
-        val f = logOf(id)
-        if (!f.isFile) return emptyList()
-        return f.readLines().mapNotNull { line ->
-            val t = line.indexOf('\t')
-            if (t <= 0) return@mapNotNull null
-            ChatMessage(line.substring(0, t), line.substring(t + 1))
+        synchronized(lock(id)) {
+            val f=logOf(id)
+            if(!f.isFile || !metaOf(id).isFile)return
+            f.bufferedReader(Charsets.UTF_8).use { reader ->
+                var row=0L
+                while(true) {
+                    val line=reader.readLine() ?: break
+                    row++
+                    val m=decode(line) ?: continue
+                    if(!visitor(row,m))break
+                }
+            }
         }
     }
-
-    fun append(id: String, msg: ChatMessage) {
+    private fun index(id:String)=ArchiveIndex(logOf(id),::decode)
+    data class MatchStats(val total:Long,val candidates:Long,val indexed:Boolean,val newRows:Long)
+    /** Index narrows candidate reads; canonical streaming remains the fallback. */
+    fun visitMatching(id:String,query:Set<String>,explicit:Set<Long>,visitor:(Long,ChatMessage)->Unit):MatchStats {
         validateId(id)
-        dirOf(id).mkdirs()
-        logOf(id).appendText(msg.role + "\t" + msg.content.replace("\r", " ").replace("\n", " ") + "\n")
+        synchronized(lock(id)) {
+            if(!metaOf(id).isFile)return MatchStats(0,0,false,0)
+            val derived=index(id)
+            try {
+                val r=derived.matching(query,explicit,visitor)
+                return MatchStats(r.total,r.candidates,r.indexed,r.newRows)
+            } catch(_:Exception) {
+                derived.invalidate()
+                var total=0L
+                var matches=0L
+                visit(id) { row,m ->
+                    total++
+                    if(row in explicit||query.any{m.content.lowercase(Locale.ROOT).contains(it)}){
+                        visitor(row,m);matches++
+                    }
+                    true
+                }
+                return MatchStats(total,matches,false,0)
+            }
+        }
     }
-
-    /** Clear = drop the session's messages; the session no longer appears in
-     *  [list] (its directory is removed). The UI recreates a fresh session
-     *  when the user wants to keep the thread going. */
-    fun clear(id: String): Boolean {
+    /** A bounded display page, not an archive limit. Cache unchanged latest pages. */
+    fun page(id:String,beforeExclusive:Long=Long.MAX_VALUE,limit:Int=80):Page {
         validateId(id)
-        val d = dirOf(id)
-        if (!d.exists()) return false
-        d.listFiles()?.forEach { it.delete() }
-        return d.delete()
+        val cap=limit.coerceIn(1,200)
+        val f=logOf(id)
+        val latest=beforeExclusive==Long.MAX_VALUE
+        val key=id+":"+cap
+        synchronized(lock(id)) {
+            val bytes=f.length()
+            val modified=f.lastModified()
+            if(latest) synchronized(tailCache) {
+                tailCache[key]?.takeIf { it.bytes==bytes && it.modified==modified && metaOf(id).isFile }?.let { return it.page }
+            }
+            val derived=index(id)
+            val page=try {
+                if(!metaOf(id).isFile)Page(emptyList(),0,false) else derived.page(beforeExclusive,cap)
+            } catch(_:Exception) {
+                derived.invalidate()
+                val queue=java.util.ArrayDeque<Entry>(cap)
+                var count=0L
+                var eligible=0L
+                visit(id) { row,m ->
+                    count++
+                    if(row<beforeExclusive) {
+                        eligible++
+                        if(queue.size==cap)queue.removeFirst()
+                        queue.addLast(Entry(row,m))
+                    }
+                    true
+                }
+                Page(queue.toList(),count,eligible>queue.size.toLong())
+            }
+            if(latest) synchronized(tailCache) {
+                tailCache[key]=CachedPage(bytes,modified,page)
+                while(tailCache.size>8)tailCache.remove(tailCache.keys.first())
+            }
+            synchronized(countCache) {
+                countCache[id]=CachedCount(bytes,modified,page.total)
+                while(countCache.size>1024)countCache.remove(countCache.keys.first())
+            }
+            return page
+        }
     }
+    fun recent(id:String,limit:Int=80):List<ChatMessage> = page(id,limit=limit).entries.map { it.message }
+    fun count(id:String):Long {
+        validateId(id)
+        val f=logOf(id)
+        synchronized(lock(id)) {
+            synchronized(countCache) {
+                countCache[id]?.takeIf { it.bytes==f.length()&&it.modified==f.lastModified()&&metaOf(id).isFile }?.let { return it.count }
+            }
+            if(!metaOf(id).isFile)return 0
+            val derived=index(id)
+            return try { derived.count() } catch(_:Exception){derived.invalidate();page(id,limit=80).total}
+        }
+    }
+    fun knownCount(id:String):Long? {
+        validateId(id)
+        synchronized(lock(id)) {
+            if(!metaOf(id).isFile)return null
+            return runCatching { index(id).knownCount() }.getOrNull()
+        }
+    }
+    fun at(id:String,row:Long):ChatMessage? {
+        if(row<=0)return null
+        validateId(id)
+        synchronized(lock(id)) {
+            if(!metaOf(id).isFile)return null
+            val derived=index(id)
+            return try { derived.at(row) } catch(_:Exception) {
+                derived.invalidate()
+                var result:ChatMessage?=null
+                visit(id) { n,m -> if(n==row) { result=m;false } else n<row }
+                result
+            }
+        }
+    }
+    fun delete(id: String): Boolean {
+        validateId(id)
+        synchronized(lock(id)) {
+            val d=dirOf(id)
+            if(!d.exists())return false
+            d.listFiles()?.forEach { it.delete() }
+            synchronized(tailCache) { tailCache.keys.removeAll { it.startsWith(id+":") } }
+            synchronized(countCache) { countCache.remove(id) }
+            return d.delete()
+        }
+    }
+    fun load(id:String):List<ChatMessage> {
+        val out=mutableListOf<ChatMessage>()
+        visit(id) { _,m -> out.add(m);true }
+        return out
+    }
+    fun append(id:String,msg:ChatMessage) {
+        validateId(id)
+        require(msg.role.matches(Regex("[a-zA-Z_]+"))) { "Invalid chat role" }
+        synchronized(lock(id)) {
+            require(metaOf(id).isFile) { "Chat session no longer exists" }
+            val log=logOf(id)
+            if(log.isFile&&log.length()>0) {
+                val terminated=java.io.RandomAccessFile(log,"r").use { f -> f.seek(f.length()-1);f.read()==10 }
+                if(!terminated)log.appendText("\n",Charsets.UTF_8)
+            }
+            log.appendText((if(msg.localOnly)"v3:" else "v2:")+msg.role+"\t"+org.json.JSONObject.quote(msg.content)+"\n",Charsets.UTF_8)
+            synchronized(tailCache) { tailCache.keys.removeAll { it.startsWith(id+":") } }
+            synchronized(countCache) { countCache.remove(id) }
+        }
+    }
+    /** Explicit deletion only; no automatic pruning. */
+    fun clear(id:String):Boolean=delete(id)
 }

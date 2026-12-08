@@ -23,6 +23,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: app/**/*.gradle*
       - name: Install Android SDK platform + build tools
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -37,6 +39,10 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git app/third_party/llama.cpp
           git -C app/third_party/llama.cpp checkout d81235049384534c167caea52b85a694f6103d14
           test "$(git -C app/third_party/llama.cpp rev-parse HEAD)" = d81235049384534c167caea52b85a694f6103d14
+      - name: Native JSON stop contract (host C++17)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iapp/app/src/main/cpp app/app/src/test/cpp/json_object_stop_test.cpp -o /tmp/lola-json-stop-test
+          /tmp/lola-json-stop-test
       - name: JVM unit tests (incl. real-artifact GGUF cross-language test)
         working-directory: app
         run: ./gradlew testDebugUnitTest --no-daemon
@@ -53,12 +59,6 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$APK" && echo "zipalign OK"
           ls -lh "$APK"
           sha256sum "$APK"
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-aigentic-apk
-          path: app/app/build/outputs/apk/debug/app-debug.apk
-
       - name: Build actual Aigentic instrumentation APK
         working-directory: app
         run: ./gradlew assembleDebugAndroidTest --no-daemon
@@ -91,13 +91,43 @@ jobs:
             grep -F 'OK (1 test)' /tmp/lola-offline-proof.txt
             adb logcat -d -s LOLA_OFFLINE_PROOF:I | tee /tmp/lola-offline-native.txt
             grep -F 'Native GGUF generated two responses' /tmp/lola-offline-native.txt
+            adb shell am instrument -w -r -e class com.lola.aigentic.SecurityKnowledgeTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-security-knowledge.txt
+            grep -F 'OK (6 tests)' /tmp/lola-security-knowledge.txt
+            adb logcat -c
+            adb shell am instrument -w -r -e class com.lola.aigentic.AigenticAccuracyTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-accuracy-run.txt
+            adb logcat -d -s LOLA_ACCURACY:I | tee /tmp/lola-accuracy-native.txt
+            grep -F 'OK (1 test)' /tmp/lola-accuracy-run.txt
+            python3 -c 'import json; rows=[json.loads(s[s.index("{"):]) for s in open("/tmp/lola-accuracy-native.txt") if "LOLA_ACCURACY" in s and "{" in s]; assert len(rows)==7, rows; print(json.dumps({"fixture":"SmolLM2-135M-Q2_K","total":len(rows),"passed":sum(x["passed"] for x in rows),"tasks":rows},indent=2))' | tee /tmp/lola-accuracy.json
       - name: Upload real inference evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lola-aigentic-offline-proof
-          path: /tmp/lola-offline-*.txt
+          path: |
+            /tmp/lola-offline-*.txt
+            /tmp/lola-security-knowledge.txt
+            /tmp/lola-accuracy-*.*
+            /tmp/lola-accuracy.json
           if-no-files-found: warn
+
+      - name: Upload JVM test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-aigentic-jvm-test-results
+          path: app/app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: warn
+      - name: Upload verified staging APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-aigentic-apk
+          path: app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Report precise evidence boundary
+        if: always()
+        run: |
+          echo '### Android verification' >> "$GITHUB_STEP_SUMMARY"
+          echo 'See individual compile, unit test, signed APK, and emulator steps. Device speed and model answer correctness are not established by this workflow.' >> "$GITHUB_STEP_SUMMARY"
 
   # Verifies the HF_TOKEN repo secret (used by the v0.2.7 HuggingFace
   # provider). The token is NEVER printed — only its format, length and

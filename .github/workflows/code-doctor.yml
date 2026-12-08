@@ -132,6 +132,12 @@ jobs:
             echo "::warning::Safe repairs were pushed to $branch, but GitHub Actions is not permitted to create the PR. Code/test health remains authoritative."
           fi
 
+      - name: Declare verification scope
+        if: always()
+        run: |
+          echo '### Scope: Python tests and static diagnostics only' >> "$GITHUB_STEP_SUMMARY"
+          echo 'This workflow does not establish Android Kotlin compilation, APK validity, native inference, or answer quality. See Android APK build and device/task evaluation separately.' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload diagnostic report
         if: always()
         continue-on-error: true # Optional reports; quota must not mask test results

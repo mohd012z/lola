@@ -11,11 +11,11 @@ object SkillMemory {
         val recent = history.takeLast(3)
         val query = terms(prompt)
         if (query.isEmpty() || history.size <= 3) return recent
-        val older = history.dropLast(3).takeLast(28).mapIndexed { i, m ->
+        val older = history.dropLast(3).mapIndexed { i, m ->
             Triple(i, m, terms(m.content).intersect(query).size)
-        }.filter { it.third > 0 && it.second.content.length <= 350 }
+        }.filter { it.third > 0 }
             .sortedWith(compareByDescending<Triple<Int,ChatMessage,Int>> { it.third }.thenByDescending { it.first })
-            .take(1).map { it.second }
+            .take(1).map { ChatMessage(it.second.role,BrainMemory.excerpt(it.second.content,query,350)) }
         return older + recent
     }
     private fun file(root: File, role: String): File {
@@ -32,12 +32,7 @@ object SkillMemory {
     }
     fun decorate(root: File, role: String, template: String): String {
         val base = template.ifBlank { Preferences.DEFAULT_TEMPLATE }
-        val skill = when (role) {
-            "CODE" -> "For code: preserve interfaces; propose focused edits and tests; never claim unrun tests passed."
-            "ANALYSIS" -> "For analysis: distinguish observations from hypotheses; cite provided offsets or lines; do not invent tool results."
-            else -> "Give concise answers; identify uncertainty."
-        }
-        val extra = "\n" + skill + note(root,role).takeIf { it.isNotBlank() }?.let { "\nUser skill: " + it }.orEmpty()
+        val extra=note(root,role).takeIf{it.isNotBlank()}?.let{"\nUser skill: "+it}.orEmpty()
         return base + extra.take((1200-base.length).coerceAtLeast(0))
     }
 }

@@ -13,7 +13,7 @@ object LocalGguf {
     private var loaded: String? = null
     @Volatile private var routedModel = ""
     private external fun nativeLoadModel(path: String, threads: Int, contextTokens: Int): Boolean
-    private external fun nativeGenerate(prompt: ByteArray, maxNewTokens: Int): ByteArray
+    private external fun nativeGenerate(system:ByteArray,prompt:ByteArray,maxNewTokens:Int,temperature:Float,patchGrammar:Boolean):ByteArray
     private external fun nativePreview(): ByteArray
     private var owner: String? = null
     private external fun nativeUnload()
@@ -83,11 +83,12 @@ object LocalGguf {
             val model = ModelStore(root).get(id) ?: error("Active GGUF not found")
             val file = File(model.path)
             check(file.isFile && file.length() == model.sizeBytes) { "GGUF file incomplete; reimport it" }
-            val signature = file.canonicalPath + ":" + file.length() + ":" + file.lastModified()
+            val context=NativeContextPolicy.choose(profile(root),model.contextLength,model.sizeBytes)
+            val signature = file.canonicalPath + ":" + file.length() + ":" + file.lastModified()+":"+context
             check(!nativeAborted()) { nativeStatus() }
             if (loaded != signature) {
                 loaded = null
-                check(nativeLoadModel(file.absolutePath, threads(root), 2048)) {
+                check(nativeLoadModel(file.absolutePath, threads(root), context)) {
                     if (nativeAborted()) nativeStatus() else "GGUF load failed: unsupported model or insufficient memory"
                 }
                 loaded = signature
@@ -95,8 +96,8 @@ object LocalGguf {
             check(!nativeAborted()) { nativeStatus() }
             check(nativeThreads(threads(root))) { if (nativeAborted()) nativeStatus() else "Cannot configure CPU threads" }
             val skillTemplate = SkillMemory.decorate(root, role, template)
-            val plan = CompactPrompt.plan(prompt, history, skillTemplate, profile(root))
-            val response = nativeGenerate(plan.text.toByteArray(Charsets.UTF_8), (maxTokensOverride ?: plan.maxTokens).coerceIn(1, 1024)).toString(Charsets.UTF_8)
+            val plan=CompactPrompt.plan(prompt,history,skillTemplate,profile(root),role)
+            val response=nativeGenerate(plan.system.toByteArray(Charsets.UTF_8),plan.body.removePrefix("User: ").toByteArray(Charsets.UTF_8),(maxTokensOverride?:plan.maxTokens).coerceIn(1,1024),plan.temperature,prompt.startsWith("Propose one small source replacement. Return ONLY a JSON object")).toString(Charsets.UTF_8)
             check(!nativeAborted()) { nativeStatus() }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete · " + nativeStatus()

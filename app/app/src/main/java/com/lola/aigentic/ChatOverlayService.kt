@@ -42,6 +42,7 @@ class ChatOverlayService : Service() {
         private var instance: ChatOverlayService? = null
 
         fun start(ctx: Context) {
+            if(AppSecurity.enabled(ctx))return
             val i = Intent(ctx, ChatOverlayService::class.java)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
@@ -57,13 +58,50 @@ class ChatOverlayService : Service() {
     private var wm: WindowManager? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var panel: View? = null
+    private var windowParams:WindowManager.LayoutParams?=null
+    private val windowPrefs by lazy{getSharedPreferences("lola-overlay-window",Context.MODE_PRIVATE)}
+    private fun px(value:Float)=(value*resources.displayMetrics.density).toInt()
+    @Suppress("DEPRECATION")
+    private fun clamp(p:WindowManager.LayoutParams){
+        val metrics=android.util.DisplayMetrics()
+        wm?.defaultDisplay?.getMetrics(metrics)
+        val w=metrics.widthPixels.takeIf{it>0}?:resources.displayMetrics.widthPixels
+        val h=metrics.heightPixels.takeIf{it>0}?:resources.displayMetrics.heightPixels
+        p.width=p.width.coerceIn(minOf(px(240f),w),w)
+        p.height=p.height.coerceIn(minOf(px(180f),h),h)
+        p.x=p.x.coerceIn(0,(w-p.width).coerceAtLeast(0))
+        p.y=p.y.coerceIn(0,(h-p.height).coerceAtLeast(0))
+    }
+    private fun dragHandle(view:View,resize:Boolean){
+        var sx=0f;var sy=0f;var ox=0;var oy=0;var ow=0;var oh=0
+        view.setOnTouchListener{_,e->
+            val p=windowParams?:return@setOnTouchListener false
+            when(e.actionMasked){
+                android.view.MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;ox=p.x;oy=p.y;ow=p.width;oh=p.height;true}
+                android.view.MotionEvent.ACTION_MOVE->{
+                    val dx=(e.rawX-sx).toInt();val dy=(e.rawY-sy).toInt()
+                    if(resize){p.width=ow+dx;p.height=oh+dy}else{p.x=ox+dx;p.y=oy+dy}
+                    clamp(p);panel?.let{runCatching{wm?.updateViewLayout(it,p)}};true
+                }
+                android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL->{
+                    windowPrefs.edit().putInt("width",p.width).putInt("height",p.height).putInt("x",p.x).putInt("y",p.y).apply();true
+                }
+                else->false
+            }
+        }
+    }
+    override fun onConfigurationChanged(newConfig:android.content.res.Configuration){
+        super.onConfigurationChanged(newConfig)
+        windowParams?.let{p->clamp(p);panel?.let{runCatching{wm?.updateViewLayout(it,p)}}}
+    }
     @Volatile private var msgsView: TextView? = null
     @Volatile private var input: EditText? = null
     private var runner: ChatRunner? = null
     @Volatile private var pollJob: Thread? = null
     @Volatile var panelShown = false
         private set
-    private var lastRendered = -1
+    private var lastRendered = -1L
+    private var lastRenderedSession:String?=null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,6 +121,7 @@ class ChatOverlayService : Service() {
             startForeground(NOTIF, buildNotif(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else
             @Suppress("DEPRECATION") startForeground(NOTIF, buildNotif())
+        if(AppSecurity.enabled(this)){stopForeground(true);stopSelf();return START_NOT_STICKY}
         when (intent?.action) {
             ACTION_STOP -> { stopForeground(true); stopSelf(); return START_NOT_STICKY }
             else -> if (!panelShown) showPanel()
@@ -118,7 +157,7 @@ class ChatOverlayService : Service() {
 
     private fun buildRunner() {
         val ctx = applicationContext
-        val providerStore = ProviderStore(File2(ctx, "providers"))
+        val providerStore = ProviderStore(File2(ctx, "providers"),AndroidCredentialVault)
         val sessions = ChatSessions(File2(ctx, "chat"))
         val worksStore = WorksStore(File2(ctx, "works"))
         val client = ChatClient()
@@ -143,7 +182,10 @@ class ChatOverlayService : Service() {
             onReply = {},
             localOnly = { LocalGguf.offline(File2(ctx, "models")) },
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },
-            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) }
+            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) },
+            brain=BrainMemory.forRoot(ctx.filesDir),
+            crossOnlineRecall={ctx.getSharedPreferences("lola",Context.MODE_PRIVATE).getBoolean("brain_online_cross",false)},
+            knowledge=KnowledgeStore(ctx)
         )
         // attach the main app's active session if the activity is alive
         MainActivity.state()?.let { sid -> runner?.activeSession = sid }
@@ -236,10 +278,15 @@ class ChatOverlayService : Service() {
         row.addView(ed)
         row.addView(send)
 
+        val scroll=android.widget.ScrollView(this).apply{isFillViewport=true;addView(msgsView)}
+        val resize=TextView(this).apply{text="↘ Drag to resize";textSize=11f;gravity=Gravity.END;setTextColor(Color.LTGRAY);setPadding(dp(4f),dp(5f),dp(4f),dp(5f))}
         root.addView(header)
-        root.addView(msgsView)
+        root.addView(scroll,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1f))
         root.addView(row)
-        panel = root
+        root.addView(resize)
+        panel=root
+        dragHandle(title,false)
+        dragHandle(resize,true)
 
         val type = if (Build.VERSION.SDK_INT >= 26)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -249,14 +296,15 @@ class ChatOverlayService : Service() {
         // NOTE: no FLAG_NOT_FOCUSABLE — the chat input must take focus
         // (keyboard) to type; the panel is small and removed when closed.
         val params = WindowManager.LayoutParams(
-            dp(320f), WindowManager.LayoutParams.WRAP_CONTENT,
+            windowPrefs.getInt("width",dp(320f)),windowPrefs.getInt("height",dp(330f)),
             type,
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(8f); y = dp(90f)
+            x=windowPrefs.getInt("x",dp(8f));y=windowPrefs.getInt("y",dp(90f))
         }
+        clamp(params);windowParams=params
         try {
             wm?.addView(root, params)
             panelShown = true
@@ -271,20 +319,20 @@ class ChatOverlayService : Service() {
         stopPolling()
         try { panel?.let { wm?.removeView(it) } } catch (_: Exception) {}
         panel = null
+        windowParams=null
         panelShown = false
     }
 
+    private val sending=java.util.concurrent.atomic.AtomicBoolean(false)
     private fun sendInput() {
-        val text = input?.text?.toString()?.trim() ?: return
-        if (text.isEmpty()) return
+        if(AppSecurity.enabled(this))return
+        val text=input?.text?.toString()?.trim()?:return
+        val r=runner?:return
+        if(text.isEmpty()||r.busy||!sending.compareAndSet(false,true))return
         input?.setText("")
-        val r = runner ?: return
-        val sid = r.activeSession ?: r.ensureSession()
-        r.activeSession = sid
-        thread(name = "lola-mini-send") {
-            // append the user line directly so it shows even if run() is busy-guarded
-            r.sessions.append(sid, ChatMessage("user", text))
-            r.run(text, false)
+        thread(name="lola-mini-send"){
+            try{if(!AppSecurity.enabled(this))r.run(text,false)}
+            finally{sending.set(false)}
         }
     }
 
@@ -292,15 +340,17 @@ class ChatOverlayService : Service() {
         if (pollJob?.isAlive == true) return
         pollJob = thread(name = "lola-mini-poll") {
             while (panelShown) {
+                if(AppSecurity.enabled(this)){mainHandler.post{hidePanel();stopSelf()};break}
                 try {
                     val r = runner
                     val sid = r?.activeSession
                     if (r != null && sid != null) {
-                        val log = r.sessions.load(sid)
-                        if (log.size != lastRendered) {
-                            lastRendered = log.size
+                        val page = r.sessions.page(sid,limit=14)
+                        if (page.total != lastRendered || sid!=lastRenderedSession) {
+                            lastRendered = page.total
+                            lastRenderedSession=sid
                             val sb = StringBuilder()
-                            log.takeLast(14).forEach { m ->
+                            page.entries.map { it.message }.forEach { m ->
                                 val who = when (m.role) {
                                     "user" -> "You"
                                     "assistant" -> "LOLA"
@@ -312,7 +362,7 @@ class ChatOverlayService : Service() {
                             val txt = sb.toString().trim()
                             // set directly on the TextView (created on UI thread, text is
                             // safe to mutate from the poll thread for this simple case)
-                            mainHandler.post { msgsView?.text = txt }
+                            mainHandler.post { if(panelShown&&!AppSecurity.enabled(this))msgsView?.text = txt }
                         }
                     }
                 } catch (_: Exception) {}

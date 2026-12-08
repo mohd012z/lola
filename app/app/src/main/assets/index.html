@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#212121">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>LOLA Aigentic</title>
 <style>
 :root{color-scheme:dark;--bg:#212121;--panel:#2f2f2f;--panel2:#171717;--line:#3a3a3a;--text:#ececec;--muted:#9b9b9b;--accent:#10a37f;--accent2:#1a7f64;--ok:#58d7a7;--warn:#ffc45e;--bad:#ff6b80;--fs:17px;--user:#2f3b52}
@@ -50,6 +51,20 @@ button{font:inherit;color:inherit}
 .copyBtn.done{color:var(--ok)}
 #typing{max-width:760px;margin:0 auto;color:var(--muted);font-size:.85rem;padding:4px 2px;display:none}
 #typing.on{display:block}
+#typing.on:before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;background:currentColor;border-radius:50%;animation:lola-pulse 1.1s ease-in-out infinite}
+@keyframes lola-pulse{50%{opacity:.3;transform:scale(.65)}}
+@media(prefers-reduced-motion:reduce){#typing.on:before{animation:none}}
+.codeCard{margin:8px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel2)}
+.codeHead{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;color:var(--muted);font-size:.75rem}
+.codeCard pre{margin:0;padding:12px;overflow:auto;white-space:pre;font:12px/1.5 monospace}
+.answerHeading{font-weight:700;margin:8px 0 3px}
+.answerText{white-space:pre-wrap;overflow-wrap:anywhere}
+.codeCard .diffAdd{color:#75d39a;display:block}
+.codeCard .diffRemove{color:#f39191;display:block}
+.codeCard .diffMeta{color:var(--muted);display:block}
+.codeCard .codeLine{display:block;min-height:1.5em}
+.m.streaming .lab:after{content:" · live";color:var(--muted)}
+
 /* ---------- composer (bottom pill) ---------- */
 #composerZone{flex:0 0 auto;padding:4px 12px 10px}
 #contextBar{max-width:760px;margin:0 auto 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -213,6 +228,7 @@ body.in-work #workManagerOpen{display:inline-flex}
         <button onclick="chipSend('How do I connect a hosted GGUF model (llama.cpp or Ollama)?')">🔗 Connect GGUF server</button>
       </div>
     </div>
+    <button id="historyMore" class="btn tiny" style="display:none;margin:0 auto 8px" onclick="loadOlder(false)">↑ Load older messages</button>
     <div id="msgs"></div>
     <div id="typing">LOLA is thinking…</div>
   </div>
@@ -224,6 +240,8 @@ body.in-work #workManagerOpen{display:inline-flex}
       <span class="ctx" id="ctxWork" onclick="openWorkManager()">🗂 no work</span>
       <span class="ctx" onclick="shareChat()">⇪ Share</span>
       <span class="ctx" onclick="openDrawer()">🕗 History</span>
+      <span class="ctx" onclick="brainSearch()">🧠 Brain</span>
+      <span class="ctx" onclick="knowledgeMenu()">📚 KB / Agent</span>
     </div>
     <div id="composer">
       <button class="cbtn" title="Attach a work file" onclick="attachWork()">＋</button>
@@ -280,7 +298,8 @@ body.in-work #workManagerOpen{display:inline-flex}
     <select id="globalProv" onchange="setGlobalProvider(this.value)" title="Default model for new chats"></select>
   </div>
   <div id="envChips"></div>
-  <div class="sessHead">Chats</div>
+  <div class="sessHead">Chats · full archive</div>
+  <input id="sessionSearch" class="search" placeholder="Search chat titles…" oninput="refreshSessions()" style="margin:4px 8px;width:calc(100% - 16px)">
   <div id="sessList"></div>
 </div>
 
@@ -328,7 +347,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div class="sheetBody">
     <div class="card">
       <h3>OpenAI-compatible providers — incl. remote GGUF servers</h3>
-      <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
+      <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device in an Android Keystore-encrypted envelope; redacted here. Use HTTPS for credentials.</div>
       <div class="row"><button class="btn primary" onclick="setOfflineMode(true)">📵 Offline GGUF</button><button class="btn ghost" onclick="setOfflineMode(false)">☁ Cloud / Auto</button><span id="offlineModeLabel" class="sub"></span></div>
       <div class="row"><b>Local response budget</b><select id="perfProfile" onchange="if(!Lola.setPerformanceProfile(this.value)){alert('Local engine busy');refreshProviders()}"><option value="TURBO">Turbo (32–128)</option><option value="BALANCED">Balanced (64–256)</option><option value="DETAIL">Detail (128–512)</option></select></div>
       <div class="sub">Local output token caps; larger budgets can take longer. Existing 120s timeout still applies.</div>
@@ -380,6 +399,16 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div style="margin-top:10px"><b>System template</b><textarea id="tplTemplate" class="search" rows="2"></textarea></div>
       <div style="margin-top:10px"><b>Standing instruction</b><textarea id="tplInstruction" class="search" rows="2"></textarea></div>
       <div id="settingsStatus" class="sub" style="margin-top:8px"></div>
+      <div style="margin-top:12px"><b>🔒 App security</b>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="biometricLock" type="checkbox" onchange="changeAppLock(this.checked)"> Require strong fingerprint/face or phone PIN on launch and return</label>
+        <div class="sub">System biometrics only. App lock disables the external floating chat and screen capture. Provider keys are encrypted by Android Keystore; chat files are not separately encrypted.</div>
+        <button class="btn tiny" onclick="Lola.lockNow()">Lock now</button>
+      </div>
+      <div style="margin-top:12px"><b>🧠 Persistent brain</b>
+        <div class="sub">All chat messages remain in device storage until you explicitly delete them. Local recall searches the same Work or general chats. Online recall always searches the current chat.</div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="brainOnlineCross" type="checkbox" onchange="setBrainOnline(this.checked)"> Allow relevant excerpts from other chats in the same scope to be sent to the selected online AI provider</label>
+        <div class="sub">Off by default. Entire history is not uploaded. Use /memory all to search every workspace privately.</div>
+      </div>
     </div>
     <div class="card">
       <h3>ℹ What this runtime is</h3>
@@ -393,9 +422,11 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div id="assHead">
     <b>🧩 AI assistant</b>
     <select id="assProv" onchange="assBind(this.value)" title="model for this assistant"></select>
-    <button onclick="assClear()" title="clear this assistant chat">↺</button>
+    <button onclick="assNew()" title="New assistant chat; keep history">↺</button>
+    <button onclick="assClear()" title="Delete current assistant chat">🗑</button>
     <button onclick="toggleAssistant(false)" title="close">✕</button>
   </div>
+  <button id="assHistoryMore" class="btn tiny" style="display:none;margin:6px auto" onclick="loadOlder(true)">↑ Load older messages</button>
   <div id="assMsgs"></div>
   <div id="assFoot">
     <input id="assInput" placeholder="Ask the assistant…">
@@ -623,7 +654,7 @@ function tickImport(){
   if(j.local_busy&&!j.chat_pending)t+=j.local_status;
   $('stopLocalBtn').style.display=j.local_busy?'inline-block':'none';
   $('sendBtn').disabled=!!j.chat_pending;
-  $('typing').textContent=j.chat_pending?(j.pending_session!==j.active_session?'Another conversation: ':'')+(j.local_busy?j.local_status:'Processing request'):'LOLA is thinking…';
+  $('typing').textContent=j.chat_pending?(j.pending_session!==j.active_session?'Another conversation: ':'')+(j.local_busy?j.local_status:(j.chat_phase||'Processing request')):'LOLA is thinking…';
   if(j.chat_error)t+='⚠ '+j.chat_error;
   if(importBusy)t+=(t?' · ':'')+'import '+st;
   sl.textContent=t;
@@ -631,16 +662,20 @@ function tickImport(){
   return j;
 }
 /* ---------- sessions ---------- */
-function refreshSessions(){
+let lastSessionsPoll=0;
+function refreshSessions(force=true){
+  if(!force&&Date.now()-lastSessionsPoll<4000)return;
+  lastSessionsPoll=Date.now();
   let j;try{j=JSON.parse(Lola.sessionsJson())}catch(e){return}
   const root=$('sessList');root.innerHTML='';
   if(!(j.sessions||[]).length){root.innerHTML='<div class="sub" style="padding:8px 6px">No chats yet — send a message to start.</div>'}
-  (j.sessions||[]).forEach(s=>{
+  const term=($('sessionSearch').value||'').trim().toLowerCase();
+  (j.sessions||[]).filter(s=>!term||String(s.title).toLowerCase().includes(term)).forEach(s=>{
     const d=document.createElement('div');d.className='sess'+(s.active?' on':'');
     const t=document.createElement('div');t.className='t';
     const b=document.createElement('b');b.textContent=s.title+(s.work_id?' 📁':'')+(s.provider_id?' 🧩':'');
     const sp=document.createElement('span');
-    sp.textContent=s.messages+' msgs · '+new Date(s.created_at).toLocaleDateString();
+    sp.textContent=(s.messages==null?'archived':s.messages+' msgs')+' · '+new Date(s.created_at).toLocaleDateString();
     t.appendChild(b);t.appendChild(sp);
     const acts=document.createElement('div');acts.className='acts';
     const bd=document.createElement('button');bd.textContent='🧩';bd.title='Model for this chat';
@@ -703,38 +738,115 @@ function copyBtn(text){
   };
   return b;
 }
-let lastRenderKey='';
+function answerContent(target,text){
+  const lines=String(text||'').split(/\r?\n/);
+  let body=[], code=null, lang='';
+  function flush(){if(!body.length)return;const p=document.createElement('div');p.className='answerText';p.textContent=body.join('\n');target.appendChild(p);body=[]}
+  function flushCode(){if(code===null)return;const raw=code.join('\n');const card=document.createElement('div');card.className='codeCard';
+    const head=document.createElement('div');head.className='codeHead';const tag=document.createElement('span');tag.textContent=lang||'code';head.appendChild(tag);head.appendChild(copyBtn(raw));
+    const pre=document.createElement('pre');
+    if(lang.toLowerCase()==='diff'||lang.toLowerCase()==='patch'){code.forEach(line=>{const row=document.createElement('span');row.className=line.startsWith('+++')||line.startsWith('---')||line.startsWith('@@')?'diffMeta':line.startsWith('+')?'diffAdd':line.startsWith('-')?'diffRemove':'codeLine';row.textContent=line||' ';pre.appendChild(row)})}
+    else pre.textContent=raw;
+    card.appendChild(head);card.appendChild(pre);target.appendChild(card);code=null;}
+  lines.forEach(line=>{
+    if(/^\s*\x60\x60\x60/.test(line)){if(code===null){flush();lang=line.trim().slice(3).trim().slice(0,32);code=[]}else flushCode();return}
+    if(code!==null){code.push(line);return}
+    if(/^#{1,4}\s+/.test(line)){flush();const h=document.createElement('div');h.className='answerHeading';h.textContent=line.replace(/^#{1,4}\s+/,'');target.appendChild(h)}else body.push(line)
+  });
+  flush();flushCode();
+}
+
+let lastRenderKey='', lastHistoryKey='', lastSessionId=null;
+const archives={main:{key:null,rows:[],expanded:false,more:false,last:null},assistant:{key:null,rows:[],expanded:false,more:false,last:null}};
+function mergeRows(a,b){const map=new Map();for(const m of [...a,...b])map.set(m.row,m);return [...map.values()].sort((x,y)=>x.row-y.row)}
+function archiveRows(st,assistant){
+  const a=archives[assistant?'assistant':'main'];
+  const key=st.session_key||'';
+  if(a.key!==key){a.key=key;a.rows=[];a.expanded=false;a.more=false;}
+  const tail=st.messages||[];
+  a.rows=a.expanded?mergeRows(a.rows,tail):tail.slice();
+  if(!a.expanded)a.more=!!st.history_more;
+  a.last=st;
+  const button=$(assistant?'assHistoryMore':'historyMore');
+  button.style.display=a.more?'block':'none';
+  button.textContent='↑ Older messages · '+a.rows.length+' / '+(st.history_total||0);
+  return a.rows;
+}
+function loadOlder(assistant){
+  const a=archives[assistant?'assistant':'main'];
+  if(!a.last||!a.rows.length||!a.more)return;
+  const wrap=$(assistant?'assMsgs':'msgsWrap'),height=wrap.scrollHeight,scroll=wrap.scrollTop;
+  try{
+    const p=JSON.parse(assistant?Lola.assistantHistoryPage(a.rows[0].row):Lola.historyPage(a.rows[0].row));
+    if(p.session_key!==a.key)return;
+    a.expanded=true;a.rows=mergeRows(a.rows,p.messages||[]);a.more=!!p.history_more;
+    if(assistant){assLast='';pollAssistant()}else{lastRenderKey='';lastHistoryKey='';renderMsgs(a.last)}
+    wrap.scrollTop=scroll+Math.max(0,wrap.scrollHeight-height);
+  }catch(e){$('statusLine').textContent='⚠ History: '+e.message}
+}
+function knowledgeMenu(){
+  const action=prompt('Local knowledge & agent creator:\n1 Add note\n2 Search notes\n3 List notes\n4 Create/update agent\n5 Run custom agent\n6 List agents\n7 Read note\n8 Delete note\n9 Delete agent\n10 List skills\n11 Create/version skill\n12 Assign skills to agent\n13 Learning evidence','1');
+  if(!action)return;let cmd='';
+  if(action==='1'){const title=prompt('Note title');if(!title)return;const body=prompt('Knowledge text');if(body)cmd='/kb add '+title+' | '+body}
+  if(action==='2'){const q=prompt('Search notes');if(q)cmd='/kb search '+q}
+  if(action==='3')cmd='/kb list';
+  if(action==='4'){const n=prompt('Agent name (letters, digits, _ or -)');if(!n)return;const i=prompt('Agent instructions (up to 350 characters)');if(i)cmd='/agent create '+n+' | '+i}
+  if(action==='5'){const n=prompt('Agent name');if(!n)return;const q=prompt('Request (Local Only mode)');if(q)cmd='/agent run '+n+' | '+q}
+  if(action==='6')cmd='/agent list';
+  if(action==='7'){const n=prompt('KB ID number');if(n)cmd='/kb read '+n}
+  if(action==='8'){const n=prompt('KB ID number');if(n&&confirm('Delete this note from SQLite? Historical chat copies are separate.'))cmd='/kb delete '+n}
+  if(action==='9'){const n=prompt('Agent name');if(n&&confirm('Delete agent profile?'))cmd='/agent delete '+n}
+  if(action==='10')cmd='/skill list';
+  if(action==='11'){const n=prompt('Custom skill name');if(!n)return;const i=prompt('Instructions, up to 220 characters');if(i)cmd='/skill create '+n+' | '+i}
+  if(action==='12'){const n=prompt('Agent name');if(!n)return;const s=prompt('Skill names, up to two separated by comma. Empty clears bindings.');if(s!==null)cmd='/agent skills '+n+' | '+s}
+  if(action==='13')cmd='/skill lessons';
+  if(cmd){$('chatInput').value=cmd;send()}
+}
+function brainSearch(){
+  const q=prompt('Search the entire local history. Use "all keywords" for all workspaces, /recall SOURCE for the exact message, or /reuse SOURCE filename [block or raw] to save code.','');
+  if(!q||!q.trim())return;
+  const command=q.trim().startsWith('/')?q.trim():'/memory '+q.trim();
+  try{Lola.sendChat(command,false);tickImport()}catch(e){$('statusLine').textContent='⚠ Brain: '+e.message}
+}
+function setBrainOnline(on){
+  if(on&&!confirm('Allow selected relevant excerpts from other chats in the same scope to be sent to your chosen online AI provider?')){$('brainOnlineCross').checked=false;return}
+  Lola.setBrainOnlineShared(on);
+}
+function messageNode(m,streaming=false){
+  const d=document.createElement('div');d.className='m '+(m.role||'assistant')+(streaming?' streaming':'');
+  if(m.role==='user'){
+    const bub=document.createElement('div');bub.className='bub';bub.textContent=m.content;d.appendChild(bub);
+  }else{
+    const lab=document.createElement('div');lab.className='lab';lab.textContent=m.role==='tool'?'step':(m.role==='agent'?'lola · agent':'lola');
+    if(!streaming)lab.appendChild(copyBtn(m.content));
+    const txt=document.createElement('div');txt.className='txt';if(m.role==='assistant')answerContent(txt,m.content);else txt.textContent=m.content;
+    d.appendChild(lab);d.appendChild(txt);
+  }
+  return d;
+}
 function renderMsgs(j){
-  const key=JSON.stringify([j.active_session,j.messages,j.local_preview]);if(key===lastRenderKey)return;lastRenderKey=key;
-  const root=$('msgs');root.innerHTML='';
-  const msgs=(j.messages||[]).slice();
-  if(j.local_preview)msgs.push({role:'assistant',content:j.local_preview});
-  $('empty').classList.toggle('on',msgs.length===0);
-  msgs.forEach(m=>{
-    const d=document.createElement('div');d.className='m '+(m.role||'assistant');
-    if(m.role==='user'){
-      const bub=document.createElement('div');bub.className='bub';bub.textContent=m.content;
-      d.appendChild(bub);
-    }else{
-      const lab=document.createElement('div');lab.className='lab';
-      lab.textContent=m.role==='tool'?'step':(m.role==='agent'?'lola · agent':'lola');
-      const cb=copyBtn(m.content);
-      lab.appendChild(cb);
-      const txt=document.createElement('div');txt.className='txt';txt.textContent=m.content;
-      d.appendChild(lab);d.appendChild(txt);
-    }
-    root.appendChild(d);
-  });
-  const w=$('msgsWrap');w.scrollTop=w.scrollHeight;
-  /* mini mirror */
-  const mm=$('miniMsgs');mm.innerHTML='';
-  msgs.slice(-12).forEach(m=>{
-    const d=document.createElement('div');d.className='m '+(m.role||'assistant');
-    if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
-    else{const x=document.createElement('div');x.className='txt';x.textContent=(m.role==='tool'?'· ':'')+m.content;d.appendChild(x)}
-    mm.appendChild(d);
-  });
-  mm.scrollTop=mm.scrollHeight;
+  const history=archiveRows(j,false), preview=j.local_preview||'';
+  const historyKey=JSON.stringify([j.session_key,history.length,history[0]?.row,history[history.length-1]?.row]);
+  const key=JSON.stringify([historyKey,preview]);
+  if(key===lastRenderKey)return;lastRenderKey=key;
+  const root=$('msgs'),w=$('msgsWrap'),mm=$('miniMsgs');
+  const stick=lastSessionId!==j.active_session||w.scrollHeight-w.scrollTop-w.clientHeight<100;
+  const oldScroll=w.scrollTop;
+  if(historyKey!==lastHistoryKey){
+    const fragment=document.createDocumentFragment();history.forEach(m=>fragment.appendChild(messageNode(m)));root.replaceChildren(fragment);
+    mm.replaceChildren(...history.slice(-12).map(m=>messageNode(m)));
+    lastHistoryKey=historyKey;lastSessionId=j.active_session;
+  }
+  for(const host of [root,mm]){
+    const prior=host.querySelector('.m.streaming');
+    if(preview){
+      const node=messageNode({role:'assistant',content:preview},true);
+      if(prior)prior.replaceWith(node);else host.appendChild(node);
+    }else if(prior)prior.remove();
+  }
+  $('empty').classList.toggle('on',history.length===0&&!preview);
+  w.scrollTop=stick?w.scrollHeight:oldScroll;
+  if($('miniPanel').classList.contains('on'))mm.scrollTop=mm.scrollHeight;
 }
 function attachWork(){
   let j;try{j=JSON.parse(Lola.workFilesJson())}catch(e){alert('attach: '+e.message);return}
@@ -765,6 +877,7 @@ function attachWork(){
   openSheet('sheet-attach');
 }
 function attachFile(f){
+  if(!Lola.localOnly()){alert('Select Local Only in Plugins to attach private files.');return}
   let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
   let r;try{r=JSON.parse(Lola.readFilePreview(j.active_work,f.file_id))}catch(e){alert('read: '+e.message);return}
   if(r.error){alert(r.error);return}
@@ -780,6 +893,7 @@ function attachFile(f){
   $('statusLine').textContent='File attached to the composer — press Send when ready';
 }
 function attachFolder(f){
+  if(!Lola.localOnly()){alert('Select Local Only in Plugins to use private folders.');return}
   const msg='Folder reference \"'+f.name+'\" is available in the active work (read on demand). Use agent mode (⚡) to list its contents and read specific files.\n\nAsk me about this folder: ';
   const inp=$('chatInput');
   inp.value=(inp.value.trim()?inp.value.trim()+'\n\n':'')+msg;
@@ -819,10 +933,10 @@ function openFilePreview(workId,fileId,name){
   const isHtml=lower.endsWith('.html')||lower.endsWith('.htm')||lower.endsWith('.svg');
   const looksHtml=/^\s*(<!doctype|<html|<body|<div|<p|<h[1-6]|<table|<section)/i.test(r.content);
   if(isHtml||looksHtml){
-    const f=document.createElement('iframe');
-    f.setAttribute('sandbox','allow-scripts');
-    f.srcdoc=r.content;
-    body.appendChild(f);
+    const btn=document.createElement('button');btn.className='btn tiny';btn.textContent='Open isolated static preview (no scripts)';
+    btn.onclick=()=>{try{Lola.staticPreview(r.content)}catch(e){alert('Preview unavailable')}};
+    body.appendChild(btn);
+    const pre=document.createElement('pre');pre.textContent=r.content;body.appendChild(pre);
   }else{
     const pre=document.createElement('pre');
     pre.textContent=r.content;
@@ -954,7 +1068,10 @@ function saveProvider(){
   toggleProvForm();
 }
 /* ---------- prefs ---------- */
+function changeAppLock(on){try{Lola.setSecurityEnabled(on);$('biometricLock').checked=!!Lola.securityEnabled()}catch(e){$('biometricLock').checked=false}}
 function loadPrefs(){
+  try{$('biometricLock').checked=!!Lola.securityEnabled()}catch(e){}
+  try{$('brainOnlineCross').checked=!!Lola.brainOnlineShared()}catch(e){}
   let j;try{j=JSON.parse(Lola.prefsJson())}catch(e){return}
   $('fontSize').value=j.font_size||17;$('fontSizeLabel').textContent=(j.font_size||17)+'px';
   document.documentElement.style.setProperty('--fs',(j.font_size||17)+'px');
@@ -1112,7 +1229,8 @@ function toggleAssistant(open){
   }
 }
 function assBind(pid){try{Lola.assistantBindProvider(pid||'')}catch(e){$('statusLine').textContent='⚠ assistant: '+e.message}}
-function assClear(){try{Lola.assistantClear()}catch(e){}assLast='';pollAssistant()}
+function assNew(){try{Lola.assistantNew()}catch(e){}assLast='';pollAssistant()}
+function assClear(){if(!confirm('Permanently delete this assistant chat from the archive?'))return;try{Lola.assistantClear()}catch(e){}assLast='';pollAssistant()}
 function assSend(){
   const t=$('assInput').value.trim();if(!t)return;
   try{if(!Lola.assistantChat(t))return;$('assInput').value='';pollAssistant()}
@@ -1120,18 +1238,18 @@ function assSend(){
 }
 function pollAssistant(){
   let st;try{st=JSON.parse(Lola.assistantState())}catch(e){return}
-  const msgs=(st.messages||[]).slice();
+  const msgs=archiveRows(st,true).slice();
   if(st.local_preview)msgs.push({role:'assistant',content:st.local_preview});
   $('assInput').disabled=!!st.pending;
   $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Assistant is thinking…'):'Ask the assistant…';
-  const key=JSON.stringify(msgs);if(key===assLast)return;
+  const key=JSON.stringify([st.session_key,msgs.length,msgs[0]?.row,msgs[msgs.length-1]?.row,st.local_preview]);if(key===assLast)return;
   assLast=key;
   const root=$('assMsgs');root.innerHTML='';
   if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Uses the provider bound above (or the active one).<br>Its history is independent of your main chats.</div>'}
   msgs.forEach(m=>{
     const d=document.createElement('div');d.className='m '+(m.role==='user'?'user':'assistant');
     if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}
-    else{const x=document.createElement('div');x.className='txt';x.textContent=m.content;d.appendChild(x)}
+    else{const x=document.createElement('div');x.className='txt';answerContent(x,m.content);d.appendChild(x)}
     root.appendChild(d);
   });
   root.scrollTop=root.scrollHeight;
@@ -1148,12 +1266,8 @@ function tick(){
   if($('sheet-plugins').classList.contains('on'))refreshProviders();
   if($('workCol').classList.contains('on'))refreshWorks();
   /* top bar: show active chat title */
-  try{
-    const sj=JSON.parse(Lola.sessionsJson());
-    const cur=(sj.sessions||[]).find(s=>s.id===j.active_session);
-    $('topTitleTxt').textContent=cur?cur.title:'New chat';
-  }catch(e){}
-  if($('drawer').classList.contains('on'))refreshSessions();
+  if(j)$('topTitleTxt').textContent=j.active_title||'New chat';
+  if($('drawer').classList.contains('on'))refreshSessions(false);
   /* active work chip */
   const cw=$('ctxWork');
   if(cw){
@@ -1163,6 +1277,7 @@ function tick(){
   if($('assPanel').classList.contains('on'))pollAssistant();
 }
 setInterval(tick,1500);
+setInterval(()=>{if($('typing').classList.contains('on')){const j=tickImport();if(j)renderMsgs(j)}},350);
 setInterval(overlayStateNow,4000);
 loadPrefs();refreshEnvelope();refreshSessions();
 </script>

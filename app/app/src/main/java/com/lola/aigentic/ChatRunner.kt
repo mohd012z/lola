@@ -23,8 +23,12 @@ class ChatRunner(
     val onReply: (String) -> Unit = {},
     val localOnly: () -> Boolean = { false },
     val localSelected: () -> Boolean = { false },
-    val localAnswer: ((String, List<ChatMessage>, String) -> String)? = null
+    val localAnswer: ((String, List<ChatMessage>, String) -> String)? = null,
+    val brain:BrainMemory?=null,
+    val crossOnlineRecall:()->Boolean={false},
+    val knowledge:KnowledgeAccess?=null
 ) {
+    private val archiveBrain=brain?:BrainMemory(listOf(BrainMemory.Archive("chat",sessions)))
     class ChatError(msg: String) : Exception(msg)
 
     @Volatile var activeSession: String? = null
@@ -55,25 +59,47 @@ class ChatRunner(
         try {
             val offline = localOnly()
             val provider = if (offline) null else resolveProvider()
-            val history = sessions.load(sid).takeLast(31)
-            sessions.append(sid, ChatMessage("user", msg))
+            val history = sessions.recent(sid)
             var reply: String
             val localRoute = offline || (provider == null && localSelected())
-            if (!useAgent && localRoute) {
+            val scope=sessions.get(sid)?.workId
+            val invocation=runCatching{knowledge?.invocation(msg)}
+            val profile=invocation.getOrNull()
+            val query=profile?.request?:msg
+            val blockedPrivate=!localRoute&&!KnowledgeRouting.isCommand(msg)&&!BrainMemory.isCommand(msg)&&(KnowledgeRouting.privateAttachment(msg)||(useAgent&&scope!=null&&FastContext.wantsEvidence(msg)))
+            val command=if(blockedPrivate)"[LOCAL access] Select Local Only to inspect or attach private workspace files. No files were sent to the provider." else archiveBrain.command(msg,"chat",sid)?:knowledge?.command(msg,scope)
+                ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
+                ?:if(KnowledgeRouting.isCommand(msg)&&knowledge==null)"[KNOWLEDGE] Unavailable in this runtime" else ExactCalculator.answer(msg)
+            val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching{
+                val old=archiveBrain.context(query,"chat",sid,online=!localRoute,crossOnline=crossOnlineRecall())
+                KnowledgeRouting.merge(old,if(localRoute)knowledge?.context(query,scope).orEmpty()else "")
+            }.onFailure { lastError="Memory lookup: "+it.message }.getOrDefault("") else ""
+            val augmented=if(memory.isBlank())history else history+ChatMessage("memory",memory)
+            val direct=FastContext.direct(msg)||(memory.isNotBlank()&&BrainMemory.reuseIntent(msg))
+            sessions.append(sid, ChatMessage("user", msg, localOnly=localRoute||command!=null||profile!=null||provider==null))
+            if(command!=null) {
+                reply=command
+            } else if(profile!=null){
+                reply=if(!localRoute)"[AGENT PROFILE] Select Local Only and an imported GGUF to run a custom agent." else try{
+                    localAnswer?.invoke(profile.request,augmented,KnowledgeRouting.template(template(),profile))?:error("Local GGUF engine unavailable")
+                }catch(e:Exception){"[LOCAL error] "+e.message}
+            } else if (localRoute && (!useAgent || direct)) {
                 reply = try {
-                    localAnswer?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")
+                    localAnswer?.invoke(msg, augmented, template()) ?: error("Local GGUF engine unavailable")
                 } catch (e: Exception) {
                     lastError = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
                 }
-            } else if (useAgent) {
+            } else if(useAgent&&provider!=null&&!localRoute&&scope!=null&&FastContext.wantsEvidence(msg)){
+                reply="[LOCAL access] Select Local Only to inspect private workspace files. No files were sent to the provider."
+            } else if (useAgent && !direct && (localRoute||provider==null)) {
                 sessions.append(sid, ChatMessage(
                     "agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
                     val localModel: ((String) -> String)? = if (localRoute) { prompt ->
                         localAnswer?.invoke(prompt, emptyList(), template()) ?: error("Local GGUF engine unavailable")
                     } else null
-                    val res = agentFactory().run(msg, workContext(), provider, localModel)
+                    val res = agentFactory().runWithMemory(msg, workContext(), provider, memory, localModel)
                     res.plan.forEach { s ->
                         sessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }
@@ -96,7 +122,8 @@ class ChatRunner(
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", template()))
-                    addAll(history)
+                    addAll(ConversationContext.history(history))
+                    if(memory.isNotBlank())add(ChatMessage("user",memory))
                     add(ChatMessage("user", msg))
                 }
                 try {
@@ -107,7 +134,7 @@ class ChatRunner(
                         "model in the drawer → Plugins. The message was stored; retry when fixed."
                 }
             }
-            sessions.append(sid, ChatMessage("assistant", reply))
+            sessions.append(sid, ChatMessage("assistant",reply,localOnly=localRoute||command!=null||profile!=null||provider==null))
             onReply(reply)
         } finally {
             busy = false
