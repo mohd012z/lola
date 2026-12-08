@@ -611,45 +611,107 @@ class ChatSessions(private val dir: File) {
         return sb.toString()
     }
 
-    fun delete(id: String): Boolean {
-        validateId(id)
-        val d = dirOf(id)
-        if (!d.exists()) return false
-        d.listFiles()?.forEach { it.delete() }
-        return d.delete()
+    data class Entry(val row: Long,val message: ChatMessage)
+    data class Page(val entries: List<Entry>,val total: Long,val hasOlder: Boolean) {
+        val before: Long get() = entries.firstOrNull()?.row ?: 0L
     }
-
-    fun load(id: String): List<ChatMessage> {
+    private data class CachedPage(val bytes:Long,val modified:Long,val page:Page)
+    private val tailCache=LinkedHashMap<String,CachedPage>(16,0.75f,true)
+    companion object {
+        private val locks=Array(64){Any()}
+    }
+    private fun lock(id:String):Any=locks[(logOf(id).absolutePath.hashCode() and Int.MAX_VALUE)%locks.size]
+    private fun decode(line:String):ChatMessage? {
+        val t=line.indexOf('\t')
+        if(t<=0)return null
+        val role=line.substring(0,t)
+        val raw=line.substring(t+1)
+        return if(role.startsWith("v2:")) {
+            runCatching { ChatMessage(role.removePrefix("v2:"),org.json.JSONArray("["+raw+"]").getString(0)) }.getOrNull()
+        } else ChatMessage(role,raw)
+    }
+    /** Stream canonical rows with stable 1-based source IDs; no history count cap. */
+    fun visit(id:String,visitor:(Long,ChatMessage)->Boolean) {
         validateId(id)
-        val f = logOf(id)
-        if (!f.isFile) return emptyList()
-        return f.readLines().mapNotNull { line ->
-            val t = line.indexOf('\t')
-            if (t <= 0) return@mapNotNull null
-            val role = line.substring(0, t)
-            val raw = line.substring(t + 1)
-            // New rows use JSON string encoding with a distinct role prefix; old rows remain readable.
-            if (role.startsWith("v2:")) {
-                runCatching { ChatMessage(role.removePrefix("v2:"), org.json.JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
-            } else ChatMessage(role, raw)
+        synchronized(lock(id)) {
+            val f=logOf(id)
+            if(!f.isFile || !metaOf(id).isFile)return
+            f.bufferedReader(Charsets.UTF_8).use { reader ->
+                var row=0L
+                while(true) {
+                    val line=reader.readLine() ?: break
+                    row++
+                    val m=decode(line) ?: continue
+                    if(!visitor(row,m))break
+                }
+            }
         }
     }
-
-    fun append(id: String, msg: ChatMessage) {
+    /** A bounded display page, not an archive limit. Cache unchanged latest pages. */
+    fun page(id:String,beforeExclusive:Long=Long.MAX_VALUE,limit:Int=80):Page {
         validateId(id)
-        dirOf(id).mkdirs()
+        val cap=limit.coerceIn(1,200)
+        val f=logOf(id)
+        val latest=beforeExclusive==Long.MAX_VALUE
+        val key=id+":"+cap
+        synchronized(lock(id)) {
+            val bytes=f.length()
+            val modified=f.lastModified()
+            if(latest) synchronized(tailCache) {
+                tailCache[key]?.takeIf { it.bytes==bytes && it.modified==modified && metaOf(id).isFile }?.let { return it.page }
+            }
+            val queue=java.util.ArrayDeque<Entry>(cap)
+            var count=0L
+            var eligible=0L
+            visit(id) { row,m ->
+                count++
+                if(row<beforeExclusive) {
+                    eligible++
+                    if(queue.size==cap)queue.removeFirst()
+                    queue.addLast(Entry(row,m))
+                }
+                true
+            }
+            val page=Page(queue.toList(),count,eligible>queue.size.toLong())
+            if(latest) synchronized(tailCache) {
+                tailCache[key]=CachedPage(bytes,modified,page)
+                while(tailCache.size>24)tailCache.remove(tailCache.keys.first())
+            }
+            return page
+        }
+    }
+    fun recent(id:String,limit:Int=80):List<ChatMessage> = page(id,limit=limit).entries.map { it.message }
+    fun count(id:String):Long=page(id,limit=80).total
+    fun at(id:String,row:Long):ChatMessage? {
+        if(row<=0)return null
+        var result:ChatMessage?=null
+        visit(id) { n,m -> if(n==row) { result=m;false } else n<row }
+        return result
+    }
+    fun delete(id: String): Boolean {
+        validateId(id)
+        synchronized(lock(id)) {
+            val d=dirOf(id)
+            if(!d.exists())return false
+            d.listFiles()?.forEach { it.delete() }
+            synchronized(tailCache) { tailCache.keys.removeAll { it.startsWith(id+":") } }
+            return d.delete()
+        }
+    }
+    fun load(id:String):List<ChatMessage> {
+        val out=mutableListOf<ChatMessage>()
+        visit(id) { _,m -> out.add(m);true }
+        return out
+    }
+    fun append(id:String,msg:ChatMessage) {
+        validateId(id)
         require(msg.role.matches(Regex("[a-zA-Z_]+"))) { "Invalid chat role" }
-        logOf(id).appendText("v2:" + msg.role + "\t" + org.json.JSONObject.quote(msg.content) + "\n")
+        synchronized(lock(id)) {
+            require(metaOf(id).isFile) { "Chat session no longer exists" }
+            logOf(id).appendText("v2:"+msg.role+"\t"+org.json.JSONObject.quote(msg.content)+"\n",Charsets.UTF_8)
+            synchronized(tailCache) { tailCache.keys.removeAll { it.startsWith(id+":") } }
+        }
     }
-
-    /** Clear = drop the session's messages; the session no longer appears in
-     *  [list] (its directory is removed). The UI recreates a fresh session
-     *  when the user wants to keep the thread going. */
-    fun clear(id: String): Boolean {
-        validateId(id)
-        val d = dirOf(id)
-        if (!d.exists()) return false
-        d.listFiles()?.forEach { it.delete() }
-        return d.delete()
-    }
+    /** Explicit deletion only; no automatic pruning. */
+    fun clear(id:String):Boolean=delete(id)
 }

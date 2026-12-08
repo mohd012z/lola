@@ -13,18 +13,20 @@ object CompactPrompt {
         val simple = standalone.matches(msg)
         val system = template.ifBlank { Preferences.DEFAULT_TEMPLATE }
         require(system.length <= 1200) { "System template too long for compact mode; shorten it in Settings" }
-        val relevantHistory = if (simple) emptyList() else history.filter {
-            (it.role == "user" || it.role == "assistant") &&
-            !(it.role == "assistant" && listOf("[L0", "[L7", "[LOCAL", "[AI error]", "[agent failed]").any { p -> it.content.startsWith(p) })
-        }
+        val relevantHistory = if (simple) emptyList() else history.filter(BrainMemory::usable)
         val recent = SkillMemory.retrieve(msg, relevantHistory)
-        // Keep only complete retrieved messages within the history budget.
+        // Context budget is separate from unlimited on-disk archive retention.
         val kept = mutableListOf<ChatMessage>()
-        var remaining = if (detailed.containsMatchIn(msg) || msg.length > 80) 1000 else 480
+        val available=(4200-system.length-msg.length).coerceIn(0,1600)
+        val memory=if(simple)"" else history.lastOrNull { it.role=="memory" }?.content.orEmpty()
+        val memoryCap=if(memory.isEmpty())0 else minOf(available*2/3,1100)
+        val memoryText=if(memoryCap>=100)memory.take(memoryCap) else ""
+        var remaining=available-memoryText.length
         for (m in recent.asReversed()) {
-            if (m.content.length + 12 > remaining) break
-            kept.add(0,m)
-            remaining -= m.content.length + 12
+            if(remaining<48)break
+            val content=if(m.content.length+12<=remaining)m.content else BrainMemory.excerpt(m.content,BrainMemory.terms(msg),remaining-12)
+            kept.add(0,ChatMessage(m.role,content))
+            remaining-=content.length+12
         }
         val base = if (simple) 32 else if (msg.length <= 80 && !detailed.containsMatchIn(msg)) 64 else 128
         val budget = when (profile) {
@@ -33,7 +35,8 @@ object CompactPrompt {
             Profile.DETAIL -> base * 4
         }
         val input = buildString {
-            append(system).append("\nAnswer directly; omit unnecessary repetition.\n")
+            append(system).append("\nAnswer directly; omit unnecessary repetition. Current evidence overrides remembered claims.\n")
+            if(memoryText.isNotEmpty())append(memoryText).append("\n")
             for (m in kept) append(m.role).append(": ").append(m.content).append("\n")
             append("User: ").append(msg)
         }
