@@ -9,6 +9,7 @@ import com.msa.lola.engine.ProviderHealth
 import com.msa.lola.engine.RoutingMode
 import com.msa.lola.engine.ToolCall
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -134,6 +135,40 @@ class LolaRuntimeControllerTest {
         val s = c.snapshot().last()
         assertEquals("FAILED", s.outcome)
         assertEquals(SessionAdmission.ADMITTED, c.admitLocalHeavyweight())
+    }
+
+    @Test fun rejectedConcurrentRequestDoesNotStealStopToken() = runTest {
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val local = object : LocalEngine {
+            override val id = "slow-local"
+            override val isLocal = true
+            override suspend fun health() = ProviderHealth(true, "ready")
+            override suspend fun loadModel(path: String) = health()
+            override suspend fun unload() = Unit
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                entered.complete(Unit)
+                release.await()
+                // Intentionally ignore cancellation here: controller must reject a late response.
+                return GenerateResult("late response", id, true)
+            }
+        }
+        val c = LolaRuntimeController(local)
+        val worker = async {
+            runCatching { c.submit("first", RoutingMode.AUTO) }
+        }
+        entered.await()
+        val original = c.activeSession
+        try {
+            assertTrue(runCatching { c.submit("second", RoutingMode.LOCAL_ONLY) }.exceptionOrNull() is IllegalStateException)
+            assertTrue(runCatching { c.submitAgent("third") }.exceptionOrNull() is IllegalStateException)
+            assertEquals(original, c.activeSession)
+            assertTrue(c.stopCurrent())
+        } finally { release.complete(Unit) }
+        assertTrue(worker.await().exceptionOrNull() is com.msa.lola.engine.Cancelled)
+        assertEquals(null, c.activeSession)
+        assertEquals(listOf("CANCELLED", "REJECTED", "REJECTED"), c.snapshot().map { it.outcome })
+        assertEquals("DONE", c.submit("next", RoutingMode.LOCAL_ONLY).session.outcome)
     }
 
     @Test fun blank_prompt_is_rejected() = runTest {

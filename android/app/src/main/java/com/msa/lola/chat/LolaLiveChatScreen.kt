@@ -155,6 +155,8 @@ fun LolaLiveChatScreen(
         elapsedSeconds = 0L
         val started = android.os.SystemClock.elapsedRealtime()
         while (true) {
+            // Stop can arrive before the IO dispatcher publishes its session token.
+            if (stopRequested) bridge.stopCurrent()
             val nextPreview = bridge.localPreview()
             if (nextPreview.stage > 0) livePreview = nextPreview
             elapsedSeconds = (android.os.SystemClock.elapsedRealtime() - started) / 1000

@@ -3,6 +3,10 @@ package com.msa.lola.engine
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -39,12 +43,33 @@ class RealGgufInferenceInstrumentedTest {
         )
         assertTrue("Real GGUF load failed: ${health.detail}", health.ready)
 
-        val result = engine.generate(
-            GenerateRequest(prompt = "Reply with the single word LOLA.")
-        )
-        assertTrue("JNI returned empty generated text", result.text.isNotBlank())
-        assertTrue("Expected local provider", result.local)
-        assertTrue("Expected local-gguf provider", result.provider == "local-gguf")
-        engine.unload()
+        try {
+            val started = android.os.SystemClock.elapsedRealtime()
+            val result = engine.generate(GenerateRequest(prompt = "Reply with the single word LOLA."))
+            assertTrue("JNI returned empty generated text", result.text.isNotBlank())
+            assertTrue("Expected local provider", result.local)
+            assertTrue("Expected local-gguf provider", result.provider == "local-gguf")
+            android.util.Log.i("LOLA-QA", "Real GGUF response elapsedMs=" + (android.os.SystemClock.elapsedRealtime() - started))
+
+            // Verify an actual JNI request is active before cancelling it. Use
+            // a bounded longer prefill to make the running phase observable.
+            val token = Cancellation()
+            val worker = async(Dispatchers.Default) {
+                runCatching { engine.generate(GenerateRequest("Read this text: " + "local model inference ".repeat(90) + " Summarize it."), token) }
+            }
+            try {
+                withTimeout(20_000) {
+                    while (engine.preview().stage == 0 && !worker.isCompleted) delay(2)
+                }
+                assertTrue("Expected native inference to be running before Stop", !worker.isCompleted)
+                token.cancel()
+                val stopped = withTimeout(20_000) { worker.await() }
+                assertTrue("Stop must reach real JNI and report Cancelled", stopped.exceptionOrNull() is Cancelled)
+            } finally { token.cancel() }
+            val recovered = engine.generate(GenerateRequest("Say hello."))
+            assertTrue("Next native request must recover after Stop", recovered.text.isNotBlank())
+        } finally {
+            engine.unload()
+        }
     }
 }

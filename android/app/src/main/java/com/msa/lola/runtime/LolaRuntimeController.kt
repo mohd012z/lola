@@ -30,7 +30,7 @@ import java.util.UUID
  * IntelligenceRouter.
  *
  * v1 invariants:
- *  - one heavyweight local generation at a time (fast local replies may overlap);
+ *  - one admitted request at a time; rejected requests never replace its token;
  *  - registerProviders replaces the provider set atomically (the P19C injection
  *    seam — today the list is empty by default, i.e. fail-closed, same as before);
  *  - the controller owns the router, so cloud injection happens here, not in
@@ -113,7 +113,7 @@ class LolaRuntimeController(
     val registeredProviders: List<String>
         get() = external.map { it.id }
 
-    fun snapshot(): List<InferenceSession> = sessions.toList()
+    fun snapshot(): List<InferenceSession> = synchronized(this) { sessions.map { it.copy() } }
 
     /**
      * P45: stop the in-flight generation. Returns false when nothing is running
@@ -135,37 +135,39 @@ class LolaRuntimeController(
         activeToken?.cancel()
     }
 
-    /** One heavyweight local generation at a time; cloud-only and fast local paths are admitted freely. */
-    fun admitLocalHeavyweight(): SessionAdmission =
-        if (activeHeavy?.isRunning == true) SessionAdmission.REJECTED("LOCAL_HEAVY_ALREADY_ACTIVE")
+    /** Single request ownership, including AUTO and agent paths. */
+    fun admitLocalHeavyweight(): SessionAdmission = synchronized(this) {
+        if (activeHeavy?.isRunning == true || activeSession?.isRunning == true)
+            SessionAdmission.REJECTED("LOCAL_HEAVY_ALREADY_ACTIVE")
         else SessionAdmission.ADMITTED
+    }
+
+    // Admit and publish the token as one operation. A rejected caller cannot
+    // replace the active token or clear the admitted request's ownership.
+    private fun beginSession(session: InferenceSession, token: Cancellation) = synchronized(this) {
+        sessions.add(session)
+        if (activeSession?.isRunning == true) {
+            session.finish(now(), "REJECTED")
+            throw IllegalStateException("Inference busy (LOCAL_HEAVY_ALREADY_ACTIVE)")
+        }
+        sessionSeq += 1
+        activeHeavy = session
+        activeToken = token
+        activeSession = session
+    }
+
+    private fun finishSession(session: InferenceSession, outcome: String, provider: String?) = synchronized(this) {
+        if (session.isRunning) session.finish(now(), outcome, provider)
+        if (activeHeavy === session) activeHeavy = null
+        clearActiveIf(session)
+    }
 
     suspend fun submit(prompt: String, mode: RoutingMode = RoutingMode.AUTO): RuntimeAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
-        sessionSeq += 1
         val session = InferenceSession(newRequestId(), mode, now())
-        // P45: one cancellation token per request. Stop / model-switch /
-        // screen-close cancel THIS session's token; the transport aborts on it.
         val token = Cancellation()
-        synchronized(this) {
-            sessions.add(session)
-            activeSession = session
-            activeToken = token
-        }
-
-        if (mode == RoutingMode.LOCAL_ONLY) {
-            when (val admission = admitLocalHeavyweight()) {
-                is SessionAdmission.REJECTED -> {
-                    session.finish(now(), "REJECTED")
-                    synchronized(this) { clearActiveIf(session) }
-                    throw IllegalStateException("Local inference busy (LOCAL_HEAVY_ALREADY_ACTIVE)")
-                }
-                is SessionAdmission.ADMITTED -> {
-                    activeHeavy = session
-                }
-            }
-        }
+        beginSession(session, token)
 
         var outcome = "FAILED"
         var provider: String? = null
@@ -190,9 +192,14 @@ class LolaRuntimeController(
             val known = knowledge?.answer(clean)
             if (token.cancelled) throw Cancelled("generation cancelled")
             val result = known ?: router.generate(GenerateRequest(prompt = clean), mode, token)
+            if (token.cancelled) throw Cancelled("generation cancelled")
             outcome = "DONE"
             provider = result.provider
             return RuntimeAnswer(session, result)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            token.cancel()
+            outcome = "CANCELLED"
+            throw e
         } catch (e: Cancelled) {
             // P45 (thread P19E): the transport was aborted mid-generation. The
             // session is CANCELLED (not FAILED — the user stopped it, nothing
@@ -212,9 +219,7 @@ class LolaRuntimeController(
             }
             throw e
         } finally {
-            if (mode == RoutingMode.LOCAL_ONLY && activeHeavy === session) activeHeavy = null
-            synchronized(this) { clearActiveIf(session) }
-            if (session.isRunning) session.finish(now(), outcome, provider)
+            finishSession(session, outcome, provider)
         }
     }
 
@@ -254,14 +259,9 @@ class LolaRuntimeController(
     ): AgentRuntimeAnswer {
         val clean = prompt.trim()
         require(clean.isNotEmpty()) { "prompt must not be blank" }
-        sessionSeq += 1
         val session = InferenceSession(newRequestId(), RoutingMode.HYBRID, now())
         val token = Cancellation()
-        synchronized(this) {
-            sessions.add(session)
-            activeSession = session
-            activeToken = token
-        }
+        beginSession(session, token)
 
         var outcome = "FAILED"
         var provider: String? = null
@@ -289,15 +289,19 @@ class LolaRuntimeController(
             } else {
                 BrainToolAgent(cloud, local, memory = agentMemory, skills = skills).answer(clean, token, onEvent)
             }
+            if (token.cancelled) throw Cancelled("generation cancelled")
             outcome = answer.status
             provider = "agent-${answer.via}"
             return AgentRuntimeAnswer(session, answer)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            token.cancel()
+            outcome = "CANCELLED"
+            throw e
         } catch (e: Cancelled) {
             outcome = "CANCELLED"
             throw e
         } finally {
-            synchronized(this) { clearActiveIf(session) }
-            if (session.isRunning) session.finish(now(), outcome, provider)
+            finishSession(session, outcome, provider)
         }
     }
 }
