@@ -1,0 +1,41 @@
+name: LOLA HF staging PR
+
+on:
+  push:
+    branches: [staging/lola-fast-agent-dec08]
+    paths:
+      - 'integration/hf-staging/**'
+      - '.github/workflows/hf-staging-pr.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lola-hf-staging-pr
+  cancel-in-progress: false
+
+jobs:
+  proposal:
+    if: github.ref == 'refs/heads/staging/lola-fast-agent-dec08'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate source and SSE contracts without secrets
+        working-directory: integration/hf-staging
+        run: |
+          python -m py_compile app.py test_app.py open_pr.py
+          python -m unittest -v test_app
+      - name: Install pinned Hub client
+        run: python -m pip install --disable-pip-version-check huggingface_hub==0.36.0
+      - name: Authenticate and open review PR only
+        env:
+          HF_STAGING_TOKEN: ${{ secrets.HF_STAGING_TOKEN }}
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: python integration/hf-staging/open_pr.py
