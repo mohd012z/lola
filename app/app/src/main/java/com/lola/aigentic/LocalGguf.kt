@@ -1,12 +1,11 @@
 package com.lola.aigentic
 
 import java.io.File
-import java.util.concurrent.locks.ReentrantLock
 
 /** One local engine per process, shared by all chats. No cloud fallback. */
 object LocalGguf {
     private val available = runCatching { System.loadLibrary("lola_llama"); true }.getOrDefault(false)
-    private val gate = ReentrantLock()
+    private val queue = InferenceQueue(8)
     private val control = Any()
     @Volatile private var running = false
     @Volatile private var phase = "Idle"
@@ -31,18 +30,24 @@ object LocalGguf {
     }
     fun selected(root: File): Boolean = ModelStore.loadActiveModelId(root)?.let { ModelStore(root).get(it) } != null
     fun isAvailable(): Boolean = available
-    fun isBusy(): Boolean = running
+    fun isBusy(): Boolean = queue.isBusy()
+    fun requestState(requestOwner: String): String = queue.state(requestOwner)
     fun status(): String = if (!available) "Native library unavailable" else if (running)
         runCatching { nativeStatus() + if (routedModel.isNotEmpty()) " · " + routedModel else "" }.getOrDefault(phase) else phase
+    fun stop(requestOwner: String): Boolean = synchronized(control) {
+        val cancelled = queue.cancel(requestOwner)
+        if (cancelled && running && owner == requestOwner) nativeCancel()
+        cancelled
+    }
     fun stop(): Boolean = synchronized(control) {
-        if (!running) false else { nativeCancel(); true }
+        owner?.let { stop(it) } ?: false
     }
 
     fun threads(root: File): Int = runCatching { File(root, ".threads").readText().trim().toInt() }
         .getOrDefault(4).takeIf { it in listOf(2,4,6,8) } ?: 4
 
     fun setThreads(root: File, count: Int): Boolean = synchronized(control) {
-        if (running || count !in listOf(2,4,6,8)) return@synchronized false
+        if (queue.isBusy() || count !in listOf(2,4,6,8)) return@synchronized false
         root.mkdirs()
         File(root, ".threads").writeText(count.toString())
         true
@@ -53,7 +58,7 @@ object LocalGguf {
     }.getOrDefault(CompactPrompt.Profile.TURBO)
 
     fun setProfile(root: File, name: String): Boolean = synchronized(control) {
-        if (running) return@synchronized false
+        if (queue.isBusy()) return@synchronized false
         val selected = runCatching { CompactPrompt.Profile.valueOf(name) }.getOrNull() ?: return@synchronized false
         root.mkdirs()
         File(root, ".performance").writeText(selected.name)
@@ -68,12 +73,15 @@ object LocalGguf {
 
     fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String, requestOwner: String? = null, maxTokensOverride: Int? = null, timeoutSeconds: Int = 180, roleOverride: String? = null): String {
         check(available) { "Native llama.cpp unavailable in this APK" }
-        check(gate.tryLock()) { "Local model busy in another chat; use STOP or retry" }
+        val ticket = queue.acquire(requestOwner ?: "legacy:" + Thread.currentThread().id)
+        var begun = false
         try {
             synchronized(control) {
+                check(!ticket.cancelled) { "Request cancelled" }
                 nativeBegin(timeoutSeconds.coerceIn(30, 300))
+                begun = true
                 phase = "Preparing model"
-                owner = requestOwner
+                owner = ticket.owner
                 routedModel = ""
                 running = true
             }
@@ -97,7 +105,7 @@ object LocalGguf {
             val skillTemplate = SkillMemory.decorate(root, role, template)
             val plan = CompactPrompt.plan(prompt, history, skillTemplate, profile(root))
             val response = nativeGenerate(plan.text.toByteArray(Charsets.UTF_8), (maxTokensOverride ?: plan.maxTokens).coerceIn(1, 1024)).toString(Charsets.UTF_8)
-            check(!nativeAborted()) { nativeStatus() }
+            check(!ticket.cancelled && !nativeAborted()) { "Request cancelled or timed out" }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete · " + nativeStatus()
             return response
@@ -109,9 +117,9 @@ object LocalGguf {
                 synchronized(control) {
                     running = false
                     owner = null
-                    nativeEnd()
+                    if (begun) nativeEnd()
                 }
-            } finally { gate.unlock() }
+            } finally { queue.release(ticket) }
         }
     }
 }
