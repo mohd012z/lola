@@ -13,8 +13,9 @@ android {
         applicationId = "com.lola.aigentic"
         minSdk = 24
         targetSdk = 34
-        versionCode = 19
-        versionName = "0.3.5-skill-memory-staging"
+        versionCode = 21
+        versionName = "0.3.7-offline-runtime-staging"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
@@ -41,5 +42,8 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.1.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

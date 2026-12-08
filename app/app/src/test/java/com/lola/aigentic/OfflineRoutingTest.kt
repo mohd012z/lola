@@ -23,9 +23,55 @@ class OfflineRoutingTest {
                 localAnswer={_,_,_->"local test answer"})
             val sid = runner.ensureSession()
             sessions.bindProvider(sid,"cloud")
-            runner.run("hello",true)
+            runner.run("hello",false)
             assertEquals(0,calls)
             assertEquals("local test answer",sessions.load(sid).last().content)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun localOnlyWorkNeverCallsSessionBoundCloudEvenWhenLocalPlanningFails() {
+        val root = Files.createTempDirectory("lola-offline-agent").toFile()
+        try {
+            val store = ProviderStore(File(root, "providers"))
+            store.save(Provider("cloud", "cloud", "https://example.test", "key", "model", true))
+            val sessions = ChatSessions(File(root, "chat"))
+            var cloudCalls = 0
+            var localCalls = 0
+            var agentCalls = 0
+            val client = object : ChatClient() {
+                override fun complete(p: Provider, messages: List<ChatMessage>): String {
+                    cloudCalls++
+                    error("cloud must not be called")
+                }
+            }
+            val tools = AgentTools(
+                models = { "models" }, works = { "works" }, sessions = { "sessions" },
+                status = { "E1 observed: local" }, readFile = { "" },
+                listFolder = { "" }, readFolderFile = { _, _ -> "" })
+            val runner = ChatRunner(store, sessions, client,
+                { agentCalls++; ChatAgent(client, tools) }, {"system"}, {"work"}, {""},
+                localOnly = { true }, localSelected = { true },
+                localAnswer = { _, _, _ ->
+                    localCalls++
+                    when (localCalls) {
+                        1 -> """[{"tool":"status","args":{},"rationale":"check"}]"""
+                        2 -> "local answer"
+                        else -> error("simulated local inference deadline exceeded")
+                    }
+                })
+            val sid = runner.ensureSession()
+            sessions.bindProvider(sid, "cloud")
+            runner.run("check status", true)
+            assertEquals(1, agentCalls)
+            assertEquals(2, localCalls)
+            assertEquals(0, cloudCalls)
+            assertEquals("(GGUF:local) local answer", sessions.load(sid).last().content)
+            runner.run("check again", true)
+            assertEquals(2, agentCalls)
+            assertEquals(3, localCalls)
+            assertEquals(0, cloudCalls)
+            assertTrue(sessions.load(sid).last().content.contains("local planning failed"))
+            assertFalse(runner.busy)
         } finally { root.deleteRecursively() }
     }
 }

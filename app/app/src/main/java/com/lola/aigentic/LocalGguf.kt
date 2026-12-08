@@ -66,38 +66,38 @@ object LocalGguf {
         runCatching { nativePreview().toString(Charsets.UTF_8).trimEnd('\uFFFD') }.getOrDefault("")
     }
 
-    fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String, requestOwner: String? = null): String {
+    fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String, requestOwner: String? = null, maxTokensOverride: Int? = null, timeoutSeconds: Int = 180, roleOverride: String? = null): String {
         check(available) { "Native llama.cpp unavailable in this APK" }
         check(gate.tryLock()) { "Local model busy in another chat; use STOP or retry" }
         try {
             synchronized(control) {
-                nativeBegin(120)
+                nativeBegin(timeoutSeconds.coerceIn(30, 300))
                 phase = "Preparing model"
                 owner = requestOwner
                 routedModel = ""
                 running = true
             }
-            val role = ModelRoles.classify(prompt)
+            val role = roleOverride ?: ModelRoles.classify(prompt)
             val id = ModelRoles.resolve(root, role) ?: error("Select an imported instruction GGUF model")
             routedModel = "$role: $id"
             val model = ModelStore(root).get(id) ?: error("Active GGUF not found")
             val file = File(model.path)
             check(file.isFile && file.length() == model.sizeBytes) { "GGUF file incomplete; reimport it" }
             val signature = file.canonicalPath + ":" + file.length() + ":" + file.lastModified()
-            check(!nativeAborted()) { "Local inference cancelled or timed out" }
+            check(!nativeAborted()) { nativeStatus() }
             if (loaded != signature) {
                 loaded = null
                 check(nativeLoadModel(file.absolutePath, threads(root), 2048)) {
-                    if (nativeAborted()) "Model loading cancelled or timed out" else "GGUF load failed: unsupported model or insufficient memory"
+                    if (nativeAborted()) nativeStatus() else "GGUF load failed: unsupported model or insufficient memory"
                 }
                 loaded = signature
             }
-            check(!nativeAborted()) { "Local inference cancelled or timed out" }
-            check(nativeThreads(threads(root))) { "Cannot configure CPU threads" }
+            check(!nativeAborted()) { nativeStatus() }
+            check(nativeThreads(threads(root))) { if (nativeAborted()) nativeStatus() else "Cannot configure CPU threads" }
             val skillTemplate = SkillMemory.decorate(root, role, template)
             val plan = CompactPrompt.plan(prompt, history, skillTemplate, profile(root))
-            val response = nativeGenerate(plan.text.toByteArray(Charsets.UTF_8), plan.maxTokens).toString(Charsets.UTF_8)
-            check(!nativeAborted()) { "Local inference cancelled or timed out" }
+            val response = nativeGenerate(plan.text.toByteArray(Charsets.UTF_8), (maxTokensOverride ?: plan.maxTokens).coerceIn(1, 1024)).toString(Charsets.UTF_8)
+            check(!nativeAborted()) { nativeStatus() }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete · " + nativeStatus()
             return response

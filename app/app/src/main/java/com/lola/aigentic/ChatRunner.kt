@@ -58,7 +58,8 @@ class ChatRunner(
             val history = sessions.load(sid).takeLast(31)
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
-            if (offline || (!useAgent && provider == null && localSelected())) {
+            val localRoute = offline || (provider == null && localSelected())
+            if (!useAgent && localRoute) {
                 reply = try {
                     localAnswer?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")
                 } catch (e: Exception) {
@@ -67,9 +68,12 @@ class ChatRunner(
                 }
             } else if (useAgent) {
                 sessions.append(sid, ChatMessage(
-                    "agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
+                    "agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
-                    val res = agentFactory().run(msg, workContext(), provider)
+                    val localModel: ((String) -> String)? = if (localRoute) { prompt ->
+                        localAnswer?.invoke(prompt, emptyList(), template()) ?: error("Local GGUF engine unavailable")
+                    } else null
+                    val res = agentFactory().run(msg, workContext(), provider, localModel)
                     res.plan.forEach { s ->
                         sessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }

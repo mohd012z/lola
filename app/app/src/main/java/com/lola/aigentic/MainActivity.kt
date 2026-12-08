@@ -630,17 +630,39 @@ class MainActivity : AppCompatActivity() {
             val history = chatSessions.load(sid).takeLast(31)
             chatSessions.append(sid, ChatMessage("user", msg))
             var reply: String
-            if (offline || (!useAgent && provider == null && LocalGguf.selected(File(filesDir, "models")))) {
+            val root = File(filesDir, "models")
+            val localRoute = offline || (provider == null && LocalGguf.selected(root))
+            if (!useAgent && localRoute) {
                 reply = try {
                     LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid)
                 } catch (e: Exception) {
                     chatError = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
                 }
+            } else if (useAgent && localRoute && LocalWebsiteProject.matches(msg)) {
+                chatSessions.append(sid, ChatMessage("agent", "Generating a new website using local GGUF"))
+                reply = try {
+                    val html = LocalWebsiteProject.generate(msg) { prompt ->
+                        LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
+                            maxTokensOverride = 1024, timeoutSeconds = 300, roleOverride = "CODE")
+                    }
+                    val (wid, file) = worksStore.createGeneratedWebsite(html)
+                    activeWork = wid
+                    saveActiveWork(wid)
+                    chatSessions.append(sid, ChatMessage("tool", "E1 observed: created workspace " + wid + " / " + file.filename + " (" + file.sizeBytes + " bytes)"))
+                    "(GGUF:local) Created " + file.filename + " in Work → Generated website. File read-back verified; browser rendering and code correctness not tested."
+                } catch (e: Exception) {
+                    chatError = "local website: " + e.message
+                    "[LOCAL project error] " + e.message
+                }
             } else if (useAgent) {
-                chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (provider == null) "L0 local" else "L7 " + provider.id})"))
+                chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
-                    val res = chatAgent.run(msg, workContext(), provider)
+                    val localModel: ((String) -> String)? = if (localRoute) { prompt ->
+                        LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
+                            maxTokensOverride = 384, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
+                    } else null
+                    val res = chatAgent.run(msg, workContext(), provider, localModel)
                     res.plan.forEach { s ->
                         chatSessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }

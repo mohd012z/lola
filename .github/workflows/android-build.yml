@@ -59,6 +59,46 @@ jobs:
           name: lola-aigentic-apk
           path: app/app/build/outputs/apk/debug/app-debug.apk
 
+      - name: Build actual Aigentic instrumentation APK
+        working-directory: app
+        run: ./gradlew assembleDebugAndroidTest --no-daemon
+      - name: Download revision-pinned real GGUF fixture
+        run: |
+          curl --fail --location --retry 3 --output /tmp/lola-smoke.gguf https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF/resolve/eff97cae2d230a70090d14d7fc4989ed285518c7/SmolLM2-135M-Instruct-Q2_K.gguf
+          test "$(stat -c%s /tmp/lola-smoke.gguf)" = 88202816
+          sha256sum /tmp/lola-smoke.gguf
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test real offline inference in com.lola.aigentic
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r app/app/build/outputs/apk/debug/app-debug.apk
+            adb install -r app/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell -T "run-as com.lola.aigentic sh -c 'mkdir -p files && cat > files/offline-smoke.gguf'" < /tmp/lola-smoke.gguf
+            adb shell svc wifi disable
+            adb shell svc data disable
+            adb shell am instrument -w -r -e class com.lola.aigentic.AigenticRealOfflineTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-offline-proof.txt
+            grep -F 'OK (1 test)' /tmp/lola-offline-proof.txt
+            adb logcat -d -s LOLA_OFFLINE_PROOF:I | tee /tmp/lola-offline-native.txt
+            grep -F 'Native GGUF generated two responses' /tmp/lola-offline-native.txt
+      - name: Upload real inference evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-aigentic-offline-proof
+          path: /tmp/lola-offline-*.txt
+          if-no-files-found: warn
+
   # Verifies the HF_TOKEN repo secret (used by the v0.2.7 HuggingFace
   # provider). The token is NEVER printed — only its format, length and
   # the authenticated account name. Non-blocking (continue-on-error): on

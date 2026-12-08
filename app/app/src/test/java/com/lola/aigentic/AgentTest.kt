@@ -122,4 +122,45 @@ class AgentTest {
         assertEquals(setOf("status", "list_models", "list_works", "list_sessions",
             "read_work_file", "list_folder", "read_folder_file"), t.names().toSet())
     }
+
+    @Test
+    fun local_agent_without_provider_uses_real_model_callback() {
+        var calls = 0
+        val agent = ChatAgent(StubClient("unused"), tools())
+        val result = agent.run("read a.txt", "ctx", null) {
+            calls++
+            if (calls == 1) """[{"tool":"read_folder_file","args":{"folder_id":"f1","name":"a, {b}.txt"},"rationale":"read"}]"""
+            else "local model answer"
+        }
+        assertEquals(2, calls)
+        assertEquals("GGUF:local", result.source)
+        assertTrue(result.observations.single().contains("f1/a, {b}.txt"))
+        assertEquals("local model answer", result.answer)
+    }
+
+    @Test
+    fun local_website_requires_complete_page_and_preserves_filename() {
+        val req = "can u create website for shopping forex indicator"
+        assertTrue(LocalWebsiteProject.matches(req))
+        assertFalse(LocalWebsiteProject.matches("edit existing website"))
+        val html = "<!doctype html><html><body>Hello</body></html>"
+        assertEquals(html, LocalWebsiteProject.generate(req) { html })
+        val dir = java.nio.file.Files.createTempDirectory("lola-work-test").toFile()
+        try {
+            val store = WorksStore(dir)
+            val (id, file) = store.createGeneratedWebsite(html)
+            assertEquals("index.html", file.filename)
+            assertEquals("index.html", store.files(id).single().filename)
+            assertEquals(html, File(file.path).readText())
+            val (id2, _) = store.createGeneratedWebsite(html)
+            assertNotEquals(id, id2)
+            assertTrue(store.removeFile(id, file.fileId))
+            assertTrue(store.files(id).isEmpty())
+        } finally { dir.deleteRecursively() }
+        try {
+            LocalWebsiteProject.generate(req) { "<html><body>partial" }
+            fail("incomplete HTML must fail")
+        } catch (_: IllegalArgumentException) { }
+    }
+
 }
