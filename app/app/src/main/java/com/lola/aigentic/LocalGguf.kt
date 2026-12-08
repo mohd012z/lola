@@ -13,7 +13,7 @@ object LocalGguf {
     private var loaded: String? = null
     @Volatile private var routedModel = ""
     private external fun nativeLoadModel(path: String, threads: Int, contextTokens: Int): Boolean
-    private external fun nativeGenerate(system:ByteArray,prompt:ByteArray,maxNewTokens:Int,temperature:Float):ByteArray
+    private external fun nativeGenerate(system:ByteArray,prompt:ByteArray,maxNewTokens:Int,temperature:Float,patchGrammar:Boolean):ByteArray
     private external fun nativePreview(): ByteArray
     private var owner: String? = null
     private external fun nativeUnload()
@@ -96,7 +96,7 @@ object LocalGguf {
             check(nativeThreads(threads(root))) { if (nativeAborted()) nativeStatus() else "Cannot configure CPU threads" }
             val skillTemplate = SkillMemory.decorate(root, role, template)
             val plan=CompactPrompt.plan(prompt,history,skillTemplate,profile(root),role)
-            val response=nativeGenerate(plan.system.toByteArray(Charsets.UTF_8),plan.body.toByteArray(Charsets.UTF_8),(maxTokensOverride?:plan.maxTokens).coerceIn(1,1024),plan.temperature).toString(Charsets.UTF_8)
+            val response=nativeGenerate(plan.system.toByteArray(Charsets.UTF_8),plan.body.toByteArray(Charsets.UTF_8),(maxTokensOverride?:plan.maxTokens).coerceIn(1,1024),plan.temperature,prompt.startsWith("Propose one small source replacement. Return ONLY a JSON object")).toString(Charsets.UTF_8)
             check(!nativeAborted()) { nativeStatus() }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete · " + nativeStatus()

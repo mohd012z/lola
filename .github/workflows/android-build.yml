@@ -88,7 +88,12 @@ jobs:
             adb logcat -d -s LOLA_OFFLINE_PROOF:I | tee /tmp/lola-offline-native.txt
             grep -F 'Native GGUF generated two responses' /tmp/lola-offline-native.txt
             adb shell am instrument -w -r -e class com.lola.aigentic.SecurityKnowledgeTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-security-knowledge.txt
-            grep -F 'OK (3 tests)' /tmp/lola-security-knowledge.txt
+            grep -F 'OK (5 tests)' /tmp/lola-security-knowledge.txt
+            adb logcat -c
+            adb shell am instrument -w -r -e class com.lola.aigentic.AigenticAccuracyTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-accuracy-run.txt
+            adb logcat -d -s LOLA_ACCURACY:I | tee /tmp/lola-accuracy-native.txt
+            grep -F 'OK (1 test)' /tmp/lola-accuracy-run.txt
+            python3 -c 'import json; rows=[json.loads(s[s.index("{"):]) for s in open("/tmp/lola-accuracy-native.txt") if "LOLA_ACCURACY" in s and "{" in s]; assert len(rows)==7, rows; print(json.dumps({"fixture":"SmolLM2-135M-Q2_K","total":len(rows),"passed":sum(x["passed"] for x in rows),"tasks":rows},indent=2))' | tee /tmp/lola-accuracy.json
       - name: Upload real inference evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -97,6 +102,8 @@ jobs:
           path: |
             /tmp/lola-offline-*.txt
             /tmp/lola-security-knowledge.txt
+            /tmp/lola-accuracy-*.*
+            /tmp/lola-accuracy.json
           if-no-files-found: warn
 
       - name: Upload JVM test evidence

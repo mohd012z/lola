@@ -73,6 +73,33 @@ class SecurityKnowledgeTest {
             }
         }finally{ctx.deleteDatabase(file)}
     }
+    @Test fun v1DatabaseMigratesWithoutLosingNotesFtsOrAgent(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val name="migration-"+java.util.UUID.randomUUID()+".db"
+        try{
+            val old=object:android.database.sqlite.SQLiteOpenHelper(ctx,name,null,1){
+                override fun onCreate(db:android.database.sqlite.SQLiteDatabase){
+                    db.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)")
+                    db.execSQL("CREATE INDEX notes_scope ON notes(scope,id)")
+                    db.execSQL("CREATE VIRTUAL TABLE notes_fts USING fts4(title,body,tokenize=unicode61)")
+                    db.execSQL("CREATE TABLE agents (name TEXT PRIMARY KEY COLLATE NOCASE, instructions TEXT NOT NULL)")
+                    db.execSQL("INSERT INTO notes(id,scope,title,body) VALUES(1,'alpha','Legacy','invoiceTotal retained')")
+                    db.execSQL("INSERT INTO notes_fts(docid,title,body) VALUES(1,'Legacy','invoiceTotal retained')")
+                    db.execSQL("INSERT INTO agents(name,instructions) VALUES('hermes','Legacy instructions')")
+                }
+                override fun onUpgrade(db:android.database.sqlite.SQLiteDatabase,a:Int,b:Int){error("fixture only")}
+            }
+            old.writableDatabase;old.close()
+            KnowledgeStore(ctx,name).use{db->
+                assertEquals("invoiceTotal retained",db.note("alpha",1)?.body)
+                assertEquals(1,db.search("invoiceTotal","alpha").size)
+                assertEquals("Legacy instructions",db.agent("hermes"))
+                db.bindSkills("hermes",listOf("coding"))
+                assertTrue(db.boundSkills("hermes").single().startsWith("coding@1"))
+                assertEquals(2,db.readableDatabase.version)
+            }
+        }finally{ctx.deleteDatabase(name)}
+    }
     @Test fun androidKeystoreMigratesLegacyKeyAndRejectsWrongIdentity(){
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
         val dir=File(ctx.cacheDir,"test-provider-"+java.util.UUID.randomUUID()).apply{mkdirs()}

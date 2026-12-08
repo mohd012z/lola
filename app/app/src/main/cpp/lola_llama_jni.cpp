@@ -104,7 +104,7 @@ Java_com_lola_aigentic_LocalGguf_nativeLoadModel(JNIEnv* env, jobject, jstring p
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray system_prompt, jbyteArray prompt, jint max_new_tokens, jfloat temperature) {
+Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray system_prompt, jbyteArray prompt, jint max_new_tokens, jfloat temperature, jboolean patch_grammar) {
 #ifndef LOLA_HAS_LLAMA_CPP
     jclass ex = env->FindClass("java/lang/IllegalStateException");
     env->ThrowNew(ex, "llama.cpp runtime is not packaged");
@@ -233,6 +233,20 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
     }
 
     llama_sampler* sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    if (patch_grammar == JNI_TRUE) {
+        // Constrain syntax and exact field order; semantic source anchor still checked in Kotlin.
+        const char* rules = R"gbnf(root ::= "{" ws "\"path\"" ws ":" ws string "," ws "\"before\"" ws ":" ws string "," ws "\"after\"" ws ":" ws string "}" ws
+string ::= "\"" ([^"\\\x7F\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\"" ws
+ws ::= [ \t\n\r]*
+)gbnf";
+        auto* grammar = llama_sampler_init_grammar(vocab, rules, "root");
+        if (!grammar) {
+            llama_sampler_free(sampler);
+            env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "Patch grammar initialization failed");
+            return nullptr;
+        }
+        llama_sampler_chain_add(sampler, grammar);
+    }
     llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.95f, 1));
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(temperature));
