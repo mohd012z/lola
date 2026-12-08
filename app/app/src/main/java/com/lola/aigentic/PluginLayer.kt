@@ -295,11 +295,18 @@ class WorksStore(private val root: File) {
         if (!src.isFile) throw WorksError("file not found: " + src.path)
         val wd = workDir(workId)
         if (!wd.isDirectory) throw WorksError("unknown work: $workId")
-        val fileId = "f" + System.currentTimeMillis().toString(36) +
-            (src.name.hashCode() and 0xffff).toString(36)
+        val fileId = "f" + java.util.UUID.randomUUID().toString().replace("-", "")
         val dest = File(wd, fileId)
-        src.inputStream().use { fin -> dest.outputStream().use { fin.copyTo(it) } }
-        return WorkFile(workId, fileId, filename.ifBlank { src.name }, dest.length(), dest.absolutePath)
+        val label = filename.ifBlank { src.name }.take(128)
+        try {
+            src.inputStream().use { fin -> dest.outputStream().use { fin.copyTo(it) } }
+            File(wd, fileId + ".name").writeText(label)
+            return WorkFile(workId, fileId, label, dest.length(), dest.absolutePath)
+        } catch (e: Exception) {
+            dest.delete()
+            File(wd, fileId + ".name").delete()
+            throw e
+        }
     }
 
     /** Save a generated page in a new app-private workspace. Never overwrite imported data. */
@@ -554,14 +561,20 @@ class ChatSessions(private val dir: File) {
         return f.readLines().mapNotNull { line ->
             val t = line.indexOf('\t')
             if (t <= 0) return@mapNotNull null
-            ChatMessage(line.substring(0, t), line.substring(t + 1))
+            val role = line.substring(0, t)
+            val raw = line.substring(t + 1)
+            // New rows use JSON string encoding with a distinct role prefix; old rows remain readable.
+            if (role.startsWith("v2:")) {
+                runCatching { ChatMessage(role.removePrefix("v2:"), org.json.JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
+            } else ChatMessage(role, raw)
         }
     }
 
     fun append(id: String, msg: ChatMessage) {
         validateId(id)
         dirOf(id).mkdirs()
-        logOf(id).appendText(msg.role + "\t" + msg.content.replace("\r", " ").replace("\n", " ") + "\n")
+        require(msg.role.matches(Regex("[a-zA-Z_]+"))) { "Invalid chat role" }
+        logOf(id).appendText("v2:" + msg.role + "\t" + org.json.JSONObject.quote(msg.content) + "\n")
     }
 
     /** Clear = drop the session's messages; the session no longer appears in

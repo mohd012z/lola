@@ -82,6 +82,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var importPct = -1
     @Volatile private var chatPending = false
     @Volatile private var pendingSession: String? = null
+    @Volatile private var chatPhase = "Idle"
 
     // -- HuggingFace recommended GGUF catalog + download ----------------------
     data class RecModel(val id: String, val name: String, val repo: String,
@@ -509,8 +510,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun workFolders(): List<WorkFolder> {
-        val wid = activeWork ?: return emptyList()
+    private fun workFolders(workId: String? = activeWork): List<WorkFolder> {
+        val wid = workId ?: return emptyList()
         return worksStore.folders(wid)
     }
 
@@ -522,18 +523,18 @@ class MainActivity : AppCompatActivity() {
     private fun listFolderRef(wf: WorkFolder): List<FolderRef.FileNode> =
         docRoot(wf)?.let { FolderRef.list(it) } ?: emptyList()
 
-    private fun folderSummary(fid: String): String {
-        val wf = workFolders().firstOrNull { it.folderId == fid }
+    private fun folderSummary(fid: String, workId: String? = activeWork): String {
+        val wf = workFolders(workId).firstOrNull { it.folderId == fid }
             ?: return "E1 observed: ${fid.ifBlank { "no" }} folder(s) — " +
-                workFolders().joinToString(", ") { "\"${it.folderId}\": \"${it.name}\" (pick one for read_folder_file)" }
+                workFolders(workId).joinToString(", ") { "\"${it.folderId}\": \"${it.name}\" (pick one for read_folder_file)" }
         val files = listFolderRef(wf)
         val lines = files.take(120).joinToString("; ") { (p, len) -> "$p (${len}B)" }
         return "E1 observed: folder \"${wf.name}\" ($fid) contains ${files.size} file(s): " +
             (lines.ifEmpty { "(empty or unreadable)" } + if (files.size > 120) " …truncated" else "")
     }
 
-    private fun readFolderFileRef(fid: String, name: String): String {
-        val wf = workFolders().firstOrNull { it.folderId == fid }
+    private fun readFolderFileRef(fid: String, name: String, workId: String? = activeWork): String {
+        val wf = workFolders(workId).firstOrNull { it.folderId == fid }
             ?: throw AgentTools.AgentToolsError("folder not found: $fid")
         val root = docRoot(wf) ?: throw AgentTools.AgentToolsError("cannot open folder")
         val node = try {
@@ -542,10 +543,9 @@ class MainActivity : AppCompatActivity() {
             throw AgentTools.AgentToolsError(e.message ?: "bad path")
         }
         val u = node.uri ?: throw AgentTools.AgentToolsError("no uri for file")
-        val content = contentResolver.openInputStream(Uri.parse(u))?.use { it.readBytes() }
+        val content = contentResolver.openInputStream(Uri.parse(u))?.use { FastContext.readBounded(it) }
             ?: throw AgentTools.AgentToolsError("cannot read $name")
-        val preview = content.decodeToString().take(4000)
-        return "E2 cited-local: \"${wf.name}/${name.trim()}\" (${content.size} bytes): " + preview
+        return "E2 cited-local: \"${wf.name}/${name.trim()}\" (bounded excerpt): " + content.take(4000)
     }
 
     // -- chat (multi-session + agent) ------------------------------------------------------------
@@ -604,8 +604,8 @@ class MainActivity : AppCompatActivity() {
         sr.startListening(intent)
     }
 
-    private fun workContext(): String {
-        val w = worksStore.works().firstOrNull { it["id"] == activeWork } ?: return "no active work"
+    private fun workContext(workId: String? = activeWork): String {
+        val w = worksStore.works().firstOrNull { it["id"] == workId } ?: return "no active work"
         val files = (w["files"] as List<WorkFile>).joinToString(", ") { it.filename }
         return "work \"${w["name"]}\" with files: ${files.ifEmpty { "(none)" }}"
     }
@@ -619,6 +619,8 @@ class MainActivity : AppCompatActivity() {
         chatPending = true
         pendingSession = sid
         chatError = null
+        chatPhase = "Routing request"
+        val requestWork = chatSessions.get(sid)?.workId
         lastChat = System.currentTimeMillis()
         Thread {
           try {
@@ -632,7 +634,38 @@ class MainActivity : AppCompatActivity() {
             var reply: String
             val root = File(filesDir, "models")
             val localRoute = offline || (provider == null && LocalGguf.selected(root))
-            if (!useAgent && localRoute) {
+            if (useAgent && localRoute && requestWork != null && FastContext.wantsEvidence(msg) && !LocalWebsiteProject.matches(msg)) {
+                chatPhase = "Searching selected workspace"
+                reply = try {
+                    val candidates = mutableListOf<FastContext.Candidate>()
+                    for (f in worksStore.files(requestWork)) {
+                        candidates += FastContext.Candidate(f.filename) { FastContext.readBounded(File(f.path)) }
+                    }
+                    for (folder in worksStore.folders(requestWork).take(4)) {
+                        val resolver = docRoot(folder) ?: continue
+                        for (node in FolderRef.list(resolver)) {
+                            candidates += FastContext.Candidate(folder.name + "/" + node.path) {
+                                val uri = FolderRef.resolve(resolver,node.path).uri ?: error("Missing file URI")
+                                contentResolver.openInputStream(Uri.parse(uri))?.use { FastContext.readBounded(it) }.orEmpty()
+                            }
+                        }
+                    }
+                    val found = FastContext.search(msg,candidates)
+                    if (found.explicitMissing.isNotEmpty()) {
+                        "Cannot uniquely locate: " + found.explicitMissing.joinToString(", ") + ". Select the correct workspace or specify the relative path."
+                    } else if (found.hits.isEmpty()) {
+                        "No relevant readable source located in this workspace. Specify a filename or symbol, or use Chat mode for a general coding question."
+                    } else {
+                        chatSessions.append(sid, ChatMessage("tool", "Selected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last }))
+                        chatPhase = "Preparing evidence-based answer"
+                        LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
+                            maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
+                    }
+                } catch (e: Exception) {
+                    chatError = "workspace inference: " + e.message
+                    "[LOCAL error] " + e.message
+                }
+            } else if (localRoute && (!useAgent || (FastContext.direct(msg) && !LocalWebsiteProject.matches(msg)))) {
                 reply = try {
                     LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid)
                 } catch (e: Exception) {
@@ -655,14 +688,15 @@ class MainActivity : AppCompatActivity() {
                     chatError = "local website: " + e.message
                     "[LOCAL project error] " + e.message
                 }
-            } else if (useAgent) {
+            } else if (useAgent && !FastContext.direct(msg)) {
+                chatPhase = "Planning and checking tools"
                 chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
                     val localModel: ((String) -> String)? = if (localRoute) { prompt ->
                         LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
                             maxTokensOverride = 384, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
                     } else null
-                    val res = chatAgent.run(msg, workContext(), provider, localModel)
+                    val res = ChatAgent(chatClient, agentTools(requestWork)).run(msg, workContext(requestWork), provider, localModel)
                     res.plan.forEach { s ->
                         chatSessions.append(sid, ChatMessage("tool", "plan: ${s.tool} ${s.args} — ${s.rationale}"))
                     }
@@ -683,7 +717,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", prefs.template))
-                    addAll(history)
+                    addAll(history.filter { it.role in listOf("user","assistant") }.takeLast(12))
                     add(ChatMessage("user", msg))
                 }
                 try {
@@ -699,6 +733,7 @@ class MainActivity : AppCompatActivity() {
           } catch (e: LinkageError) {
             chatError = "native linkage failed: " + e.javaClass.simpleName
           } finally {
+            chatPhase = "Idle"
             pendingSession = null
             chatPending = false
           }
@@ -707,7 +742,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Deterministic local tool observations for the agent (evidence-labeled). */
-    private fun agentTools(): AgentTools {
+    private fun agentTools(workId: String? = activeWork): AgentTools {
         fun modelsSummary(): String {
             val ms = modelStore.listModels()
             if (ms.isEmpty()) return "E1 observed: 0 GGUF models imported; active: none"
@@ -747,14 +782,14 @@ class MainActivity : AppCompatActivity() {
                     "session=${activeSession ?: "none"}; work=${activeWork ?: "none"}"
             },
             readFile = { fileId ->
-                val wid = activeWork ?: throw AgentTools.AgentToolsError("no active work")
+                val wid = workId ?: throw AgentTools.AgentToolsError("no active work")
                 val f = worksStore.files(wid).firstOrNull { it.fileId == fileId }
                     ?: throw AgentTools.AgentToolsError("file not found in active work")
-                val content = File(f.path).takeIf { it.isFile }?.readText()?.take(4000) ?: "(empty)"
+                val content = File(f.path).takeIf { it.isFile }?.let { FastContext.readBounded(it).take(4000) } ?: "(empty)"
                 "E2 cited-local: ${f.filename} (${f.sizeBytes} bytes): " + content
             },
-            listFolder = { fid -> folderSummary(fid) },
-            readFolderFile = { fid, name -> readFolderFileRef(fid, name) }
+            listFolder = { fid -> folderSummary(fid, workId) },
+            readFolderFile = { fid, name -> readFolderFileRef(fid, name, workId) }
         )
     }
 
@@ -1045,6 +1080,7 @@ class MainActivity : AppCompatActivity() {
                 .put("import_state", importState ?: "idle")
                 .put("import_pct", importPct)
                 .put("chat_pending", chatPending)
+                .put("chat_phase", chatPhase)
                 .put("pending_session", pendingSession ?: JSONObject.NULL)
                 .put("local_preview", if (sid != null && sid == pendingSession) LocalGguf.preview("main:" + sid) else "")
                 .put("local_status", LocalGguf.status())
@@ -1305,8 +1341,11 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun openSession(id: String): Boolean {
-            if (chatSessions.get(id) != null) { activeSession = id; return true }
-            return false
+            val session = chatSessions.get(id) ?: return false
+            activeSession = id
+            activeWork = session.workId
+            saveActiveWork(activeWork)
+            return true
         }
 
         @android.webkit.JavascriptInterface
