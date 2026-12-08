@@ -785,7 +785,7 @@ function loadOlder(assistant){
   }catch(e){$('statusLine').textContent='⚠ History: '+e.message}
 }
 function knowledgeMenu(){
-  const action=prompt('Local knowledge & agent creator:\n1 Add note\n2 Search notes\n3 List notes\n4 Create/update agent\n5 Run custom agent\n6 List agents\n7 Read note\n8 Delete note\n9 Delete agent','1');
+  const action=prompt('Local knowledge & agent creator:\n1 Add note\n2 Search notes\n3 List notes\n4 Create/update agent\n5 Run custom agent\n6 List agents\n7 Read note\n8 Delete note\n9 Delete agent\n10 List skills\n11 Create/version skill\n12 Assign skills to agent\n13 Learning evidence','1');
   if(!action)return;let cmd='';
   if(action==='1'){const title=prompt('Note title');if(!title)return;const body=prompt('Knowledge text');if(body)cmd='/kb add '+title+' | '+body}
   if(action==='2'){const q=prompt('Search notes');if(q)cmd='/kb search '+q}
@@ -796,6 +796,10 @@ function knowledgeMenu(){
   if(action==='7'){const n=prompt('KB ID number');if(n)cmd='/kb read '+n}
   if(action==='8'){const n=prompt('KB ID number');if(n&&confirm('Delete this note from SQLite? Historical chat copies are separate.'))cmd='/kb delete '+n}
   if(action==='9'){const n=prompt('Agent name');if(n&&confirm('Delete agent profile?'))cmd='/agent delete '+n}
+  if(action==='10')cmd='/skill list';
+  if(action==='11'){const n=prompt('Custom skill name');if(!n)return;const i=prompt('Instructions, up to 220 characters');if(i)cmd='/skill create '+n+' | '+i}
+  if(action==='12'){const n=prompt('Agent name');if(!n)return;const s=prompt('Skill names, up to two separated by comma. Empty clears bindings.');if(s!==null)cmd='/agent skills '+n+' | '+s}
+  if(action==='13')cmd='/skill lessons';
   if(cmd){$('chatInput').value=cmd;send()}
 }
 function brainSearch(){

@@ -32,4 +32,26 @@ class PatchPreviewTest {
         assertTrue(PatchPreview.requested("preview patch Demo.kt"))
         assertFalse(PatchPreview.requested("what is a patch?"))
     }
+    @Test fun malformedProposalGetsOneRepairAndNeverWritesSource(){
+        val snap=PatchPreview.Snapshot("A.kt","val x = 1\n","hash")
+        val outcomes=mutableListOf<String>()
+        var calls=0
+        val (p,diff)=PatchPreview.generateChecked(snap,{retry->
+            calls++
+            if(!retry)"not JSON" else """{"path":"A.kt","before":"val x = 1","after":"val x = 2"}"""
+        },{true},{outcomes.add(it)})
+        assertEquals(2,calls)
+        assertEquals(listOf("invalid_contract","anchor_verified"),outcomes)
+        assertEquals("val x = 2\n",PatchPreview.applyToText(snap,p))
+        assertTrue(diff.contains("not applied"))
+    }
+    @Test fun modelFailureOrSourceChangeDoesNotRetry(){
+        val snap=PatchPreview.Snapshot("A.kt","x\n","hash")
+        var calls=0
+        assertTrue(runCatching{PatchPreview.generateChecked(snap,{calls++;error("cancelled")},{true})}.isFailure)
+        assertEquals(1,calls)
+        assertTrue(runCatching{PatchPreview.generateChecked(snap,{calls++;"invalid"},{false})}.isFailure)
+        assertEquals(1,calls)
+    }
+
 }

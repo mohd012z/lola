@@ -840,19 +840,14 @@ class MainActivity : AppCompatActivity() {
                                 ?: error("Patch preview requires an unambiguous imported file, not a folder reference")
                             val file = File(source.path)
                             val snapshot = PatchPreview.snapshot(hit.path,file)
-                            val raw = LocalGguf.answer(root, PatchPreview.prompt(msg,hit), memoryHistory, prefs.template, "main:" + sid,
-                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE")
-                            chatPhase = "Verifying patch anchor"
-                            require(PatchPreview.snapshot(hit.path,file).sha256 == snapshot.sha256) { "Source changed during generation; retry" }
-                            val validated=try {
-                                val proposal=PatchPreview.parse(raw)
-                                proposal to PatchPreview.render(snapshot,proposal)
-                            }catch(e:Exception){
-                                runCatching{knowledge.recordPatchOutcome(requestWork,"invalid_contract")}
-                                throw e
-                            }
-                            val (proposal,diff)=validated
-                            runCatching{knowledge.recordPatchOutcome(requestWork,"anchor_verified")}
+                            val (proposal,diff)=PatchPreview.generateChecked(snapshot,generate={retry->
+                                chatPhase=if(retry)"Repairing invalid patch format (one retry)" else "Generating patch"
+                                val request=PatchPreview.prompt(msg,hit)+if(retry)"\nPrevious output failed schema or source-anchor validation. Return exactly one valid JSON object using verbatim original lines." else ""
+                                LocalGguf.answer(root,request,memoryHistory,prefs.template,"main:"+sid,
+                                    maxTokensOverride=512,timeoutSeconds=240,roleOverride="CODE")
+                            },sourceUnchanged={PatchPreview.snapshot(hit.path,file).sha256==snapshot.sha256},
+                                outcome={event->runCatching{knowledge.recordPatchOutcome(requestWork,event)};Unit})
+                            chatPhase="Verifying patch anchor"
                             if (PatchPreview.wantsCopy(msg)) {
                                 val modified=PatchPreview.applyToText(snapshot,proposal)
                                 val (wid,created)=worksStore.createPatchedCopy(snapshot.path,modified)
