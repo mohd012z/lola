@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#212121">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>LOLA Aigentic</title>
 <style>
 :root{color-scheme:dark;--bg:#212121;--panel:#2f2f2f;--panel2:#171717;--line:#3a3a3a;--text:#ececec;--muted:#9b9b9b;--accent:#10a37f;--accent2:#1a7f64;--ok:#58d7a7;--warn:#ffc45e;--bad:#ff6b80;--fs:17px;--user:#2f3b52}
@@ -345,7 +346,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div class="sheetBody">
     <div class="card">
       <h3>OpenAI-compatible providers — incl. remote GGUF servers</h3>
-      <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device (0600 file), redacted here.</div>
+      <div class="sub">The only path for L7-external (AI) replies. To use a <b>GGUF model hosted anywhere</b>: run llama.cpp <code>llama-server -m model.gguf</code> (or Ollama) on that machine, then add a provider with base URL <code>http://&lt;host&gt;:8080/v1</code> (or <code>http://&lt;host&gt;:11434/v1</code> for Ollama) and the model name from its /v1/models. Key stays on-device in an Android Keystore-encrypted envelope; redacted here. Use HTTPS for credentials.</div>
       <div class="row"><button class="btn primary" onclick="setOfflineMode(true)">📵 Offline GGUF</button><button class="btn ghost" onclick="setOfflineMode(false)">☁ Cloud / Auto</button><span id="offlineModeLabel" class="sub"></span></div>
       <div class="row"><b>Local response budget</b><select id="perfProfile" onchange="if(!Lola.setPerformanceProfile(this.value)){alert('Local engine busy');refreshProviders()}"><option value="TURBO">Turbo (32–128)</option><option value="BALANCED">Balanced (64–256)</option><option value="DETAIL">Detail (128–512)</option></select></div>
       <div class="sub">Local output token caps; larger budgets can take longer. Existing 120s timeout still applies.</div>
@@ -397,6 +398,11 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div style="margin-top:10px"><b>System template</b><textarea id="tplTemplate" class="search" rows="2"></textarea></div>
       <div style="margin-top:10px"><b>Standing instruction</b><textarea id="tplInstruction" class="search" rows="2"></textarea></div>
       <div id="settingsStatus" class="sub" style="margin-top:8px"></div>
+      <div style="margin-top:12px"><b>🔒 App security</b>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="biometricLock" type="checkbox" onchange="changeAppLock(this.checked)"> Require strong fingerprint/face or phone PIN on launch and return</label>
+        <div class="sub">System biometrics only. App lock disables the external floating chat and screen capture. Provider keys are encrypted by Android Keystore; chat files are not separately encrypted.</div>
+        <button class="btn tiny" onclick="Lola.lockNow()">Lock now</button>
+      </div>
       <div style="margin-top:12px"><b>🧠 Persistent brain</b>
         <div class="sub">All chat messages remain in device storage until you explicitly delete them. Local recall searches the same Work or general chats. Online recall always searches the current chat.</div>
         <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input id="brainOnlineCross" type="checkbox" onchange="setBrainOnline(this.checked)"> Allow relevant excerpts from other chats in the same scope to be sent to the selected online AI provider</label>
@@ -906,10 +912,10 @@ function openFilePreview(workId,fileId,name){
   const isHtml=lower.endsWith('.html')||lower.endsWith('.htm')||lower.endsWith('.svg');
   const looksHtml=/^\s*(<!doctype|<html|<body|<div|<p|<h[1-6]|<table|<section)/i.test(r.content);
   if(isHtml||looksHtml){
-    const f=document.createElement('iframe');
-    f.setAttribute('sandbox','allow-scripts');
-    f.srcdoc=r.content;
-    body.appendChild(f);
+    const btn=document.createElement('button');btn.className='btn tiny';btn.textContent='Open isolated static preview (no scripts)';
+    btn.onclick=()=>{try{Lola.staticPreview(r.content)}catch(e){alert('Preview unavailable')}};
+    body.appendChild(btn);
+    const pre=document.createElement('pre');pre.textContent=r.content;body.appendChild(pre);
   }else{
     const pre=document.createElement('pre');
     pre.textContent=r.content;
@@ -1041,7 +1047,9 @@ function saveProvider(){
   toggleProvForm();
 }
 /* ---------- prefs ---------- */
+function changeAppLock(on){try{Lola.setSecurityEnabled(on);$('biometricLock').checked=!!Lola.securityEnabled()}catch(e){$('biometricLock').checked=false}}
 function loadPrefs(){
+  try{$('biometricLock').checked=!!Lola.securityEnabled()}catch(e){}
   try{$('brainOnlineCross').checked=!!Lola.brainOnlineShared()}catch(e){}
   let j;try{j=JSON.parse(Lola.prefsJson())}catch(e){return}
   $('fontSize').value=j.font_size||17;$('fontSizeLabel').textContent=(j.font_size||17)+'px';

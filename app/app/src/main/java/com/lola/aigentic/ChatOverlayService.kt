@@ -42,6 +42,7 @@ class ChatOverlayService : Service() {
         private var instance: ChatOverlayService? = null
 
         fun start(ctx: Context) {
+            if(AppSecurity.enabled(ctx))return
             val i = Intent(ctx, ChatOverlayService::class.java)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
@@ -84,6 +85,7 @@ class ChatOverlayService : Service() {
             startForeground(NOTIF, buildNotif(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else
             @Suppress("DEPRECATION") startForeground(NOTIF, buildNotif())
+        if(AppSecurity.enabled(this)){stopForeground(true);stopSelf();return START_NOT_STICKY}
         when (intent?.action) {
             ACTION_STOP -> { stopForeground(true); stopSelf(); return START_NOT_STICKY }
             else -> if (!panelShown) showPanel()
@@ -119,7 +121,7 @@ class ChatOverlayService : Service() {
 
     private fun buildRunner() {
         val ctx = applicationContext
-        val providerStore = ProviderStore(File2(ctx, "providers"))
+        val providerStore = ProviderStore(File2(ctx, "providers"),AndroidCredentialVault)
         val sessions = ChatSessions(File2(ctx, "chat"))
         val worksStore = WorksStore(File2(ctx, "works"))
         val client = ChatClient()
@@ -277,17 +279,16 @@ class ChatOverlayService : Service() {
         panelShown = false
     }
 
+    private val sending=java.util.concurrent.atomic.AtomicBoolean(false)
     private fun sendInput() {
-        val text = input?.text?.toString()?.trim() ?: return
-        if (text.isEmpty()) return
+        if(AppSecurity.enabled(this))return
+        val text=input?.text?.toString()?.trim()?:return
+        val r=runner?:return
+        if(text.isEmpty()||r.busy||!sending.compareAndSet(false,true))return
         input?.setText("")
-        val r = runner ?: return
-        val sid = r.activeSession ?: r.ensureSession()
-        r.activeSession = sid
-        thread(name = "lola-mini-send") {
-            // append the user line directly so it shows even if run() is busy-guarded
-            r.sessions.append(sid, ChatMessage("user", text))
-            r.run(text, false)
+        thread(name="lola-mini-send"){
+            try{if(!AppSecurity.enabled(this))r.run(text,false)}
+            finally{sending.set(false)}
         }
     }
 
@@ -295,6 +296,7 @@ class ChatOverlayService : Service() {
         if (pollJob?.isAlive == true) return
         pollJob = thread(name = "lola-mini-poll") {
             while (panelShown) {
+                if(AppSecurity.enabled(this)){mainHandler.post{hidePanel();stopSelf()};break}
                 try {
                     val r = runner
                     val sid = r?.activeSession

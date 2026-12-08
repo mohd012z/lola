@@ -56,6 +56,95 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    @Volatile private var appLocked=false
+    private var authInFlight=false
+    private var promptedSinceLock=false
+    private var authSignal:android.os.CancellationSignal?=null
+    private var authCompletion:((Boolean,String)->Unit)?=null
+    private val credentialResult=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
+        completeAuth(result.resultCode==android.app.Activity.RESULT_OK,if(result.resultCode==android.app.Activity.RESULT_OK)"Authenticated" else "Authentication cancelled")
+    }
+    private fun requireUnlocked(){check(!appLocked){"LOLA is locked"}}
+    private inline fun <T> guarded(block:()->T):T {requireUnlocked();return block()}
+    private fun applySecurityFlags(){
+        val enabled=AppSecurity.enabled(this)
+        if(enabled)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        if(Build.VERSION.SDK_INT>=31)window.setHideOverlayWindows(enabled)
+    }
+    private fun completeAuth(ok:Boolean,detail:String){
+        if(!authInFlight)return
+        authInFlight=false
+        authSignal=null
+        val callback=authCompletion
+        authCompletion=null
+        callback?.invoke(ok,detail)
+    }
+    private fun authenticate(callback:(Boolean,String)->Unit){
+        if(authInFlight)return
+        authInFlight=true;authCompletion=callback
+        try {
+            authSignal=AppSecurity.authenticate(this,{credentialResult.launch(it)}){ok,detail->completeAuth(ok,detail)}
+        }catch(_:Exception){completeAuth(false,"System authentication unavailable")}
+    }
+    private fun showLocked(){
+        appLocked=true
+        promptedSinceLock=false
+        if(::webView.isInitialized){webView.onPause();webView.visibility=android.view.View.GONE}
+        runCatching{tts?.stop()}
+        runCatching{stopService(Intent(this,ChatOverlayService::class.java))}
+        val layout=android.widget.LinearLayout(this).apply{
+            orientation=android.widget.LinearLayout.VERTICAL
+            gravity=android.view.Gravity.CENTER
+            setPadding(32,32,32,32)
+            setBackgroundColor(0xff212121.toInt())
+        }
+        val label=android.widget.TextView(this).apply{
+            text="LOLA Aigentic · Locked";textSize=22f;setTextColor(0xffeeeeee.toInt())
+            gravity=android.view.Gravity.CENTER
+        }
+        val button=android.widget.Button(this).apply{text="Unlock with biometrics or PIN";setOnClickListener{unlockApp()}}
+        layout.addView(label);layout.addView(button)
+        setContentView(layout)
+        splashOnLoad?.invoke()
+    }
+    private fun unlockApp(){
+        if(!appLocked||authInFlight)return
+        promptedSinceLock=true
+        authenticate{ok,detail->
+            if(isFinishing||isDestroyed)return@authenticate
+            if(ok){
+                appLocked=false
+                if(!::webView.isInitialized)setContentView(buildWebView())
+                else {
+                    (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+                    webView.visibility=android.view.View.VISIBLE
+                    setContentView(webView);webView.onResume()
+                }
+            }else toast(detail)
+        }
+    }
+    private fun configureLock(enabled:Boolean){
+        requireUnlocked()
+        if(enabled==AppSecurity.enabled(this))return
+        authenticate{ok,detail->
+            if(isFinishing||isDestroyed)return@authenticate
+            if(ok&&AppSecurity.persist(this,enabled)){
+                applySecurityFlags()
+                if(enabled)stopService(Intent(this,ChatOverlayService::class.java))
+                toast(if(enabled)"Biometric app lock enabled" else "App lock disabled")
+            }else toast(if(ok)"Could not save security setting" else detail)
+            if(::webView.isInitialized)webView.evaluateJavascript("loadPrefs();",null)
+        }
+    }
+    override fun onResume(){
+        super.onResume()
+        if(appLocked&&!promptedSinceLock&&!authInFlight)unlockApp()
+    }
+    override fun onStop(){
+        super.onStop()
+        if(AppSecurity.enabled(this)&&!appLocked&&!authInFlight)showLocked()
+    }
     private lateinit var modelStore: ModelStore
     private lateinit var providerStore: ProviderStore
     private lateinit var worksStore: WorksStore
@@ -202,7 +291,7 @@ class MainActivity : AppCompatActivity() {
         val modelsDir = File(filesDir, "models")
         modelStore = ModelStore(modelsDir)
         activeModelId = ModelStore.loadActiveModelId(modelsDir)?.takeIf { modelStore.get(it) != null }
-        providerStore = ProviderStore(File(filesDir, "providers"))
+        providerStore = ProviderStore(File(filesDir, "providers"),AndroidCredentialVault)
         worksStore = WorksStore(File(filesDir, "works"))
         chatSessions = ChatSessions(File(filesDir, "chat"))
         activeSession = chatSessions.list().firstOrNull()?.id
@@ -218,7 +307,8 @@ class MainActivity : AppCompatActivity() {
         activeWork = storedWork?.takeIf { worksStore.works().any { (it["id"] as String) == storedWork } }
             ?: worksStore.works().firstOrNull()?.let { it["id"] as String }
         initTts()
-        setContentView(buildWebView())
+        applySecurityFlags()
+        if(AppSecurity.enabled(this))showLocked() else setContentView(buildWebView())
         registerThermal()
     }
 
@@ -240,30 +330,74 @@ class MainActivity : AppCompatActivity() {
     private fun registerThermal() { /* pressureLevel() polls the OS directly */ }
 
     override fun onDestroy() {
+        authCompletion=null
+        authInFlight=false
+        authSignal?.cancel()
+        if(::webView.isInitialized){webView.removeJavascriptInterface("Lola");webView.stopLoading();webView.destroy()}
         runCatching { speechRecognizer?.destroy() }
         tts?.shutdown()
         if (live === this) live = null
         super.onDestroy()
     }
 
+    private fun blockedWebResource()=android.webkit.WebResourceResponse("text/plain","UTF-8",403,"Forbidden",emptyMap<String,String>(),java.io.ByteArrayInputStream(ByteArray(0)))
     private fun buildWebView(): WebView {
+        val loader=androidx.webkit.WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/",androidx.webkit.WebViewAssetLoader.AssetsPathHandler(this)).build()
         webView = WebView(this).apply {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 mediaPlaybackRequiresUserGesture = true
+                allowFileAccess=false;allowContentAccess=false
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs=false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs=false
+                mixedContentMode=android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                javaScriptCanOpenWindowsAutomatically=false
+                setSupportMultipleWindows(false)
             }
             addJavascriptInterface(Bridge(), "Lola")
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view:WebView?,url:String?):Boolean=true
+                override fun shouldInterceptRequest(view:WebView?,request:WebResourceRequest?):android.webkit.WebResourceResponse? {
+                    val uri=request?.url ?: return blockedWebResource()
+                    if(uri.toString()!=UI_HTML || request.isForMainFrame==false)return blockedWebResource()
+                    return loader.shouldInterceptRequest(uri)?:blockedWebResource()
+                }
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    splashOnLoad?.invoke()
+                    if(url==UI_HTML)splashOnLoad?.invoke()
                 }
             }
         }
         webView.loadUrl(UI_HTML)
         return webView
+    }
+
+    /** Untrusted HTML is never loaded in the privileged application WebView. */
+    private fun showStaticPreview(html:String){
+        requireUnlocked()
+        val preview=WebView(this).apply{
+            settings.javaScriptEnabled=false
+            settings.allowFileAccess=false
+            settings.allowContentAccess=false
+            settings.blockNetworkLoads=true
+            settings.domStorageEnabled=false
+            webViewClient=object:WebViewClient(){
+                override fun shouldOverrideUrlLoading(view:WebView?,request:WebResourceRequest?):Boolean=true
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view:WebView?,url:String?):Boolean=true
+                override fun shouldInterceptRequest(view:WebView?,request:WebResourceRequest?):android.webkit.WebResourceResponse=blockedWebResource()
+            }
+        }
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("Static HTML preview · scripts disabled").setView(preview).setPositiveButton("Close",null).create()
+        dialog.setOnDismissListener{preview.stopLoading();preview.destroy()}
+        dialog.show()
+        preview.loadDataWithBaseURL(null,html,"text/html","UTF-8",null)
     }
 
     // -- threading -------------------------------------------------------------
@@ -619,6 +753,7 @@ class MainActivity : AppCompatActivity() {
 
     @Synchronized
     private fun runChat(text: String, useAgent: Boolean): Boolean {
+        if(appLocked)return false
         if (chatPending) { toast("A chat is already running; stop local inference or wait for completion"); return false }
         val msg = text.trim()
         if (msg.isEmpty()) return false
@@ -859,10 +994,26 @@ class MainActivity : AppCompatActivity() {
     inner class Bridge {
 
         @android.webkit.JavascriptInterface
-        fun hasNetwork(): Boolean = isNetworkAvailable()
+        fun securityEnabled():Boolean= guarded { AppSecurity.enabled(this@MainActivity) }
 
         @android.webkit.JavascriptInterface
-        fun modelsJson(): String {
+        fun setSecurityEnabled(enabled:Boolean)= guarded { ui{configureLock(enabled)} }
+
+        @android.webkit.JavascriptInterface
+        fun lockNow()= guarded { ui{if(AppSecurity.enabled(this@MainActivity))showLocked()} }
+
+        @android.webkit.JavascriptInterface
+        fun staticPreview(html:String):Boolean { requireUnlocked();
+            if(html.length>256*1024)return false
+            ui{if(!appLocked)showStaticPreview(html)}
+            return true
+        }
+
+        @android.webkit.JavascriptInterface
+        fun hasNetwork(): Boolean = guarded { isNetworkAvailable() }
+
+        @android.webkit.JavascriptInterface
+        fun modelsJson(): String { requireUnlocked();
             val arr = JSONArray()
             for (m in modelStore.listModels()) {
                 arr.put(JSONObject().apply {
@@ -884,20 +1035,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun envelopeJson(): String =
+        fun envelopeJson(): String = guarded { 
             Envelope.build(
                 runtime = Envelope.RUNTIME_ANDROID,
                 models = modelStore.listModels().associate { it.modelId to it.totalParams },
                 hasNetwork = isNetworkAvailable(),
                 humanAvailable = true,
                 activeModelId = activeModelId
-            ).toJson()
+            ).toJson() }
 
         @android.webkit.JavascriptInterface
-        fun prefsJson(): String = prefs.toJson()
+        fun prefsJson(): String = guarded { prefs.toJson() }
 
         @android.webkit.JavascriptInterface
-        fun applyPrefs(json: String): Boolean {
+        fun applyPrefs(json: String): Boolean { requireUnlocked();
             return try {
                 prefs = Preferences.fromJson(json)   // pure
                 savePrefs()                           // thread-safe
@@ -910,16 +1061,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun speak(text: String) { ttsSpeak(text) }
+        fun speak(text: String) { requireUnlocked(); ttsSpeak(text) }
 
         @android.webkit.JavascriptInterface
-        fun pickGguf() = ui {
+        fun pickGguf() = guarded { ui {
             if (importState != null) { toast("Import already in progress"); return@ui }
             pickGguf.launch(arrayOf("*/*"))
-        }
+        } }
 
         @android.webkit.JavascriptInterface
-        fun removeModel(id: String): Boolean {
+        fun removeModel(id: String): Boolean { requireUnlocked();
             if (LocalGguf.isBusy() || importState != null || hfDownloadState != null || bundledState != null) return false
             val ok = runCatching { modelStore.remove(id) }.getOrDefault(false)
             if (ok) {
@@ -933,17 +1084,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun activateModel(id: String): Boolean = setActiveModel(id)
+        fun activateModel(id: String): Boolean = guarded { setActiveModel(id) }
 
         @android.webkit.JavascriptInterface
-        fun assignModelRole(role: String, id: String): Boolean {
+        fun assignModelRole(role: String, id: String): Boolean { requireUnlocked();
             if (LocalGguf.isBusy() || importState != null) return false
             val root = File(filesDir, "models")
             return runCatching { ModelRoles.assign(root, role, id); true }.getOrDefault(false)
         }
 
         @android.webkit.JavascriptInterface
-        fun exportSourceCopy(name: String, body: String): Boolean {
+        fun exportSourceCopy(name: String, body: String): Boolean { requireUnlocked();
             if (body.length > 256 * 1024 || name.isBlank()) return false
             ui {
                 if (pendingSourceExport != null) { toast("Another export is pending"); return@ui }
@@ -958,7 +1109,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Bundled in-repo model metadata (for the UI card). */
         @android.webkit.JavascriptInterface
-        fun bundledModelJson(): String {
+        fun bundledModelJson(): String { requireUnlocked();
             val arr = JSONArray()
             BUNDLED_MODELS.forEach { b ->
                 val imported = modelStore.get(b.id) != null
@@ -973,7 +1124,7 @@ class MainActivity : AppCompatActivity() {
         /** Download the bundled model from GitHub LFS (no token needed) and
          *  import it. sha256-verified against the committed digest. */
         @android.webkit.JavascriptInterface
-        fun bundledModelDownload(id: String) {
+        fun bundledModelDownload(id: String) { requireUnlocked();
             val b = BUNDLED_MODELS.firstOrNull { it.id == id }
             if (b == null) { toast("Unknown bundled model: $id"); return }
             if (modelStore.get(b.id) != null) {
@@ -1068,15 +1219,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun bundledDownloadState(): String = JSONObject()
+        fun bundledDownloadState(): String = guarded { JSONObject()
             .put("state", bundledState ?: "idle")
             .put("pct", bundledPct)
             .put("bytes", bundledBytes)
-            .toString()
+            .toString() }
 
         /** Recommended GGUF catalog (curated for phones). */
         @android.webkit.JavascriptInterface
-        fun hfRecommendedJson(): String {
+        fun hfRecommendedJson(): String { requireUnlocked();
             val arr = JSONArray()
             RECOMMENDED_MODELS.forEach { r ->
                 arr.put(JSONObject()
@@ -1091,13 +1242,13 @@ class MainActivity : AppCompatActivity() {
         /** Download a recommended model from HuggingFace (authenticated
          *  when an huggingface provider with a token exists). */
         @android.webkit.JavascriptInterface
-        fun openModelPage(recId: String) {
+        fun openModelPage(recId: String) { requireUnlocked();
             val rec = RECOMMENDED_MODELS.firstOrNull { it.id == recId } ?: return
             ui { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://huggingface.co/" + rec.repo))) }.onFailure { toast("Browser unavailable") } }
         }
 
         @android.webkit.JavascriptInterface
-        fun hfDownload(recId: String) {
+        fun hfDownload(recId: String) { requireUnlocked();
             val rec = RECOMMENDED_MODELS.firstOrNull { it.id == recId }
             if (rec == null) { toast("Unknown recommended model: $recId"); return }
             ui { startHfDownload(rec) }
@@ -1105,7 +1256,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Polled by the UI: HF download progress. */
         @android.webkit.JavascriptInterface
-        fun hfDownloadState(): String {
+        fun hfDownloadState(): String { requireUnlocked();
             return JSONObject()
                 .put("state", hfDownloadState ?: "idle")
                 .put("pct", hfDownloadPct)
@@ -1116,7 +1267,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Polled by the UI: current session log + import/chat pending state. */
         @android.webkit.JavascriptInterface
-        fun chatState(): String {
+        fun chatState(): String { requireUnlocked();
             val sid=activeSession
             val session=sid?.let { chatSessions.get(it) }
             val page=sid?.let { chatSessions.page(it,limit=80) } ?: ChatSessions.Page(emptyList(),0,false)
@@ -1146,7 +1297,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun historyPage(before:Long):String {
+        fun historyPage(before:Long):String { requireUnlocked();
             val sid=activeSession ?: return pageJson(ChatSessions.Page(emptyList(),0,false),null).toString()
             return pageJson(chatSessions.page(sid,before,80),chatSessions.get(sid)).toString()
         }
@@ -1155,7 +1306,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Active work's file/folder manifest as JSON (for the + attach menu). */
         @android.webkit.JavascriptInterface
-        fun workFilesJson(): String {
+        fun workFilesJson(): String { requireUnlocked();
             val o = JSONObject()
             val w = worksStore.works().firstOrNull { it["id"] == activeWork }
             o.put("active_work", w?.get("id") ?: JSONObject.NULL)
@@ -1175,7 +1326,7 @@ class MainActivity : AppCompatActivity() {
 
         /** New chat session bound to a work (Work chat). */
         @android.webkit.JavascriptInterface
-        fun workChat(workId: String): String {
+        fun workChat(workId: String): String { requireUnlocked();
             val w = worksStore.works().firstOrNull { it["id"] == workId } ?: return ""
             activeWork = workId
             saveActiveWork(workId)
@@ -1186,7 +1337,7 @@ class MainActivity : AppCompatActivity() {
 
         // -- AI assistant panel (separate session + provider binding) ------------
         private val assistantSessions = ChatSessions(File(filesDir, "assistant"))
-        private val assistantProviders = ProviderStore(File(filesDir, "providers"))
+        private val assistantProviders = ProviderStore(File(filesDir, "providers"),AndroidCredentialVault)
         @Volatile private var assistantSession: String? = assistantSessions.list().firstOrNull()?.id
         @Volatile private var assistantPending = false
         @Volatile private var assistantError: String? = null
@@ -1199,7 +1350,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantState(): String {
+        fun assistantState(): String { requireUnlocked();
             val sid=assistantSession
             val session=sid?.let { assistantSessions.get(it) }
             val page=sid?.let { assistantSessions.page(it,limit=60) } ?: ChatSessions.Page(emptyList(),0,false)
@@ -1215,13 +1366,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantHistoryPage(before:Long):String {
+        fun assistantHistoryPage(before:Long):String { requireUnlocked();
             val sid=assistantSession ?: return pageJson(ChatSessions.Page(emptyList(),0,false),null).toString()
             return pageJson(assistantSessions.page(sid,before,60),assistantSessions.get(sid)).toString()
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantNew():Boolean {
+        fun assistantNew():Boolean { requireUnlocked();
             if(assistantPending)return false
             assistantSession=assistantSessions.create("AI assistant",null)
             assistantError=null
@@ -1230,7 +1381,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         @Synchronized
-        fun assistantChat(text: String): Boolean {
+        fun assistantChat(text: String): Boolean { requireUnlocked();
             val msg = text.trim()
             if (msg.isEmpty() || assistantPending) return false
             val sid = assistantEnsure()
@@ -1274,7 +1425,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantBindProvider(pid: String) {
+        fun assistantBindProvider(pid: String) { requireUnlocked();
             val sid = assistantEnsure()
             val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
             assistantSessions.bindProvider(sid, id)
@@ -1286,7 +1437,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun assistantClear() {
+        fun assistantClear() { requireUnlocked();
             if (assistantPending) { toast("Assistant is busy; stop local inference first"); return }
             assistantSession?.let { assistantSessions.delete(it) }
             assistantSession = null
@@ -1294,7 +1445,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun worksJson(): String {
+        fun worksJson(): String { requireUnlocked();
             val arr = JSONArray()
             for (w in worksStore.works()) {
                 val f = w["files"] as List<WorkFile>
@@ -1312,7 +1463,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun createWork(name: String): String {
+        fun createWork(name: String): String { requireUnlocked();
             val id: String = worksStore.createWork(name)
             activeWork = id
             saveActiveWork(id)
@@ -1320,7 +1471,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun setActiveWork(id: String) {
+        fun setActiveWork(id: String) { requireUnlocked();
             if (worksStore.works().any { (it["id"] as String) == id }) {
                 activeWork = id
                 saveActiveWork(id)
@@ -1328,7 +1479,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun removeWork(id: String): Boolean {
+        fun removeWork(id: String): Boolean { requireUnlocked();
             val ok: Boolean = worksStore.removeWork(id)
             if (ok && activeWork == id) {
                 activeWork = worksStore.works().firstOrNull()?.let { it["id"] as String }
@@ -1338,25 +1489,25 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun pickWorkFiles() = ui { pickWorkFiles.launch(arrayOf("*/*")) }
+        fun pickWorkFiles() = guarded { ui { pickWorkFiles.launch(arrayOf("*/*")) } }
 
         @android.webkit.JavascriptInterface
-        fun pickWorkFolder() = ui { pickWorkFolder.launch(null) }
+        fun pickWorkFolder() = guarded { ui { pickWorkFolder.launch(null) } }
 
         /** Offline inventory of a SAF folder reference; metadata only, never pretend it is OCR. */
         /** Capability report: imported GGUF is not equivalent to an executable local model. */
         @android.webkit.JavascriptInterface
-        fun pickOfflinePdfOcr() = ui { pickOfflinePdf.launch(arrayOf("application/pdf")) }
+        fun pickOfflinePdfOcr() = guarded { ui { pickOfflinePdf.launch(arrayOf("application/pdf")) } }
 
         @android.webkit.JavascriptInterface
-        fun offlineOcrResultJson(): String = JSONObject()
+        fun offlineOcrResultJson(): String = guarded { JSONObject()
             .put("busy", offlineOcrBusy)
             .put("text", offlineOcrResult)
             .put("page", 1)
-            .toString()
+            .toString() }
 
         @android.webkit.JavascriptInterface
-        fun offlineCapabilityJson(): String = JSONObject()
+        fun offlineCapabilityJson(): String = guarded { JSONObject()
             .put("gguf_import", modelStore.listModels().isNotEmpty())
             .put("active_model", activeModelId ?: JSONObject.NULL)
             .put("native_inference", LocalGguf.isAvailable())
@@ -1365,10 +1516,10 @@ class MainActivity : AppCompatActivity() {
             .put("pdf_ocr", "single_page_latin_ocr_available")
             .put("offline_document_search", false)
             .put("next_step", "Native library available does not certify model compatibility; run an offline chat test. PDF OCR remains limited.")
-            .toString()
+            .toString() }
 
         @android.webkit.JavascriptInterface
-        fun scanWorkFolder(fid: String): String {
+        fun scanWorkFolder(fid: String): String { requireUnlocked();
             val wf = workFolders().firstOrNull { it.folderId == fid }
                 ?: return JSONObject().put("error", "folder not found").toString()
             return try {
@@ -1387,7 +1538,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun removeWorkFolder(fid: String): Boolean {
+        fun removeWorkFolder(fid: String): Boolean { requireUnlocked();
             val wid = activeWork ?: return false
             // Release persisted SAF access while the folder reference still exists.
             // Removing the reference must never delete the actual device folder.
@@ -1398,7 +1549,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun removeWorkFile(fileId: String): Boolean {
+        fun removeWorkFile(fileId: String): Boolean { requireUnlocked();
             val wid = activeWork ?: return false
             return worksStore.removeFile(wid, fileId)
         }
@@ -1406,28 +1557,28 @@ class MainActivity : AppCompatActivity() {
         // -- chat (multi-session) --------------------------------------------------
 
         @android.webkit.JavascriptInterface
-        fun sendChat(text: String, useAgent: Boolean): Boolean = runChat(text, useAgent)
+        fun sendChat(text: String, useAgent: Boolean): Boolean = guarded { runChat(text, useAgent) }
 
         @android.webkit.JavascriptInterface
-        fun brainOnlineShared():Boolean=shareOnlineRecall()
+        fun brainOnlineShared():Boolean= guarded { shareOnlineRecall() }
 
         @android.webkit.JavascriptInterface
-        fun setBrainOnlineShared(enabled:Boolean) {
+        fun setBrainOnlineShared(enabled:Boolean) { requireUnlocked();
             getSharedPreferences("lola",Context.MODE_PRIVATE).edit().putBoolean("brain_online_cross",enabled).apply()
         }
 
         @android.webkit.JavascriptInterface
-        fun stopLocal(): Boolean = LocalGguf.stop()
+        fun stopLocal(): Boolean = guarded { LocalGguf.stop() }
 
         @android.webkit.JavascriptInterface
-        fun newChat(title: String): String {
+        fun newChat(title: String): String { requireUnlocked();
             val sid = chatSessions.create(title.ifBlank { "Chat " + (chatSessions.list().size + 1) }, activeWork)
             activeSession = sid
             return sid
         }
 
         @android.webkit.JavascriptInterface
-        fun openSession(id: String): Boolean {
+        fun openSession(id: String): Boolean { requireUnlocked();
             val session = chatSessions.get(id) ?: return false
             activeSession = id
             activeWork = session.workId
@@ -1436,13 +1587,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun renameSession(id: String, title: String): Boolean {
+        fun renameSession(id: String, title: String): Boolean { requireUnlocked();
             runCatching { chatSessions.rename(id, title) }
             return true
         }
 
         @android.webkit.JavascriptInterface
-        fun deleteSession(id: String): Boolean {
+        fun deleteSession(id: String): Boolean { requireUnlocked();
             if(chatPending&&pendingSession==id)return false
             val ok = chatSessions.delete(id)
             if (ok) {
@@ -1452,7 +1603,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun clearChat() {
+        fun clearChat() { requireUnlocked();
             val sid = activeSession
             if (sid != null) {
                 chatSessions.clear(sid)
@@ -1465,7 +1616,7 @@ class MainActivity : AppCompatActivity() {
         /** Bind the active session to a provider ("" or null = follow the
          *  globally active provider). Feature: per-chat model. */
         @android.webkit.JavascriptInterface
-        fun bindProviderForSession(providerId: String): Boolean {
+        fun bindProviderForSession(providerId: String): Boolean { requireUnlocked();
             val sid = activeSession ?: return false
             return runCatching {
                 chatSessions.bindProvider(sid, providerId.ifBlank { null })
@@ -1475,7 +1626,7 @@ class MainActivity : AppCompatActivity() {
         /** Feature: voice chat — on-device speech recognition; the transcript
          *  is sent as a normal (L0/L7) message. Requires RECORD_AUDIO. */
         @android.webkit.JavascriptInterface
-        fun startVoiceInput(): Boolean {
+        fun startVoiceInput(): Boolean { requireUnlocked();
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED) {
                 // SpeechRecognizer must be created/started on the main thread;
@@ -1489,7 +1640,7 @@ class MainActivity : AppCompatActivity() {
 
         /** Stop a listening voice session (user tapped the mic again). */
         @android.webkit.JavascriptInterface
-        fun stopVoiceInput() {
+        fun stopVoiceInput() { requireUnlocked();
             voiceListening = false
             runCatching { speechRecognizer?.stopListening() }
         }
@@ -1497,6 +1648,7 @@ class MainActivity : AppCompatActivity() {
         /** Pollable voice state (drives the mic button UI). */
         // -- mini chat over apps (SYSTEM_ALERT_WINDOW overlay service) ---------
         private fun startOverlay() {
+            if(AppSecurity.enabled(this@MainActivity)){toast("Disable app lock before using the external overlay");return}
             if (!ChatOverlayService.canDrawOver(this@MainActivity)) {
                 openOverlaySettings()
                 return
@@ -1514,19 +1666,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun overlayToggle(): String = when {
+        fun overlayToggle(): String = guarded { when {
+            AppSecurity.enabled(this@MainActivity) -> { toast("External overlay is disabled while app lock is enabled");"off" }
             ChatOverlayService.isRunning() -> { stopOverlay(); "off" }
             !ChatOverlayService.canDrawOver(this@MainActivity) -> {
                 openOverlaySettings(); "permission"
             }
             else -> { startOverlay(); "on" }
-        }
+        } }
 
         @android.webkit.JavascriptInterface
-        fun overlayState(): String = if (ChatOverlayService.isRunning()) "on" else "off"
+        fun overlayState(): String = guarded { if (ChatOverlayService.isRunning()) "on" else "off" }
 
         @android.webkit.JavascriptInterface
-        fun openOverlaySettings() {
+        fun openOverlaySettings() { requireUnlocked();
             ui {
                 runCatching {
                     startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -1536,7 +1689,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun voiceState(): String {
+        fun voiceState(): String { requireUnlocked();
             val sr = speechRecognizer
             return JSONObject().put("listening", voiceListening && sr != null)
                 .put("available", sr != null).toString()
@@ -1545,7 +1698,7 @@ class MainActivity : AppCompatActivity() {
         /** Feature: share chat — export the active session to the Android
          *  system share sheet (works with Telegram/WhatsApp/email, etc.). */
         @android.webkit.JavascriptInterface
-        fun shareChat(): Boolean {
+        fun shareChat(): Boolean { requireUnlocked();
             val sid = activeSession ?: return false
             val text = runCatching { chatSessions.exportText(sid) }.getOrNull() ?: return false
             val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1565,7 +1718,7 @@ class MainActivity : AppCompatActivity() {
         /** Feature: easy copy — put text on the Android clipboard (per-answer
          *  copy button in the chat). */
         @android.webkit.JavascriptInterface
-        fun copyText(text: String): Boolean {
+        fun copyText(text: String): Boolean { requireUnlocked();
             ui {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("lola", text))
@@ -1577,7 +1730,7 @@ class MainActivity : AppCompatActivity() {
         /** Feature: code/HTML preview — read a work file (capped at 256 KB)
          *  so the WebView can render it in the preview modal. */
         @android.webkit.JavascriptInterface
-        fun readFilePreview(workId: String, fileId: String): String {
+        fun readFilePreview(workId: String, fileId: String): String { requireUnlocked();
             val wf = worksStore.files(workId).firstOrNull { it.fileId == fileId }
                 ?: return JSONObject().put("error", "file not found in this work").toString()
             val f = File(wf.path)
@@ -1607,7 +1760,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun sessionsJson(): String {
+        fun sessionsJson(): String { requireUnlocked();
             val arr = JSONArray()
             chatSessions.list().forEach { s ->
                 arr.put(JSONObject().put("id", s.id).put("title", s.title)
@@ -1624,7 +1777,7 @@ class MainActivity : AppCompatActivity() {
         // -- providers ---------------------------------------------------------------
 
         @android.webkit.JavascriptInterface
-        fun providersJson(): String {
+        fun providersJson(): String { requireUnlocked();
             val arr = JSONArray()
             providerStore.list().forEach { arr.put(JSONObject(it.redacted() as Map<String, Any>)) }
             return JSONObject().put("providers", arr)
@@ -1632,36 +1785,36 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun localOnly(): Boolean = LocalGguf.offline(File(filesDir, "models"))
+        fun localOnly(): Boolean = guarded { LocalGguf.offline(File(filesDir, "models")) }
 
         @android.webkit.JavascriptInterface
-        fun performanceProfile(): String = LocalGguf.profile(File(filesDir, "models")).name
+        fun performanceProfile(): String = guarded { LocalGguf.profile(File(filesDir, "models")).name }
 
         @android.webkit.JavascriptInterface
-        fun setPerformanceProfile(name: String): Boolean = LocalGguf.setProfile(File(filesDir, "models"), name)
+        fun setPerformanceProfile(name: String): Boolean = guarded { LocalGguf.setProfile(File(filesDir, "models"), name) }
 
         @android.webkit.JavascriptInterface
-        fun localThreads(): Int = LocalGguf.threads(File(filesDir, "models"))
+        fun localThreads(): Int = guarded { LocalGguf.threads(File(filesDir, "models")) }
 
         @android.webkit.JavascriptInterface
-        fun setLocalThreads(count: Int): Boolean = LocalGguf.setThreads(File(filesDir, "models"), count)
+        fun setLocalThreads(count: Int): Boolean = guarded { LocalGguf.setThreads(File(filesDir, "models"), count) }
 
         @android.webkit.JavascriptInterface
-        fun skillNote(role: String): String = runCatching { SkillMemory.note(File(filesDir, "models"), role) }.getOrDefault("")
+        fun skillNote(role: String): String = guarded { runCatching { SkillMemory.note(File(filesDir, "models"), role) }.getOrDefault("") }
 
         @android.webkit.JavascriptInterface
-        fun saveSkillNote(role: String, note: String): Boolean =
-            runCatching { SkillMemory.save(File(filesDir, "models"), role, note); true }.getOrDefault(false)
+        fun saveSkillNote(role: String, note: String): Boolean = guarded { 
+            runCatching { SkillMemory.save(File(filesDir, "models"), role, note); true }.getOrDefault(false) }
 
         @android.webkit.JavascriptInterface
-        fun setLocalOnly(enabled: Boolean): Boolean {
+        fun setLocalOnly(enabled: Boolean): Boolean { requireUnlocked();
             if (chatPending) return false
             LocalGguf.setOffline(File(filesDir, "models"), enabled)
             return true
         }
 
         @android.webkit.JavascriptInterface
-        fun testProvider(id: String) {
+        fun testProvider(id: String) { requireUnlocked();
             val p = providerStore.get(id) ?: return
             Thread {
                 val detail = try { chatClient.diagnose(p) } catch (e: Exception) { e.message ?: "Connection failed" }
@@ -1670,7 +1823,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun saveProvider(json: String): Boolean {
+        fun saveProvider(json: String): Boolean { requireUnlocked();
             return try {
                 val j = JSONObject(json)
                 val existing = j.optString("id", "").let { if (it.isBlank()) null else providerStore.get(it) }
@@ -1694,10 +1847,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun removeProvider(id: String): Boolean = providerStore.remove(id)
+        fun removeProvider(id: String): Boolean = guarded { providerStore.remove(id) }
 
         @android.webkit.JavascriptInterface
-        fun providerEnabled(id: String): Boolean {
+        fun providerEnabled(id: String): Boolean { requireUnlocked();
             val p = providerStore.get(id) ?: return false
             providerStore.save(p.copy(enabled = true))
             disableOtherProviders(id)
@@ -1713,7 +1866,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        const val UI_HTML = "file:///android_asset/index.html"
+        const val UI_HTML = "https://appassets.androidplatform.net/assets/index.html"
         /** Live main activity (for session handoff to the overlay service). */
         private var live: MainActivity? = null
         fun state(): String? = live?.activeSession

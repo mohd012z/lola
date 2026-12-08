@@ -60,7 +60,12 @@ data class Provider(
     )
 }
 
-class ProviderStore(private val dir: File) {
+interface CredentialCodec {
+    fun seal(id:String,plain:String):String
+    fun open(id:String,sealed:String):String
+}
+
+class ProviderStore(private val dir: File,private val codec:CredentialCodec?=null) {
     class ProviderError(msg: String) : Exception(msg)
 
     private fun file(id: String) = File(dir, "$id.json")
@@ -77,22 +82,20 @@ class ProviderStore(private val dir: File) {
         require(p.baseUrl.isNotBlank()) { "base_url required" }
         require(p.model.isNotBlank()) { "model required" }
         val norm = p.copy(baseUrl = p.baseUrl.trimEnd('/').ifBlank { p.baseUrl })
-        val f = file(p.id)
-        f.writeText(
-            """
-            {
-              "id": "${J.esc(norm.id)}",
-              "name": "${J.esc(norm.name)}",
-              "base_url": "${J.esc(norm.baseUrl)}",
-              "api_key": "${J.esc(norm.apiKey)}",
-              "model": "${J.esc(norm.model)}",
-              "enabled": ${norm.enabled},
-              "format": "${J.esc(if (norm.format.isBlank()) "openai" else norm.format)}"
-            }
-            """.trimIndent()
-        )
-        runCatching { f.setReadable(false, false); f.setWritable(false, false) }
-        f.setReadable(true, false); f.setWritable(true, false)
+        val f=file(p.id)
+        val json=org.json.JSONObject().put("id",norm.id).put("name",norm.name).put("base_url",norm.baseUrl)
+            .put("model",norm.model).put("enabled",norm.enabled).put("format",norm.format.ifBlank{"openai"})
+        if(codec!=null){
+            json.put("api_key","")
+            if(norm.apiKey.isNotBlank())json.put("api_key_encrypted",codec.seal(norm.id,norm.apiKey))
+        }else json.put("api_key",norm.apiKey)
+        val temp=File.createTempFile("provider-",".tmp",dir)
+        try {
+            temp.setReadable(false,false);temp.setWritable(false,false)
+            temp.setReadable(true,true);temp.setWritable(true,true)
+            java.io.FileOutputStream(temp).use{it.write(json.toString().toByteArray(Charsets.UTF_8));it.fd.sync()}
+            check(temp.renameTo(f)){"Provider credential save failed"}
+        }finally{temp.delete()}
         return p
     }
 
@@ -105,14 +108,16 @@ class ProviderStore(private val dir: File) {
         val files = dir.listFiles { f -> f.name.endsWith(".json") } ?: return emptyList()
         return files.mapNotNull { f ->
             runCatching {
-                val j = f.readText()
-                fun g(key: String, default: String = ""): String =
-                    Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(j)
-                        ?.groupValues?.get(1)?.let { unescJson(it) } ?: default
-                fun b(key: String): Boolean =
-                    Regex("\"$key\"\\s*:\\s*(true|false)").find(j)?.groupValues?.get(1) == "true"
-                Provider(g("id", f.name.removeSuffix(".json")), g("name", g("id")),
-                    g("base_url"), g("api_key"), g("model"), b("enabled"), g("format", "openai").ifBlank { "openai" })
+                val j=org.json.JSONObject(f.readText(Charsets.UTF_8))
+                val id=j.optString("id",f.name.removeSuffix(".json"))
+                validateId(id)
+                require(f.name==id+".json"){"Provider identity mismatch"}
+                val encrypted=j.optString("api_key_encrypted","")
+                val plain=j.optString("api_key","")
+                val key=if(encrypted.isNotBlank())(codec?:error("Encrypted credentials require device vault")).open(id,encrypted) else plain
+                val p=Provider(id,j.optString("name",id),j.optString("base_url"),key,j.optString("model"),j.optBoolean("enabled"),j.optString("format","openai").ifBlank{"openai"})
+                if(codec!=null&&encrypted.isBlank()&&plain.isNotBlank())save(p)
+                p
             }.getOrNull()
         }.sortedBy { it.id }
     }
@@ -198,6 +203,9 @@ open class ChatClient {
         val base = p.baseUrl.trimEnd('/')
         val path = endpointPath(p)
         val url = URL(if (base.endsWith("/v1") && path.startsWith("/v1/")) base + path.removePrefix("/v1") else base + path)
+        require(url.protocol=="https"||url.protocol=="http"){"Only HTTP(S) endpoints supported"}
+        require(url.userInfo==null){"Credentials in URL are not supported"}
+        require(url.protocol=="https"||p.apiKey.isBlank()){"Use HTTPS for credentials"}
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             instanceFollowRedirects = false
