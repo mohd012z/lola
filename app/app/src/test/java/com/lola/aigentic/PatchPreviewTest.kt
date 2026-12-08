@@ -28,6 +28,20 @@ class PatchPreviewTest {
     @Test(expected=IllegalArgumentException::class) fun partialLineRejected() {
         PatchPreview.render(PatchPreview.Snapshot("A.kt","val x = 1\n","hash"),PatchPreview.Proposal("A.kt","1","2"))
     }
+    @Test fun strictPatchFields() {
+        assertEquals(PatchPreview.Proposal("A.kt","x",""),PatchPreview.parse("""{"after":"","path":"A.kt","before":"x"}"""))
+        val invalid = listOf(
+            """{"path":"A.kt","before":"x","after":"y","extra":"z"}""",
+            """{"path":"A.kt","after":"y"}""",
+            """{"path":"A.kt","before":123,"after":"y"}""",
+            """{"path":"A.kt","before":"x","after":true}""",
+            """{"path":null,"before":"x","after":"y"}"""
+        )
+        invalid.forEach { raw ->
+            assertTrue("Must reject non-contract patch JSON: " + raw,
+                runCatching { PatchPreview.parse(raw) }.exceptionOrNull() is IllegalArgumentException)
+        }
+    }
     @Test fun explicitRequestRequired() {
         assertTrue(PatchPreview.requested("preview patch Demo.kt"))
         assertFalse(PatchPreview.requested("what is a patch?"))
