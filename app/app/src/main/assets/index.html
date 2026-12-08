@@ -205,6 +205,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div id="segment">
     <button id="segChat" class="on" onclick="seg('chat')">Chat</button>
     <button id="segWork" onclick="seg('work')">Work</button>
+    <button id="segDaily" onclick="seg('daily')">Daily</button>
   </div>
   <div id="topRight">
     <span id="netDot" title="network"><i></i><span id="netTxt">…</span></span>
@@ -237,7 +238,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <span class="ctx" id="ctxModel" onclick="openSheet('sheet-plugins')">🧠 model</span>
       <span class="ctx" id="ctxWork" onclick="openWorkManager()">🗂 no work</span>
       <span class="ctx" onclick="shareChat()">⇪ Share</span>
-      <span class="ctx" onclick="seg('chat');$('chatInput').value='/daily';send()">☀ Daily</span>
+      <span class="ctx" onclick="seg('daily');$('chatInput').value='/daily';send()">☀ Daily</span>
       <span class="ctx" onclick="openDrawer()">🕗 History</span>
     </div>
     <div id="composer">
@@ -397,6 +398,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div id="assHead">
     <b>🧩 AI assistant</b>
     <select id="assProv" onchange="assBind(this.value)" title="model for this assistant"></select>
+    <button id="assStop" onclick="Lola.stopAssistant()" title="Stop assistant inference" style="display:none">■</button>
     <button onclick="assClear()" title="clear this assistant chat">↺</button>
     <button onclick="toggleAssistant(false)" title="close">✕</button>
   </div>
@@ -422,7 +424,7 @@ body.in-work #workManagerOpen{display:inline-flex}
 <div id="miniBubble" title="Mini chat">💬</div>
 <div id="miniPanel">
   <div id="miniResize" title="Drag to resize">◢</div>
-  <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button onclick="toggleAssistant(true)" title="AI Assistant">🤖 AI</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
+  <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button id="miniStop" title="Stop Bubble" onclick="Lola.stopBubble()" style="display:none">■</button><button onclick="toggleAssistant(true)" title="AI Assistant">🤖 AI</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
   <div id="miniMsgs"></div>
   <div id="miniFoot">
     <input id="miniInput" placeholder="Quick message…">
@@ -467,11 +469,12 @@ function sendSourceExcerpt(){
 /* ---------- segment (Chat | Work) ---------- */
 function seg(v){
   const inWork = v === 'work';
-  $('segChat').classList.toggle('on', !inWork);
+  $('segChat').classList.toggle('on',v==='chat');
+  $('segDaily').classList.toggle('on',v==='daily');
   $('segWork').classList.toggle('on', inWork);
   const sid=Lola.enterMode(v);agentMode=inWork;syncAgent();
   $('ctxWork').style.display=inWork?'':'none';
-  $('chatInput').placeholder=inWork?'Ask Work Agent about your files…':'Message LOLA';
+  $('chatInput').placeholder=inWork?'Ask Work Agent about your files…':v==='daily'?'Plan, remind or ask Daily Assistant…':'Message LOLA';
   $('chatCol').style.display = 'flex';
   $('chatCol').classList.toggle('work-chat', inWork);
   // Work mode keeps full-height chat. Open manager only when requested.
@@ -627,6 +630,7 @@ function tickImport(){
   let t='';
   if(j.chat_pending)t+='⏳ '+(j.local_busy?j.local_status:'Chat processing')+' · '+j.chat_elapsed+'s ';
   if(j.local_busy&&!j.chat_pending)t+=j.local_status;
+  if((j.active_jobs||0)>(j.chat_pending?1:0))t+=' · '+(j.active_jobs-(j.chat_pending?1:0))+' other job(s)';
   $('stopLocalBtn').style.display=j.local_busy?'inline-block':'none';
   $('sendBtn').disabled=!!j.chat_pending;
   $('typing').textContent=j.chat_pending?(j.pending_session!==j.active_session?'Another conversation: ':'')+(j.local_busy?j.local_status:(j.chat_phase||'Processing request')):'LOLA is thinking…';
@@ -745,15 +749,14 @@ function renderMsgs(j){
   const historyKey=JSON.stringify([j.active_session,history]);
   const key=JSON.stringify([historyKey,preview]);
   if(key===lastRenderKey)return;lastRenderKey=key;
-  const root=$('msgs'),w=$('msgsWrap'),mm=$('miniMsgs');
+  const root=$('msgs'),w=$('msgsWrap');
   const stick=lastSessionId!==j.active_session||w.scrollHeight-w.scrollTop-w.clientHeight<100;
   const oldScroll=w.scrollTop;
   if(historyKey!==lastHistoryKey){
     root.replaceChildren(...history.map(m=>messageNode(m)));
-    mm.replaceChildren(...history.slice(-12).map(m=>messageNode(m)));
     lastHistoryKey=historyKey;lastSessionId=j.active_session;
   }
-  for(const host of [root,mm]){
+  for(const host of [root]){
     const prior=host.querySelector('.m.streaming');
     if(preview){
       const node=messageNode({role:'assistant',content:preview},true);
@@ -762,9 +765,10 @@ function renderMsgs(j){
   }
   $('empty').classList.toggle('on',history.length===0&&!preview);
   w.scrollTop=stick?w.scrollHeight:oldScroll;
-  if($('miniPanel').classList.contains('on'))mm.scrollTop=mm.scrollHeight;
+
 }
 function attachWork(){
+  if(!document.body.classList.contains('in-work')){openWorkManager();return}
   let j;try{j=JSON.parse(Lola.workFilesJson())}catch(e){alert('attach: '+e.message);return}
   // Direct phone import is available even when no Work has been created.
   // The native picker copies the chosen files into the active Work.
@@ -793,6 +797,7 @@ function attachWork(){
   openSheet('sheet-attach');
 }
 function attachFile(f){
+  if(!document.body.classList.contains('in-work')){openWorkManager();return}
   let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
   let r;try{r=JSON.parse(Lola.readFilePreview(j.active_work,f.file_id))}catch(e){alert('read: '+e.message);return}
   if(r.error){alert(r.error);return}
@@ -808,6 +813,7 @@ function attachFile(f){
   $('statusLine').textContent='File attached to the composer — press Send when ready';
 }
 function attachFolder(f){
+  if(!document.body.classList.contains('in-work')){openWorkManager();return}
   const msg='Folder reference \"'+f.name+'\" is available in the active work (read on demand). Use agent mode (⚡) to list its contents and read specific files.\n\nAsk me about this folder: ';
   const inp=$('chatInput');
   inp.value=(inp.value.trim()?inp.value.trim()+'\n\n':'')+msg;
@@ -1042,7 +1048,7 @@ function toggleMini(open){
   const p=$('miniPanel');
   if(open===undefined)open=!p.classList.contains('on');
   p.classList.toggle('on',open);
-  if(open){restoreMiniRect();tickImport();}
+  if(open){restoreMiniRect();pollBubble();}
 }
 // pointerup handles bubble tap.
 (()=>{
@@ -1072,7 +1078,8 @@ function toggleMini(open){
 document.addEventListener('visibilitychange',()=>{if(document.hidden)toggleMini(false)});
 window.addEventListener('pagehide',()=>toggleMini(false));
 /* Mini chat shares the primary Chat session and provider; it does not invent a second inference path. */
-function miniAgentToggle(){agentMode=!agentMode;const b=$('miniTools').querySelector('button');b.style.color=agentMode?'var(--accent)':'';b.setAttribute('aria-pressed',String(agentMode))}
+let miniAgent=false;
+function miniAgentToggle(){miniAgent=!miniAgent;const b=$('miniTools').querySelector('button');b.style.color=miniAgent?'var(--accent)':'';b.setAttribute('aria-pressed',String(miniAgent))}
 function miniOpenFull(){toggleMini(false);seg('chat')}
 function applyMiniRect(raw){
   const p=$('miniPanel'),w=innerWidth,h=innerHeight;
@@ -1093,9 +1100,21 @@ function restoreMiniRect(){const p=$('miniPanel');if(!p.classList.contains('on')
     el.addEventListener('pointermove',move);el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end)}
   head.addEventListener('pointerdown',e=>start(e,false));grip.addEventListener('pointerdown',e=>start(e,true));window.addEventListener('resize',restoreMiniRect);
 })();
+let bubbleKey='';
+function pollBubble(){
+  if(!$('miniPanel').classList.contains('on'))return;
+  let st;try{st=JSON.parse(Lola.bubbleState())}catch(_){return}
+  $('miniInput').disabled=!!st.chat_pending;
+  $('miniInput').placeholder=st.chat_pending?(st.local_busy?st.local_status:st.chat_phase):'Quick message…';
+  $('miniStop').style.display=st.local_busy?'inline-block':'none';
+  const messages=(st.messages||[]).slice(-12);
+  if(st.local_preview)messages.push({role:'assistant',content:st.local_preview});
+  const key=JSON.stringify(messages);if(key===bubbleKey)return;bubbleKey=key;
+  const root=$('miniMsgs');root.replaceChildren(...messages.map(m=>messageNode(m)));root.scrollTop=root.scrollHeight;
+}
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
-  try{if(!Lola.sendChat(t,agentMode))return;$('miniInput').value='';tickImport()}
+  try{if(!Lola.sendBubble(t,miniAgent))return;$('miniInput').value='';pollBubble()}
   catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
 }
 $('miniInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();miniSend()}});
@@ -1130,6 +1149,7 @@ function pollAssistant(){
   if(st.local_preview)msgs.push({role:'assistant',content:st.local_preview});
   $('assInput').disabled=!!st.pending;
   $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Assistant is thinking…'):'Ask the assistant…';
+  $('assStop').style.display=st.local_busy?'inline-block':'none';
   const key=JSON.stringify(msgs);if(key===assLast)return;
   assLast=key;
   const root=$('assMsgs');root.innerHTML='';
@@ -1142,13 +1162,14 @@ function pollAssistant(){
   });
   root.scrollTop=root.scrollHeight;
   $('assInput').disabled=!!st.pending;
-  $('assInput').placeholder=st.pending?'Assistant is thinking…':'Ask the assistant…';
+
 }
 $('assInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();assSend()}});
 /* ---------- main poll ---------- */
 function tick(){
   const j=tickImport();
   if(j)renderMsgs(j);
+  pollBubble();
   refreshEnvelope();
   if($('sheet-models').classList.contains('on'))refreshModels();
   if($('sheet-plugins').classList.contains('on'))refreshProviders();
@@ -1171,7 +1192,7 @@ function tick(){
 setInterval(tick,1500);
 setInterval(()=>{if($('typing').classList.contains('on')){const j=tickImport();if(j)renderMsgs(j)}},350);
 setInterval(overlayStateNow,4000);
-loadPrefs();refreshEnvelope();refreshSessions();
+loadPrefs();seg('chat');refreshEnvelope();refreshSessions();
 </script>
 </body>
 </html>
