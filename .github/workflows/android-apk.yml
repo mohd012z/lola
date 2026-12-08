@@ -49,6 +49,31 @@ jobs:
           test -f "third_party/llama.cpp/CMakeLists.txt"
           echo "Pinned llama.cpp source was compiled through the Android native build."
           echo "::warning::Install, launch, real GGUF load/inference, lifecycle, and physical resource behavior require emulator/device evidence."
+      - id: apk_upload
+        continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-apk-build-verified
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - id: test_upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-androidtest-apk-build-verified
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+      - name: Require usable KVM for device QA
+        run: |
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::Runner has no KVM device. APK build is verified and uploaded separately; emulator QA is NOT passed."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Reclaim generated build intermediates before emulator
         run: |
           # Preserve the compiled app and androidTest APKs; remove only disposable build intermediates.
@@ -80,6 +105,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             set -eu
@@ -110,6 +136,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             # NOTE: the emulator-runner executes each line in its OWN `sh -c`, so
@@ -147,17 +174,3 @@ jobs:
             # purpose.)
             grep -q "OK (" /tmp/instr-adversarial.txt
             grep -q "OK (" /tmp/instr-credential.txt
-      - id: apk_upload
-        continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - id: test_upload
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-debug-androidtest-apk
-          path: android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
