@@ -13,10 +13,17 @@ data class GgufRuntimeConfig(
     }
 }
 
+data class LocalGenerationPreview(val stage: Int = 0, val tokens: Int = 0, val text: String = "")
+
 interface GgufNativeBridge {
     fun loadModel(path: String, config: GgufRuntimeConfig = GgufRuntimeConfig()): Boolean
     fun generate(prompt: String, maxNewTokens: Int = 128): String
     fun unload()
+    fun beginGeneration(timeoutMs: Int) = Unit
+    fun cancelGeneration() = Unit
+    fun endGeneration() = Unit
+    fun preview(): LocalGenerationPreview = LocalGenerationPreview()
+    fun lastError(): String = "Native model load failed"
 }
 
 class UnavailableGgufNativeBridge : GgufNativeBridge {

@@ -16,7 +16,7 @@ USER-FACING agent in the existing chat screen:
     guard (local_answer bridges the suspend GGUF engine with runBlocking, so
     the agent must NOT run on the main thread) — + main-thread event hop +
     ChatBridgeState.Ready(agent=AgentInfo) with the tool trace.
-  - chat/LolaLiveChatScreen: Agent toggle (supersedes routing chips), live
+  - chat/LolaLiveChatScreen: Agent selector (legacy chip or compact mode menu), live
     progress line under the spinner, AGENT provenance card (via/status/rounds
     + tools the model called), Run/Send button.
 
@@ -101,9 +101,17 @@ def run_android_agent_ui_smoke(root: Path | None = None) -> dict:
                    and "agent = AgentInfo(res.via, res.status, res.rounds, trace)" in bridge))
 
     # 6. screen — the user-facing agent
-    checks.append(("screen_agent_toggle",
-                   "var agentMode by remember { mutableStateOf(false) }" in screen
-                   and "FilterChip(" in screen and '"Agent"' in screen))
+    # Both the original chip and the compact menu must expose real agent selection.
+    legacy_agent = ("var agentMode by remember { mutableStateOf(false) }" in screen
+                    and "FilterChip(" in screen and '"Agent"' in screen
+                    and "agentMode = !agentMode" in screen)
+    compact_agent = ("var agentMode by rememberSaveable { mutableStateOf(false) }" in screen
+                     and "DropdownMenu(expanded = modeMenu" in screen
+                     and "onClick = { modeMenu = true }" in screen
+                     and 'DropdownMenuItem(text = { Text("Agent · cloud capable") }' in screen
+                     and "agentMode = true; mseepeeMode = false; modeMenu = false" in screen
+                     and "mode = item; agentMode = false; mseepeeMode = false; modeMenu = false" in screen)
+    checks.append(("screen_agent_toggle", legacy_agent or compact_agent))
     checks.append(("screen_live_progress",
                    "bridge.onAgentEvent = { event ->" in screen
                    and "agentProgress" in screen

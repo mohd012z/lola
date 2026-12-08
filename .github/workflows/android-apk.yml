@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: android
@@ -27,8 +27,19 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
+      - name: Verify Robolectric Maven endpoint
+        run: curl --fail --silent --show-error --retry 3 --max-time 30 -o /dev/null https://repo.maven.apache.org/maven2/org/robolectric/robolectric/4.14.1/robolectric-4.14.1.pom
       - name: Run Android unit tests
         run: gradle :app:testDebugUnitTest --stacktrace
+      - name: Upload unit test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-diagnostics
+          path: |
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
       - name: Build debug androidTest APK (P19H instrumentation)
@@ -38,17 +49,42 @@ jobs:
           find app/build/outputs/apk -name "*androidTest*.apk" -print
           ls -la app/build/outputs/apk/androidTest/debug/
       - name: Verify APK package structure
-        run: |
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          test -f "$APK"
-          unzip -l "$APK" | tee /tmp/lola-apk-contents.txt
-          grep -q "lib/arm64-v8a/liblola_llama.so" /tmp/lola-apk-contents.txt
-          grep -q "AndroidManifest.xml" /tmp/lola-apk-contents.txt
+        run: python3 ../scripts/verify_native_apk.py app/build/outputs/apk/debug/app-debug.apk
       - name: Report real-runtime proof boundary
         run: |
           test -f "third_party/llama.cpp/CMakeLists.txt"
-          echo "Pinned llama.cpp source was compiled through the Android native build."
+          echo "APK native libraries passed size and JNI linked-runtime symbol checks; actual inference requires device testing."
           echo "::warning::Install, launch, real GGUF load/inference, lifecycle, and physical resource behavior require emulator/device evidence."
+      - id: apk_upload
+        continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-apk-build-verified
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - id: test_upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: lola-debug-androidtest-apk-build-verified
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+      - name: Download small real GGUF for offline proof
+        run: |
+          curl --fail --location --retry 3 --output /tmp/model.gguf https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q2_K.gguf
+          test "$(stat -c%s /tmp/model.gguf)" -gt 80000000
+          test "$(stat -c%s /tmp/model.gguf)" -lt 100000000
+      - name: Require usable KVM for device QA
+        run: |
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::Runner has no KVM device. APK build is verified and uploaded separately; emulator QA is NOT passed."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Reclaim generated build intermediates before emulator
         run: |
           # Preserve the compiled app and androidTest APKs; remove only disposable build intermediates.
@@ -80,6 +116,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             set -eu
@@ -110,6 +147,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             # NOTE: the emulator-runner executes each line in its OWN `sh -c`, so
@@ -147,17 +185,9 @@ jobs:
             # purpose.)
             grep -q "OK (" /tmp/instr-adversarial.txt
             grep -q "OK (" /tmp/instr-credential.txt
-      - id: apk_upload
-        continue-on-error: true # Free-tier artifact quota; build proof remains visible in logs
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - id: test_upload
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: lola-debug-androidtest-apk
-          path: android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
+            adb push /tmp/model.gguf /data/local/tmp/lola-model.gguf
+            adb shell svc wifi disable
+            adb shell svc data disable || true
+            adb shell am instrument -w -r -e lolaModelPath /data/local/tmp/lola-model.gguf -e class com.msa.lola.engine.RealGgufInferenceInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner > /tmp/real-gguf.txt 2>&1
+            cat /tmp/real-gguf.txt
+            grep -Eq 'OK \(1 test\)' /tmp/real-gguf.txt

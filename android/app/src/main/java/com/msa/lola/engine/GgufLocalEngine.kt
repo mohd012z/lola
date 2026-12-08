@@ -1,6 +1,10 @@
 package com.msa.lola.engine
 
 import com.msa.lola.resource.ResourceDecision
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class GgufLocalEngine(
     private val native: GgufNativeBridge = JniGgufNativeBridge()
@@ -8,6 +12,9 @@ class GgufLocalEngine(
     override val id = "local-gguf"
     override val isLocal = true
 
+    // JNI has a single process-wide model; share admission across Activity recreation.
+    private companion object { val generationGate = Mutex() }
+    fun preview(): LocalGenerationPreview = native.preview()
     private var modelPath: String? = null
     private var ready = false
     private var runtimeConfig = GgufRuntimeConfig()
@@ -15,17 +22,23 @@ class GgufLocalEngine(
     override suspend fun loadModel(path: String): ProviderHealth =
         loadModel(path, runtimeConfig)
 
-    suspend fun loadModel(path: String, config: GgufRuntimeConfig): ProviderHealth {
+    suspend fun loadModel(path: String, config: GgufRuntimeConfig): ProviderHealth = generationGate.withLock {
         if (!path.endsWith(".gguf", ignoreCase = true)) {
-            return ProviderHealth(false, "Model must be a .gguf file")
+            return@withLock ProviderHealth(false, "Model must be a .gguf file")
         }
         native.unload()
         ready = native.loadModel(path, config)
+        // Retry with smaller context only for context allocation failures.
+        val effective = if (!ready && config.contextTokens > 512 && native.lastError().startsWith("Context allocation failed")) {
+            val compact = config.copy(contextTokens = 512, maxNewTokens = minOf(config.maxNewTokens, 128))
+            ready = native.loadModel(path, compact)
+            compact
+        } else config
         modelPath = if (ready) path else null
-        if (ready) runtimeConfig = config
-        return ProviderHealth(
+        if (ready) runtimeConfig = effective
+        ProviderHealth(
             ready,
-            if (ready) "GGUF model loaded" else "Native GGUF runtime unavailable or model load failed"
+            if (ready) "GGUF model loaded" else native.lastError()
         )
     }
 
@@ -44,7 +57,7 @@ class GgufLocalEngine(
         return health()
     }
 
-    override suspend fun unload() {
+    override suspend fun unload() = generationGate.withLock {
         native.unload()
         modelPath = null
         ready = false
@@ -62,10 +75,31 @@ class GgufLocalEngine(
         val prompt = request.system?.takeIf { it.isNotBlank() }
             ?.let { "$it\n\n${request.prompt}" }
             ?: request.prompt
-        // A blocking native call cannot be interrupted mid-token (P19I territory); the
-        // guarantee is that a cancelled generation is reported CANCELLED, not DONE.
-        val text = native.generate(prompt, runtimeConfig.maxNewTokens)
-        if (cancellation.cancelled) throw com.msa.lola.engine.Cancelled("generation cancelled after local inference")
-        return GenerateResult(text = text, provider = id, local = true)
+        return generationGate.withLock {
+            withContext(Dispatchers.Default) {
+                if (cancellation.cancelled) throw Cancelled("generation cancelled")
+                check(ready && modelPath != null) { "GGUF model is not ready" }
+                val budget = runtimeConfig.maxNewTokens
+                native.beginGeneration(120_000)
+                // Keep late callbacks from cancelling a later request.
+                val lifecycleLock = Any()
+                var active = true
+                if (cancellation !== Cancellation.NONE) cancellation.onDone {
+                    synchronized(lifecycleLock) { if (active) native.cancelGeneration() }
+                }
+                try {
+                    if (cancellation.cancelled) throw Cancelled("generation cancelled")
+                    val text = native.generate(prompt, budget)
+                    if (cancellation.cancelled) throw Cancelled("generation cancelled after local inference")
+                    check(text.isNotBlank()) { "Model generated no text" }
+                    GenerateResult(text = text, provider = id, local = true)
+                } catch (e: Exception) {
+                    if (cancellation.cancelled) throw Cancelled("generation cancelled")
+                    throw e
+                } finally {
+                    synchronized(lifecycleLock) { active = false; native.endGeneration() }
+                }
+            }
+        }
     }
 }

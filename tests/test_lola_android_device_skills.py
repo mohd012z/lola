@@ -239,3 +239,14 @@ def test_activity_without_store_injection_fails(tmp_path):
     assert r["passed"] is False
     by = {c["check"]: c["ok"] for c in r["checks"]}
     assert by["activity_builds_store_from_filesdir"] is False
+
+
+def test_activity_with_knowledge_preserves_skill_injection(tmp_path):
+    root = _synthetic_root(tmp_path)
+    p = root / "android/app/src/main/java/com/msa/lola/MainActivity.kt"
+    expanded = ACTIVITY_KT.replace("skills = skillStore)", "skills = skillStore, knowledge = knowledgeCascade)")
+    p.write_text(expanded, encoding="utf-8")
+    assert run_android_device_skills_smoke(root)["passed"]
+    p.write_text(expanded.replace("skills = skillStore, ", ""), encoding="utf-8")
+    checks = {c["check"]: c["ok"] for c in run_android_device_skills_smoke(root)["checks"]}
+    assert not checks["activity_builds_store_from_filesdir"]

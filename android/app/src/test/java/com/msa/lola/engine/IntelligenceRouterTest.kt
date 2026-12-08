@@ -76,6 +76,27 @@ class IntelligenceRouterTest {
         assertTrue(result.text.contains("External (cloud): different"))
     }
 
+    @Test fun hybridSensitivePromptNeverContactsCloud() = runTest {
+        var calls = 0
+        val cloud = object : AIProvider {
+            override val id = "cloud"
+            override val isLocal = false
+            override suspend fun health(): ProviderHealth {
+                calls++
+                return ProviderHealth(true, "ready")
+            }
+            override suspend fun generate(request: GenerateRequest, cancellation: Cancellation): GenerateResult {
+                calls++
+                return GenerateResult("remote", id, false)
+            }
+        }
+        val router = IntelligenceRouter(FakeLocal(true), listOf(cloud))
+        val result = router.generate(GenerateRequest("my api_key is sk-abcdef1234567890"), RoutingMode.HYBRID)
+        assertTrue(result.local)
+        assertEquals("SINGLE_SOURCE", result.evidenceState)
+        assertEquals(0, calls)
+    }
+
     @Test fun hybridWithoutHealthyExternalReturnsSingleSource() = runTest {
         val router = IntelligenceRouter(FakeLocal(true), listOf(FakeExternal("cloud", false, "unused")))
         val result = router.generate(GenerateRequest("hello"), RoutingMode.HYBRID)

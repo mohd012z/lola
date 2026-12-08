@@ -133,7 +133,8 @@ def run_android_device_skills_smoke(root: Path | None = None) -> dict:
                    and "BrainToolAgent(cloud, local, memory = agentMemory, skills = skills)" in controller))
     checks.append(("activity_builds_store_from_filesdir",
                    "SkillStore(File(filesDir, \"skills\"))" in activity
-                   and "LolaRuntimeController(localEngine, skills = skillStore)" in activity))
+                   and ("LolaRuntimeController(localEngine, skills = skillStore)" in activity
+                        or "LolaRuntimeController(localEngine, skills = skillStore," in activity)))
 
     # 6. JVM tests exist
     checks.append(("jvm_device_skill_tests",

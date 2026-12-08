@@ -30,6 +30,10 @@ jobs:
           sha256sum /tmp/model.gguf | tee /tmp/model.sha256
           test "$(stat -c%s /tmp/model.gguf)" -gt 80000000
           test "$(stat -c%s /tmp/model.gguf)" -lt 100000000
+      - name: Enable KVM
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
       - name: Real offline GGUF inference
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -37,6 +41,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
@@ -44,4 +49,6 @@ jobs:
             adb push /tmp/model.gguf /data/local/tmp/lola-model.gguf
             adb shell svc wifi disable
             adb shell svc data disable || true
-            adb shell am instrument -w -r -e lolaModelPath /data/local/tmp/lola-model.gguf -e class com.msa.lola.engine.RealGgufInferenceInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner
+            adb shell am instrument -w -r -e lolaModelPath /data/local/tmp/lola-model.gguf -e class com.msa.lola.engine.RealGgufInferenceInstrumentedTest com.msa.lola.test/androidx.test.runner.AndroidJUnitRunner > /tmp/real-gguf.txt 2>&1
+            cat /tmp/real-gguf.txt
+            grep -Eq 'OK \(1 test\)' /tmp/real-gguf.txt

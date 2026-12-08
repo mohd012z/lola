@@ -48,7 +48,11 @@ class IntelligenceRouter(
 
         if (localHealth.ready) {
             val first = local.generate(request, cancellation)
+            if (cancellation.cancelled) throw Cancelled("generation cancelled")
             if (mode != RoutingMode.HYBRID) return first
+            if (isSensitiveForHybrid(request)) return first.copy(
+                evidenceState = "SINGLE_SOURCE", needsRecheck = true,
+            )
             val adviser = candidates.firstOrNull { it.health().ready } ?: return first.copy(
                 evidenceState = "SINGLE_SOURCE",
                 provenance = listOf(first.provider),
@@ -56,13 +60,18 @@ class IntelligenceRouter(
             )
             val advisory = try {
                 adviser.generate(request, cancellation)
-            } catch (_: Throwable) {
+            } catch (e: Cancelled) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 return first.copy(
                     evidenceState = "SINGLE_SOURCE",
                     provenance = listOf(first.provider),
                     needsRecheck = true,
                 )
             }
+            if (cancellation.cancelled) throw Cancelled("generation cancelled")
             val synthesis = hybridSynthesizer.synthesize(first, advisory)
             return GenerateResult(
                 text = synthesis.text,
@@ -107,4 +116,8 @@ class IntelligenceRouter(
         }
         throw last ?: NoProviderAvailable("No AI provider could answer")
     }
+
+    private fun isSensitiveForHybrid(request: GenerateRequest): Boolean =
+        privacyClassifier.classify(request.prompt) is PrivacySensitivity.Sensitive
+
 }

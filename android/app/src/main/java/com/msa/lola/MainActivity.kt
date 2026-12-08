@@ -5,6 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
@@ -33,7 +40,9 @@ class MainActivity : ComponentActivity() {
         // On-device skill learning ("train deeper"): a competence compiled from
         // episodes in the app's private files dir, reusable with no inference.
         val skillStore = SkillStore(File(filesDir, "skills"))
-        val controller = LolaRuntimeController(localEngine, skills = skillStore)
+        val knowledgeDb = com.msa.lola.knowledge.EntityKnowledgeDatabase(this)
+        val controller = LolaRuntimeController(localEngine, skills = skillStore,
+            knowledge = com.msa.lola.knowledge.KnowledgeCascade(knowledgeDb))
         val modelLoader = AndroidModelLoader(this, localEngine, onModelSwitch = { controller.stopCurrent() })
         val bridge = LolaChatBridge(controller)
         // P42 (thread P19C): REAL cloud injection — the composition root is the
@@ -54,9 +63,17 @@ class MainActivity : ComponentActivity() {
             configRepo.changes.collect { injector.injectNow(controller) }
         }
         setContent {
-            MaterialTheme {
+            val colors = if (isSystemInDarkTheme()) darkColorScheme(
+                primary = Color(0xFF5EDCC5), onPrimary = Color(0xFF00382F),
+                background = Color(0xFF10151D), surface = Color(0xFF10151D),
+                onBackground = Color(0xFFE4EAF0), onSurface = Color(0xFFE4EAF0),
+                surfaceVariant = Color(0xFF202B35), onSurfaceVariant = Color(0xFFB7C5CE),
+            ) else lightColorScheme(primary = Color(0xFF006B5B), onPrimary = Color.White)
+            MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) {
-                    LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                        LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory, knowledgeDb)
+                    }
                 }
             }
         }

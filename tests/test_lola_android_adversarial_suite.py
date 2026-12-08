@@ -5,9 +5,8 @@ Python-side proof:
  2. the android-apk workflow is valid YAML with the expected job graph
     (build → connected-check + runtime-smoke) and the connected-check job
     instruments both adversarial suites;
- 3. the model-dependent GGUF instrumented test is @Ignore'd by default so the
-    suite runs green in CI without a model (and can be run explicitly with the
-    lolaModelPath argument).
+ 3. the model-dependent GGUF test skips only if no model path is supplied;
+    explicit CI runs must execute a real test.
 """
 import re
 import subprocess
@@ -78,9 +77,11 @@ def test_workflow_job_graph():
     assert "\\t" not in text
 
 
-def test_gguf_test_ignored_by_default():
+def test_gguf_test_skips_only_without_model():
     gguf = (ROOT / "android/app/src/androidTest/java/com/msa/lola/engine/RealGgufInferenceInstrumentedTest.kt").read_text()
-    assert "@Ignore" in gguf
+    assert "@Ignore(" not in gguf
+    assert "assumeTrue(" in gguf
+    assert "!modelPath.isNullOrBlank()" in gguf
     assert "lolaModelPath" in gguf
     assert "loadsRealModelAndGeneratesOfflineText" in gguf
 
