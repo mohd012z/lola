@@ -23,11 +23,15 @@ jbyteArray utf8_bytes(JNIEnv* env, const std::string& text) {
 }
 std::atomic<bool> g_cancel{false};
 std::atomic<int64_t> g_deadline{0};
+std::atomic<int64_t> g_phase_timeout_ms{120000};
 std::atomic<int> g_stage{0}, g_progress{0}, g_tokens{0};
 std::atomic<int> g_prompt_tokens{0}, g_reused{0}, g_prefilled{0};
 std::atomic<int64_t> g_gen_start{0};
 int64_t clock_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 bool aborted() { const auto d = g_deadline.load(); return g_cancel.load() || (d > 0 && clock_ms() >= d); }
+// A cold load must not spend the entire prefill/generation allowance.
+// Renew only after the previous phase completed, never reset cancellation.
+void renew_phase_deadline() { g_deadline.store(clock_ms() + g_phase_timeout_ms.load()); }
 const char* abort_reason() { return g_cancel.load() ? "Local inference cancelled by user" : "Local inference deadline exceeded"; }
 bool load_progress(float p, void*) { g_progress.store(static_cast<int>(p*100)); return !aborted(); }
 bool decode_abort(void*) { return aborted(); }
@@ -124,6 +128,12 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
     if (length > 0) env->GetByteArrayRegion(prompt, 0, length, reinterpret_cast<jbyte*>(text.data()));
     if (env->ExceptionCheck()) return nullptr;
 
+    if (aborted()) {
+        jclass ex = env->FindClass("java/lang/IllegalStateException");
+        env->ThrowNew(ex, abort_reason());
+        return nullptr;
+    }
+    renew_phase_deadline();
     g_stage.store(3);
     g_tokens.store(0);
     const char* tmpl = llama_model_chat_template(g_model, nullptr);
@@ -151,12 +161,15 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
     else count = -count;
     std::vector<llama_token> tokens(static_cast<size_t>(count));
     count = llama_tokenize(vocab, text.c_str(), static_cast<int32_t>(text.size()), tokens.data(), count, true, true);
-    if (count <= 0 || static_cast<uint32_t>(count + max_new_tokens) >= llama_n_ctx(g_ctx)) {
+    if (count <= 0 || static_cast<uint32_t>(count + 1) >= llama_n_ctx(g_ctx)) {
         jclass ex = env->FindClass("java/lang/IllegalArgumentException");
-        env->ThrowNew(ex, "Prompt is empty or exceeds local context budget");
+        const auto detail = "Prompt does not fit: " + std::to_string(count) + " tokens, context=" + std::to_string(llama_n_ctx(g_ctx)) + ". Shorten input.";
+        env->ThrowNew(ex, detail.c_str());
         return nullptr;
     }
     tokens.resize(static_cast<size_t>(count));
+    // Reserve actual context slots using the real tokenizer, not a character estimate.
+    const int32_t output_budget = std::min<int32_t>(max_new_tokens, static_cast<int32_t>(llama_n_ctx(g_ctx)) - count - 1);
 
     auto mem = llama_get_memory(g_ctx);
     // Always re-evaluate the final prompt token to obtain fresh logits.
@@ -202,11 +215,12 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
+    renew_phase_deadline();
     g_gen_start.store(clock_ms());
     g_stage.store(4);
     std::string output;
     bool decode_failed = false;
-    for (int32_t i = 0; i < max_new_tokens && !aborted(); ++i) {
+    for (int32_t i = 0; i < output_budget && !aborted(); ++i) {
         const llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
         llama_sampler_accept(sampler, token);
@@ -216,7 +230,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
         llama_token next = token;
         llama_batch next_batch = llama_batch_get_one(&next, 1);
         // No need to decode the last output token if no further sampling is requested.
-        if (i + 1 == max_new_tokens) break;
+        if (i + 1 == output_budget) break;
         if (llama_decode(g_ctx, next_batch) != 0) { decode_failed = true; break; }
         g_cached.push_back(token);
     }
@@ -245,7 +259,8 @@ Java_com_lola_aigentic_LocalGguf_nativeBegin(JNIEnv*, jobject, jint timeout) {
     { std::lock_guard<std::mutex> lock(g_preview_mutex); g_preview.clear(); }
     g_cancel.store(false); g_stage.store(0); g_progress.store(0); g_tokens.store(0);
     g_prompt_tokens.store(0); g_reused.store(0); g_prefilled.store(0); g_gen_start.store(0);
-    g_deadline.store(clock_ms() + static_cast<int64_t>(timeout) * 1000);
+    g_phase_timeout_ms.store(static_cast<int64_t>(timeout) * 1000);
+    renew_phase_deadline();
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_lola_aigentic_LocalGguf_nativeCancel(JNIEnv*, jobject) { g_cancel.store(true); }

@@ -66,7 +66,7 @@ object LocalGguf {
         runCatching { nativePreview().toString(Charsets.UTF_8).trimEnd('\uFFFD') }.getOrDefault("")
     }
 
-    fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String, requestOwner: String? = null, maxTokensOverride: Int? = null, timeoutSeconds: Int = 120, roleOverride: String? = null): String {
+    fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String, requestOwner: String? = null, maxTokensOverride: Int? = null, timeoutSeconds: Int = 180, roleOverride: String? = null): String {
         check(available) { "Native llama.cpp unavailable in this APK" }
         check(gate.tryLock()) { "Local model busy in another chat; use STOP or retry" }
         try {
@@ -93,7 +93,7 @@ object LocalGguf {
                 loaded = signature
             }
             check(!nativeAborted()) { nativeStatus() }
-            check(nativeThreads(threads(root))) { "Cannot configure CPU threads" }
+            check(nativeThreads(threads(root))) { if (nativeAborted()) nativeStatus() else "Cannot configure CPU threads" }
             val skillTemplate = SkillMemory.decorate(root, role, template)
             val plan = CompactPrompt.plan(prompt, history, skillTemplate, profile(root))
             val response = nativeGenerate(plan.text.toByteArray(Charsets.UTF_8), (maxTokensOverride ?: plan.maxTokens).coerceIn(1, 1024)).toString(Charsets.UTF_8)
