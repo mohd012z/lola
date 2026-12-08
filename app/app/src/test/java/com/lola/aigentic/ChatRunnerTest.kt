@@ -120,6 +120,23 @@ class ChatRunnerTest {
     }
 
     @Test
+    fun agent_prefers_selected_local_model_even_with_cloud_enabled() {
+        val dir = tmp()
+        val store = ProviderStore(File(dir, "prov"))
+        store.save(prov("cloud", "cloud", true))
+        val sessions = ChatSessions(File(dir, "chat"))
+        val client = CapturingClient()
+        var calls = 0
+        val runner = ChatRunner(store, sessions, client, { ChatAgent(client, tools()) },
+            {"tpl"}, {"private work"}, {""}, localSelected = {true},
+            localAnswer = {_,_,_-> if (++calls == 1) """[{"tool":"status","args":{},"rationale":"check"}]""" else "offline answer"})
+        runner.run("check status", true)
+        assertEquals(2, calls)
+        assertNull(client.lastMessages)
+        assertTrue(sessions.load(runner.activeSession!!).last().content.contains("GGUF:local"))
+    }
+
+    @Test
     fun `busy guard is released after completion`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "prov"))

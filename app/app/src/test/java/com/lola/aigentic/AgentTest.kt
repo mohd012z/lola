@@ -16,7 +16,24 @@ class AgentTest {
         }
     }
 
-    private fun prov(): Provider = Provider("p1", "test", "http://x", "k", "m", true)
+    private fun prov(): Provider = Provider("p1", "test", "https://example.test", "k", "m", true)
+
+    private fun runLocal(agent: ChatAgent, stub: StubClient, request: String): ChatAgent.Result =
+        agent.run(request, "ctx", null) { prompt ->
+            if (prompt.contains("planning head")) stub.planRaw else stub.answerRaw
+        }
+
+    @Test fun cloud_agent_rejected_before_network_or_tools() {
+        val stub = StubClient("unused")
+        val agent = ChatAgent(stub, tools())
+        try {
+            agent.run("read private file", "private workspace", prov())
+            fail("cloud agent must fail closed")
+        } catch (e: ChatAgent.AgentError) {
+            assertTrue(e.message!!.contains("local-only"))
+        }
+        assertNull(stub.lastMessages)
+    }
 
     private fun tools(): AgentTools = AgentTools(
         models = { "E1 observed: m1" },
@@ -35,8 +52,8 @@ class AgentTest {
              {"tool":"read_folder_file","args":{"folder_id":"f1","name":"a.txt"},"rationale":"read"}]
         """.trimIndent())
         val agent = ChatAgent(stub, tools())
-        val r = agent.run("read a.txt in folder", "ctx", prov())
-        assertEquals("L7:p1", r.source)
+        val r = runLocal(agent, stub, "read a.txt in folder")
+        assertEquals("GGUF:local", r.source)
         assertEquals(2, r.observations.size)
         assertTrue(r.observations[0].contains("m1"))
         assertTrue(r.observations[1].contains("f1/a.txt"))
@@ -50,7 +67,7 @@ class AgentTest {
              {"tool":"status","args":{},"rationale":"ok"}]
         """.trimIndent())
         val agent = ChatAgent(stub, tools())
-        val r = agent.run("x", "ctx", prov())
+        val r = runLocal(agent, stub, "x")
         assertEquals(1, r.rejected.size)
         assertTrue(r.rejected[0].startsWith("run_shell"))
         assertEquals(1, r.observations.size)
@@ -63,7 +80,7 @@ class AgentTest {
             [{"tool":"read_folder_file","args":{"folder_id":"f1"},"rationale":"missing name"}]
         """.trimIndent())
         val agent = ChatAgent(stub, tools())
-        val r = agent.run("x", "ctx", prov())
+        val r = runLocal(agent, stub, "x")
         assertEquals(1, r.rejected.size)
         assertTrue(r.rejected[0].contains("read_folder_file needs args.name"))
         // no observations -> answer explains the rejection
@@ -75,7 +92,7 @@ class AgentTest {
         val stub = StubClient("no json here at all")
         val agent = ChatAgent(stub, tools())
         try {
-            agent.run("x", "ctx", prov())
+            runLocal(agent, stub, "x")
             fail("expected AgentError")
         } catch (e: ChatAgent.AgentError) {
             assertTrue(e.message!!.contains("planner"))
@@ -101,7 +118,7 @@ class AgentTest {
             [{"tool":"status","args":{"injected":"x\"y"},"rationale":"r"}]
         """.trimIndent())
         val agent = ChatAgent(stub, tools())
-        val r = agent.run("x", "ctx", prov())
+        val r = runLocal(agent, stub, "x")
         assertEquals(1, r.observations.size)
         assertEquals(0, r.rejected.size)
     }
@@ -112,7 +129,7 @@ class AgentTest {
             (0 until 10).joinToString(",") { """{"tool":"status","args":{},"rationale":"$it"}""" }
                 .let { "[$it]" })
         val agent = ChatAgent(stub, tools())
-        val r = agent.run("x", "ctx", prov())
+        val r = runLocal(agent, stub, "x")
         assertTrue(r.observations.size <= 6)
     }
 

@@ -771,11 +771,11 @@ class MainActivity : AppCompatActivity() {
                 ?.takeIf { it != null && it.isNotBlank() }
                 ?.takeIf { pid -> providerStore.get(pid) != null }
             val offline = LocalGguf.offline(File(filesDir, "models"))
-            val provider = if (offline) null else bound?.let { providerStore.get(it) } ?: providerStore.active
+            val provider = if (!AgentRoutingPolicy.allowProvider(offline, useAgent, requestWork != null)) null else bound?.let { providerStore.get(it) } ?: providerStore.active
             val history = chatSessions.recent(sid)
             var reply: String
             val root = File(filesDir, "models")
-            val localRoute = offline || (provider == null && LocalGguf.selected(root))
+            val localRoute = AgentRoutingPolicy.localRoute(offline, requestWork != null, provider != null, LocalGguf.selected(root))
             chatPhase = "Retrieving chat brain"
             val command = archiveBrain.command(msg,"chat",sid)
             val memory = if(command==null && (localRoute||provider!=null)) runCatching {

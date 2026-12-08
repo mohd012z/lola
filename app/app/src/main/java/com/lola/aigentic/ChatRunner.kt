@@ -57,10 +57,11 @@ class ChatRunner(
         lastChat = System.currentTimeMillis()
         try {
             val offline = localOnly()
-            val provider = if (offline) null else resolveProvider()
+            val workBound = sessions.get(sid)?.workId != null
+            val provider = if (!AgentRoutingPolicy.allowProvider(offline, useAgent, workBound)) null else resolveProvider()
             val history = sessions.recent(sid)
             var reply: String
-            val localRoute = offline || (provider == null && localSelected())
+            val localRoute = AgentRoutingPolicy.localRoute(offline, workBound, provider != null, localSelected())
             val command=archiveBrain.command(msg,"chat",sid)
             val memory=if(command==null&&(localRoute||provider!=null))runCatching {
                 archiveBrain.context(msg,"chat",sid,online=!localRoute,crossOnline=crossOnlineRecall())

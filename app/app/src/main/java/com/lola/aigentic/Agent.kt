@@ -75,6 +75,7 @@ class ChatAgent(
     fun runWithMemory(request:String, context:String, provider:Provider?, memory:String, local:((String)->String)?=null):Result {
         val req = request.trim()
         if (req.isEmpty()) throw AgentError("empty request")
+        if (provider != null && local == null) throw AgentError("Agent tools are local-only. Select a local GGUF model or use ordinary online chat.")
         val planned: List<AgentStep>
         val source: String
         if (local != null) {
