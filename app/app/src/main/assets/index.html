@@ -171,10 +171,10 @@ code{background:#242424;border-radius:6px;padding:1px 5px;font-size:.9em}
 /* ---------- mini chat overlay ---------- */
 #miniBubble{position:fixed;right:14px;bottom:118px;width:50px;height:50px;border-radius:50%;background:var(--accent);color:#fff;font-size:1.35rem;display:flex;align-items:center;justify-content:center;z-index:90;cursor:grab;user-select:none;touch-action:none;box-shadow:0 4px 16px #0009}
 #miniPanel{position:fixed;right:10px;bottom:150px;width:min(88vw,380px);max-height:58vh;display:none;flex-direction:column;background:var(--panel2);border:1px solid var(--line);border-radius:18px;z-index:91;box-shadow:0 8px 32px #000c;overflow:hidden}
-#miniPanel{height:min(52vh,460px);min-width:260px;min-height:210px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 80px);resize:none;touch-action:auto}
+#miniPanel{height:min(52vh,460px);min-width:0;min-height:0;max-width:calc(100vw - 12px);max-height:calc(100dvh - 72px);resize:none;touch-action:auto;box-sizing:border-box}
 #miniPanel.on{display:flex}
 #miniHead{touch-action:none;cursor:move;user-select:none}
-#miniResize{position:absolute;left:0;top:0;width:27px;height:27px;cursor:nwse-resize;touch-action:none;z-index:2;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:17px}
+#miniResize{position:absolute;right:0;bottom:0;width:38px;height:38px;cursor:nwse-resize;touch-action:none;z-index:3;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:20px;background:var(--panel2)}#miniFoot{padding-right:42px!important}#miniMsgs{min-height:0!important}
 #miniTools{display:flex;gap:5px;align-items:center}
 #miniTools button{font-size:.76rem;border:1px solid var(--line);border-radius:7px;padding:4px 7px}
 
@@ -231,7 +231,7 @@ body.in-work #workManagerOpen{display:inline-flex}
     <div id="typing">LOLA is thinking…</div>
   </div>
   <div id="composerZone">
-    <button id="workManagerOpen" class="btn tiny" onclick="openWorkManager()" style="margin:0 0 6px 12px">🗂 Manage Works · Files · OCR</button>
+    <button id="workManagerOpen" class="btn tiny" onclick="openWorkManager()" style="margin:0 0 6px 12px">🗂 Work folders</button>
     <div id="contextBar">
       <span class="ctx" id="ctxAgent" onclick="toggleAgent()">⚡ Agent</span>
       <span class="ctx" id="ctxModel" onclick="openSheet('sheet-plugins')">🧠 model</span>
@@ -255,20 +255,9 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div class="inner">
     <div class="managerHead"><b>🗂 Manage Works</b><button class="btn ghost" onclick="closeWorkManager()" aria-label="Close Work manager">✕ Close</button></div>
     <div class="card" style="display:flex;justify-content:space-between;align-items:center">
-      <div><h3 style="margin:0">🗂 Works</h3><div class="sub">Named file workspaces — folders stay references, files are read on demand</div></div>
-      <button class="btn primary" onclick="createWork()">＋ New</button>
+      <div><h3 style="margin:0">🗂 Works</h3><div class="sub">Private workspaces · select a folder · read on demand</div></div>
+      <button class="btn primary" onclick="createWork()">＋ Folder</button>
     </div>
-    <div class="card">
-      <div class="sub" style="margin-bottom:8px">Add to the <b>active</b> work (set active first if needed):</div>
-      <div class="row">
-        <button class="btn ghost" onclick="pickWorkFiles()">📄 Add files (copy)</button>
-        <button class="btn ghost" onclick="pickWorkFolder()">📁 Add folder (reference)</button>
-        <button class="btn ghost" onclick="Lola.pickOfflinePdfOcr();$('ocrResult').textContent='Choose a PDF in Android Files, then tap View OCR.'">🔎 OCR PDF (offline)</button>
-        <button class="btn ghost" onclick="showOfflineOcr()">View OCR</button>
-      </div>
-      <div class="sub">Folder = no copy: the app keeps a live pointer and reads specific files on demand (agent/LLM). Allow folder access when asked — it is remembered. Tap 👁 on any file to preview / render it.</div>
-    </div>
-    <div id="ocrResult" class="card sub" style="white-space:pre-wrap;max-height:180px;overflow:auto" aria-live="polite">Offline PDF OCR: select a PDF, then tap View OCR after processing. Page 1 only.</div>
     <div id="workList"></div>
   </div>
 </div>
@@ -479,15 +468,17 @@ function seg(v){
   const inWork = v === 'work';
   $('segChat').classList.toggle('on', !inWork);
   $('segWork').classList.toggle('on', inWork);
-  // Keep the SAME chat transcript, composer and agent controls visible in Work.
-  // No duplicate chat state: Work management opens separately from the conversation.
+  const sid=Lola.enterMode(v);agentMode=inWork;syncAgent();
+  $('ctxWork').style.display=inWork?'':'none';
+  $('chatInput').placeholder=inWork?'Ask Work Agent about your files…':'Message LOLA';
   $('chatCol').style.display = 'flex';
   $('chatCol').classList.toggle('work-chat', inWork);
   // Work mode keeps full-height chat. Open manager only when requested.
   $('workCol').classList.remove('on');
   document.body.classList.toggle('in-work', inWork);
   $('topTitleTxt').style.display = 'none';
-  if(inWork)refreshWorks();
+  if(inWork){refreshWorks();if(!sid)$('workCol').classList.add('on')}
+  tickImport();
 }
 function openWorkManager(){seg('work');refreshWorks();$('workCol').classList.add('on');$('workCol').scrollTop=0}
 function closeWorkManager(){$('workCol').classList.remove('on');$('segWork').focus()}
@@ -649,7 +640,7 @@ function refreshSessions(){
   let j;try{j=JSON.parse(Lola.sessionsJson())}catch(e){return}
   const root=$('sessList');root.innerHTML='';
   if(!(j.sessions||[]).length){root.innerHTML='<div class="sub" style="padding:8px 6px">No chats yet — send a message to start.</div>'}
-  (j.sessions||[]).forEach(s=>{
+  (j.sessions||[]).filter(s=>!!s.work_id===document.body.classList.contains('in-work')).forEach(s=>{
     const d=document.createElement('div');d.className='sess'+(s.active?' on':'');
     const t=document.createElement('div');t.className='t';
     const b=document.createElement('b');b.textContent=s.title+(s.work_id?' 📁':'')+(s.provider_id?' 🧩':'');
@@ -664,10 +655,10 @@ function refreshSessions(){
     const sh=document.createElement('button');sh.textContent='⇪';sh.title='Share';
     sh.onclick=e=>{e.stopPropagation();Lola.openSession(s.id);Lola.shareChat();closeDrawer()};
     const dl=document.createElement('button');dl.textContent='🗑';dl.title='Delete';
-    dl.onclick=e=>{e.stopPropagation();if(confirm('Delete this chat?')){Lola.deleteSession(s.id);refreshSessions();tickImport()}};
-    acts.appendChild(bd);acts.appendChild(rn);acts.appendChild(sh);acts.appendChild(dl);
+    dl.onclick=e=>{e.stopPropagation();Lola.requestDeleteSession(s.id)};
+    if(!s.work_id)acts.appendChild(bd);acts.appendChild(rn);if(!s.work_id)acts.appendChild(sh);acts.appendChild(dl);
     d.appendChild(t);d.appendChild(acts);
-    d.onclick=()=>{Lola.openSession(s.id);goHome();tickImport()};
+    d.onclick=()=>{if(Lola.openSession(s.id)){seg(s.work_id?'work':'chat');goHome();tickImport()}};
     root.appendChild(d);
   });
   const gp=$('globalProv');
@@ -696,11 +687,11 @@ function bindSession(s){
   Lola.bindProviderForSession(pid||'');
   refreshSessions();
 }
-function doNewChat(){Lola.newChat('Chat');agentMode=false;syncAgent();goHome();tickImport()}
+function doNewChat(){Lola.newChat('Chat');seg('chat');goHome();tickImport()}
 function workChat(workId){
   const sid=Lola.workChat(workId);
   if(!sid){alert('Work chat: no works found');return}
-  agentMode=true;syncAgent();
+  seg('work');agentMode=true;syncAgent();
   goHome();tickImport();
   $('statusLine').textContent='📁 Work chat started — this session is bound to the work';
 }
@@ -827,7 +818,8 @@ function attachFolder(f){
 function send(){
   const t=$('chatInput').value.trim();if(!t)return;
   try{
-    if(!Lola.sendChat(t,agentMode))return;
+    const work=document.body.classList.contains('in-work');if(work&&!Lola.enterMode('work')){openWorkManager();return}
+    if(!Lola.sendChat(t,work||agentMode))return;
     $('chatInput').value='';$('chatInput').style.height='auto';
     tickImport();
   }catch(e){$('statusLine').textContent='⚠ send failed: '+(e&&e.message?e.message:e)}
@@ -856,7 +848,7 @@ function openFilePreview(workId,fileId,name){
   const looksHtml=/^\s*(<!doctype|<html|<body|<div|<p|<h[1-6]|<table|<section)/i.test(r.content);
   if(isHtml||looksHtml){
     const f=document.createElement('iframe');
-    f.setAttribute('sandbox','allow-scripts');
+    f.setAttribute('sandbox','');
     f.srcdoc=r.content;
     body.appendChild(f);
   }else{
@@ -882,11 +874,11 @@ function showOfflineOcr(){
 function refreshWorks(){
   let j;try{j=JSON.parse(Lola.worksJson())}catch(e){return}
   const root=$('workList');root.innerHTML='';
-  if(!(j.works||[]).length){root.innerHTML='<div class="card sub">No works yet. Create one, then add files or a folder reference.</div>'}
+  if(!(j.works||[]).length){root.innerHTML='<div class="card sub">No Work yet. Tap + Folder to select your reference.</div>'}
   (j.works||[]).forEach(w=>{
     const d=document.createElement('div');d.className='work'+(w.active?' on':'');
     d.innerHTML='<div class="row" style="justify-content:space-between;margin:0"><b>'+esc(w.name)+(w.active?' <span class="ok">● active</span>':'')+'</b></div>';
-    if(!w.active){
+    {
       const row=document.createElement('div');row.className='row';
       const setb=document.createElement('button');setb.className='btn tiny';setb.textContent='Set active';
       setb.onclick=()=>{Lola.setActiveWork(w.id);refreshWorks()};
@@ -894,7 +886,7 @@ function refreshWorks(){
       wc.onclick=()=>workChat(w.id);
       const del=document.createElement('button');del.className='btn danger tiny';del.textContent='Delete';
       del.onclick=()=>{if(confirm('Delete work '+w.name+'?')){Lola.setActiveWork(w.id);Lola.removeWork(w.id);refreshWorks()}};
-      row.appendChild(setb);row.appendChild(wc);row.appendChild(del);d.appendChild(row);
+      row.appendChild(wc);row.appendChild(del);d.appendChild(row);
     }
     (w.files||[]).forEach(f=>{
       const r=document.createElement('div');r.className='wfile';
@@ -936,8 +928,7 @@ function refreshWorks(){
   });
 }
 function createWork(){
-  const name=prompt('New work name:','My work');if(name===null)return;
-  Lola.createWork(name||'My work');refreshWorks();
+  Lola.pickNewWorkFolder();
 }
 /* ---------- providers ---------- */
 function setOfflineMode(on){if(!Lola.setLocalOnly(on)){alert('Chat busy; retry after completion.');return}refreshProviders()}
@@ -1050,9 +1041,9 @@ function toggleMini(open){
   const p=$('miniPanel');
   if(open===undefined)open=!p.classList.contains('on');
   p.classList.toggle('on',open);
-  if(open)tickImport();
+  if(open){restoreMiniRect();tickImport();}
 }
-$('miniBubble').addEventListener('click',()=>toggleMini());
+// pointerup handles bubble tap.
 (()=>{
   const b=$('miniBubble');let sx=0,sy=0,ox=0,oy=0,dragging=false,moved=false;
   b.addEventListener('pointerdown',e=>{
@@ -1082,46 +1073,24 @@ window.addEventListener('pagehide',()=>toggleMini(false));
 /* Mini chat shares the primary Chat session and provider; it does not invent a second inference path. */
 function miniAgentToggle(){agentMode=!agentMode;const b=$('miniTools').querySelector('button');b.style.color=agentMode?'var(--accent)':'';b.setAttribute('aria-pressed',String(agentMode))}
 function miniOpenFull(){toggleMini(false);seg('chat')}
+function applyMiniRect(raw){
+  const p=$('miniPanel'),w=innerWidth,h=innerHeight;
+  const n=(x,d)=>Number.isFinite(Number(x))?Number(x):d;
+  const clamp=(x,a,b)=>Math.max(a,Math.min(Math.max(a,b),x));
+  const width=clamp(n(raw.width,320),Math.min(240,w-12),w-12),height=clamp(n(raw.height,340),Math.min(180,h-72),h-72);
+  const rect={width,height,left:clamp(n(raw.left,10),6,w-width-6),top:clamp(n(raw.top,66),60,h-height-6)};
+  for(const k of Object.keys(rect))p.style[k]=rect[k]+'px';p.style.right='auto';p.style.bottom='auto';return rect;
+}
+function restoreMiniRect(){const p=$('miniPanel');if(!p.classList.contains('on'))return;let r;try{r=JSON.parse(localStorage.getItem('lolaMiniRectV2')||'null')}catch(_){};if(!r){const b=p.getBoundingClientRect();r={left:b.left,top:b.top,width:b.width,height:b.height}}applyMiniRect(r)}
 (()=>{
   const p=$('miniPanel'),head=$('miniHead'),grip=$('miniResize');
-  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-  function start(e,resize){
-    if(!resize&&e.target.closest('button'))return;
-    e.preventDefault();
-    const r=p.getBoundingClientRect(),sx=e.clientX,sy=e.clientY;
-    const initial={left:r.left,top:r.top,width:r.width,height:r.height};
-    const el=resize?grip:head;
-    el.setPointerCapture(e.pointerId);
-    const move=ev=>{
-      const dx=ev.clientX-sx,dy=ev.clientY-sy;
-      if(resize){
-        const right=initial.left+initial.width,bottom=initial.top+initial.height;
-        const left=clamp(initial.left+dx,6,right-260),top=clamp(initial.top+dy,65,bottom-210);
-        p.style.left=left+'px';p.style.top=top+'px';
-        p.style.width=(right-left)+'px';p.style.height=(bottom-top)+'px';
-      }else{
-        p.style.left=clamp(initial.left+dx,6,innerWidth-initial.width-6)+'px';
-        p.style.top=clamp(initial.top+dy,65,innerHeight-initial.height-6)+'px';
-      }
-      p.style.right='auto';p.style.bottom='auto';
-    };
-    const end=()=>{
-      el.removeEventListener('pointermove',move);
-      el.removeEventListener('pointerup',end);
-      el.removeEventListener('pointercancel',end);
-      try{localStorage.setItem('lolaMiniRect',JSON.stringify({left:p.style.left,top:p.style.top,width:p.style.width,height:p.style.height}))}catch(_){}
-    };
-    el.addEventListener('pointermove',move);
-    el.addEventListener('pointerup',end);
-    el.addEventListener('pointercancel',end);
-  }
-  head.addEventListener('pointerdown',e=>start(e,false));
-  grip.addEventListener('pointerdown',e=>start(e,true));
-  try{const r=JSON.parse(localStorage.getItem('lolaMiniRect')||'null');if(r){
-    if(r.width)p.style.width=r.width;if(r.height)p.style.height=r.height;
-    if(r.left){p.style.left=r.left;p.style.right='auto'}
-    if(r.top){p.style.top=r.top;p.style.bottom='auto'}
-  }}catch(_){}
+  function start(e,resize){if(!resize&&e.target.closest('button'))return;e.preventDefault();e.stopPropagation();
+    const b=p.getBoundingClientRect(),sx=e.clientX,sy=e.clientY,el=resize?grip:head,id=e.pointerId;
+    const initial={left:b.left,top:b.top,width:b.width,height:b.height};let r=initial;el.setPointerCapture(id);
+    const move=ev=>{if(ev.pointerId!==id)return;const dx=ev.clientX-sx,dy=ev.clientY-sy;r=applyMiniRect(resize?{...initial,width:Math.min(innerWidth-initial.left-6,initial.width+dx),height:Math.min(innerHeight-initial.top-6,initial.height+dy)}:{...initial,left:initial.left+dx,top:initial.top+dy})};
+    const end=ev=>{if(ev.pointerId!==id)return;el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end);try{localStorage.setItem('lolaMiniRectV2',JSON.stringify(r))}catch(_){}};
+    el.addEventListener('pointermove',move);el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end)}
+  head.addEventListener('pointerdown',e=>start(e,false));grip.addEventListener('pointerdown',e=>start(e,true));window.addEventListener('resize',restoreMiniRect);
 })();
 function miniSend(){
   const t=$('miniInput').value.trim();if(!t)return;
