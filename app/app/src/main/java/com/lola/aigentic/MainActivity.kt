@@ -1614,7 +1614,7 @@ class MainActivity : AppCompatActivity() {
                     .put("work_id", s.workId ?: JSONObject.NULL)
                     .put("provider_id", s.providerId ?: JSONObject.NULL)
                     .put("created_at", s.createdAt)
-                    .put("messages", chatSessions.count(s.id))
+                    .put("messages", chatSessions.knownCount(s.id) ?: JSONObject.NULL)
                     .put("active", s.id == activeSession))
             }
             return JSONObject().put("sessions", arr)

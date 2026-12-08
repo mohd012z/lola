@@ -668,7 +668,7 @@ function refreshSessions(force=true){
     const t=document.createElement('div');t.className='t';
     const b=document.createElement('b');b.textContent=s.title+(s.work_id?' 📁':'')+(s.provider_id?' 🧩':'');
     const sp=document.createElement('span');
-    sp.textContent=s.messages+' msgs · '+new Date(s.created_at).toLocaleDateString();
+    sp.textContent=(s.messages==null?'archived':s.messages+' msgs')+' · '+new Date(s.created_at).toLocaleDateString();
     t.appendChild(b);t.appendChild(sp);
     const acts=document.createElement('div');acts.className='acts';
     const bd=document.createElement('button');bd.textContent='🧩';bd.title='Model for this chat';

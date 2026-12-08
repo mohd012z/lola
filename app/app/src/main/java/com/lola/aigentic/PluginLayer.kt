@@ -663,6 +663,32 @@ class ChatSessions(private val dir: File) {
             }
         }
     }
+    private fun index(id:String)=ArchiveIndex(logOf(id),::decode)
+    data class MatchStats(val total:Long,val candidates:Long,val indexed:Boolean,val newRows:Long)
+    /** Index narrows candidate reads; canonical streaming remains the fallback. */
+    fun visitMatching(id:String,query:Set<String>,explicit:Set<Long>,visitor:(Long,ChatMessage)->Unit):MatchStats {
+        validateId(id)
+        synchronized(lock(id)) {
+            if(!metaOf(id).isFile)return MatchStats(0,0,false,0)
+            val derived=index(id)
+            try {
+                val r=derived.matching(query,explicit,visitor)
+                return MatchStats(r.total,r.candidates,r.indexed,r.newRows)
+            } catch(_:Exception) {
+                derived.invalidate()
+                var total=0L
+                var matches=0L
+                visit(id) { row,m ->
+                    total++
+                    if(row in explicit||query.any{m.content.lowercase(Locale.ROOT).contains(it)}){
+                        visitor(row,m);matches++
+                    }
+                    true
+                }
+                return MatchStats(total,matches,false,0)
+            }
+        }
+    }
     /** A bounded display page, not an archive limit. Cache unchanged latest pages. */
     fun page(id:String,beforeExclusive:Long=Long.MAX_VALUE,limit:Int=80):Page {
         validateId(id)
@@ -676,25 +702,31 @@ class ChatSessions(private val dir: File) {
             if(latest) synchronized(tailCache) {
                 tailCache[key]?.takeIf { it.bytes==bytes && it.modified==modified && metaOf(id).isFile }?.let { return it.page }
             }
-            val queue=java.util.ArrayDeque<Entry>(cap)
-            var count=0L
-            var eligible=0L
-            visit(id) { row,m ->
-                count++
-                if(row<beforeExclusive) {
-                    eligible++
-                    if(queue.size==cap)queue.removeFirst()
-                    queue.addLast(Entry(row,m))
+            val derived=index(id)
+            val page=try {
+                if(!metaOf(id).isFile)Page(emptyList(),0,false) else derived.page(beforeExclusive,cap)
+            } catch(_:Exception) {
+                derived.invalidate()
+                val queue=java.util.ArrayDeque<Entry>(cap)
+                var count=0L
+                var eligible=0L
+                visit(id) { row,m ->
+                    count++
+                    if(row<beforeExclusive) {
+                        eligible++
+                        if(queue.size==cap)queue.removeFirst()
+                        queue.addLast(Entry(row,m))
+                    }
+                    true
                 }
-                true
+                Page(queue.toList(),count,eligible>queue.size.toLong())
             }
-            val page=Page(queue.toList(),count,eligible>queue.size.toLong())
             if(latest) synchronized(tailCache) {
                 tailCache[key]=CachedPage(bytes,modified,page)
                 while(tailCache.size>8)tailCache.remove(tailCache.keys.first())
             }
             synchronized(countCache) {
-                countCache[id]=CachedCount(bytes,modified,count)
+                countCache[id]=CachedCount(bytes,modified,page.total)
                 while(countCache.size>1024)countCache.remove(countCache.keys.first())
             }
             return page
@@ -708,14 +740,31 @@ class ChatSessions(private val dir: File) {
             synchronized(countCache) {
                 countCache[id]?.takeIf { it.bytes==f.length()&&it.modified==f.lastModified()&&metaOf(id).isFile }?.let { return it.count }
             }
-            return page(id,limit=80).total
+            if(!metaOf(id).isFile)return 0
+            val derived=index(id)
+            return try { derived.count() } catch(_:Exception){derived.invalidate();page(id,limit=80).total}
+        }
+    }
+    fun knownCount(id:String):Long? {
+        validateId(id)
+        synchronized(lock(id)) {
+            if(!metaOf(id).isFile)return null
+            return runCatching { index(id).knownCount() }.getOrNull()
         }
     }
     fun at(id:String,row:Long):ChatMessage? {
         if(row<=0)return null
-        var result:ChatMessage?=null
-        visit(id) { n,m -> if(n==row) { result=m;false } else n<row }
-        return result
+        validateId(id)
+        synchronized(lock(id)) {
+            if(!metaOf(id).isFile)return null
+            val derived=index(id)
+            return try { derived.at(row) } catch(_:Exception) {
+                derived.invalidate()
+                var result:ChatMessage?=null
+                visit(id) { n,m -> if(n==row) { result=m;false } else n<row }
+                result
+            }
+        }
     }
     fun delete(id: String): Boolean {
         validateId(id)
@@ -738,7 +787,12 @@ class ChatSessions(private val dir: File) {
         require(msg.role.matches(Regex("[a-zA-Z_]+"))) { "Invalid chat role" }
         synchronized(lock(id)) {
             require(metaOf(id).isFile) { "Chat session no longer exists" }
-            logOf(id).appendText("v2:"+msg.role+"\t"+org.json.JSONObject.quote(msg.content)+"\n",Charsets.UTF_8)
+            val log=logOf(id)
+            if(log.isFile&&log.length()>0) {
+                val terminated=java.io.RandomAccessFile(log,"r").use { f -> f.seek(f.length()-1);f.read()==10 }
+                if(!terminated)log.appendText("\n",Charsets.UTF_8)
+            }
+            log.appendText("v2:"+msg.role+"\t"+org.json.JSONObject.quote(msg.content)+"\n",Charsets.UTF_8)
             synchronized(tailCache) { tailCache.keys.removeAll { it.startsWith(id+":") } }
             synchronized(countCache) { countCache.remove(id) }
         }

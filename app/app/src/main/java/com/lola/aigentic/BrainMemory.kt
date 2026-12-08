@@ -7,8 +7,8 @@ import java.util.Locale
 class BrainMemory(private val archives:List<Archive>,private val works:WorksStore?=null) {
     data class Archive(val name:String,val sessions:ChatSessions)
     data class Hit(val ref:String,val title:String,val role:String,val excerpt:String,val chars:Int,val score:Int,val createdAt:Long,val row:Long)
-    data class Search(val hits:List<Hit>,val sessions:Int,val messages:Long,val failedSessions:Int) {
-        fun coverage():String="Searched "+sessions+" session(s), "+messages+" messages; "+failedSessions+" unreadable session(s)."
+    data class Search(val hits:List<Hit>,val sessions:Int,val messages:Long,val failedSessions:Int,val indexedSessions:Int=0,val candidateRows:Long=0) {
+        fun coverage():String="Searched "+sessions+" session(s), "+messages+" archived messages; "+candidateRows+" candidate rows; "+indexedSessions+" indexed session(s); "+failedSessions+" unreadable session(s)."
     }
     companion object {
         private val words=Regex("[A-Za-z_][A-Za-z_0-9]{1,}")
@@ -66,14 +66,17 @@ class BrainMemory(private val archives:List<Archive>,private val works:WorksStor
         var count=0L
         var scanned=0
         var failures=0
+        var indexedSessions=0
+        var candidateRows=0L
         for(a in archives)for(s in a.sessions.list()) {
             val same=a.name==activeArchive&&s.id==sessionId
             if(!same&&!crossSessions)continue
             if(!same&&!allWorkspaces&&s.workId!=current.workId)continue
             scanned++
             try {
-                a.sessions.visit(s.id) { row,m ->
-                    count++
+                val prefix=a.name+"/"+s.id+"@"+s.createdAt+"#"
+                val refs=explicit.filter{it.startsWith(prefix)}.mapNotNull{it.removePrefix(prefix).toLongOrNull()}.toSet()
+                val stats=a.sessions.visitMatching(s.id,q,refs) { row,m ->
                     val allowed=if(online)safeForOnline(m) else if(includeLogs) !isCommand(m.content)&&!m.content.startsWith("[MEMORY]") else usable(m)
                     if(allowed) {
                         val ref=reference(a,s,row)
@@ -90,11 +93,13 @@ class BrainMemory(private val archives:List<Archive>,private val works:WorksStor
                             if(top.size>cap)top.removeAt(top.lastIndex)
                         }
                     }
-                    true
                 }
+                count+=stats.total
+                candidateRows+=stats.candidates
+                if(stats.indexed)indexedSessions++
             } catch(_:Exception){failures++}
         }
-        return Search(top.toList(),scanned,count,failures)
+        return Search(top.toList(),scanned,count,failures,indexedSessions,candidateRows)
     }
     /** Source-labeled summaries for finite prompt budgets; archive stays intact. */
     fun context(query:String,activeArchive:String,sessionId:String,online:Boolean,crossOnline:Boolean=false):String {

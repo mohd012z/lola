@@ -96,6 +96,37 @@ class BrainMemoryTest {
             assertEquals(original,s.load(id).single().content)
         }finally{root.deleteRecursively()}
     }
+    @Test fun incrementalIndexReadsOnlyCandidateRowsAndRebuildsAfterCorruption() {
+        val root=Files.createTempDirectory("lola-brain-index").toFile()
+        try {
+            val s=ChatSessions(root)
+            val id=s.create("archive",null)
+            repeat(1000){s.append(id,ChatMessage("user","irrelevant "+it))}
+            s.append(id,ChatMessage("assistant","fun invoiceTotal() = 7\n"))
+            val hits=mutableListOf<Long>()
+            val first=s.visitMatching(id,setOf("invoicetotal"),emptySet()){row,_->hits.add(row)}
+            assertTrue(first.indexed)
+            assertEquals(1001L,first.total)
+            assertEquals(1001L,first.newRows)
+            assertEquals(1L,first.candidates)
+            assertEquals(listOf(1001L),hits)
+            val second=ChatSessions(root).visitMatching(id,setOf("invoicetotal"),emptySet()){_,_->}
+            assertEquals(0L,second.newRows)
+            s.append(id,ChatMessage("assistant","invoiceTotal updated"))
+            val third=s.visitMatching(id,setOf("invoicetotal"),emptySet()){_,_->}
+            assertEquals(1L,third.newRows)
+            assertEquals(2L,third.candidates)
+            assertEquals("fun invoiceTotal() = 7\n",s.at(id,1001)?.content)
+            assertEquals(listOf(1001L,1002L),s.page(id,limit=2).entries.map{it.row})
+            File(root,id+"/brain-v1.terms").writeText("broken")
+            val rebuilt=s.visitMatching(id,setOf("invoicetotal"),emptySet()){_,_->}
+            assertTrue(rebuilt.indexed)
+            assertEquals(1002L,rebuilt.newRows)
+            assertEquals(2L,rebuilt.candidates)
+            assertTrue(s.delete(id))
+            assertFalse(File(root,id).exists())
+        }finally{root.deleteRecursively()}
+    }
     @Test fun localPromptIncludesSourceLabeledMemoryAndCurrentRequest() {
         val history=listOf(ChatMessage("memory","[chat/old@1#3 assistant] calculateInvoice returns subtotal"),ChatMessage("user","previous question"))
         val p=CompactPrompt.plan("repair calculateInvoice",history,"system")
