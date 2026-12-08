@@ -1,3 +1,6 @@
 # Fast Agent staging
 
 Inspired by public Claude Code explore-plan-implement-verify patterns and OpenAI streaming UX. This branch does not modify GGUF/JNI, model downloads or provider quotas. Main Chat/Work only: exact or ranked bounded local workspace retrieval, source lines, no automatic edits/execution, direct route for simple requests, preserve code formatting and original names, responsive progress and copyable code blocks. Existing old flattened chat cannot recover indentation. Search is bounded to 24 candidates (64 KiB each), three excerpts; not a full repo index. OpenAI-compatible direct-chat SSE is implemented; other formats retain non-streaming. Semantic search, automatic patch application and test execution are not implemented here. Physical latency and quality require measurement.
+
+## Phase 2
+Bounded lexical symbol and import-hint index, in-memory LRU for revision-keyed private copies; SAF is always re-read. Android display-name lookup uses OpenableColumns. Live preview updates only the streaming node instead of rebuilding history on every token batch. Diff blocks display added/removed lines without executing HTML. No full AST, persistent repo index, automatic patch application, or compiler integration. Import hints are not verified dependency edges.

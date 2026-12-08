@@ -455,7 +455,11 @@ class MainActivity : AppCompatActivity() {
         }
         var added = 0
         for (uri in uris) {
-            val name = uri.lastPathSegment ?: "file"
+            val name = runCatching {
+                contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use { cursor ->
+                    if(cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
             try {
                 val tmp = File(cacheDir, "work_" + System.nanoTime().toString(36))
                 contentResolver.openInputStream(uri)?.use { input ->
@@ -641,7 +645,9 @@ class MainActivity : AppCompatActivity() {
                 reply = try {
                     val candidates = mutableListOf<FastContext.Candidate>()
                     for (f in worksStore.files(requestWork)) {
-                        candidates += FastContext.Candidate(f.filename) { FastContext.readBounded(File(f.path)) }
+                        val source = File(f.path)
+                        val revision = requestWork + ":" + f.fileId + ":" + source.length() + ":" + source.lastModified()
+                        candidates += FastContext.Candidate(f.filename,revision) { FastContext.readBounded(source) }
                     }
                     for (folder in worksStore.folders(requestWork).take(4)) {
                         val resolver = docRoot(folder) ?: continue
@@ -658,7 +664,7 @@ class MainActivity : AppCompatActivity() {
                     } else if (found.hits.isEmpty()) {
                         "No relevant readable source located in this workspace. Specify a filename or symbol, or use Chat mode for a general coding question."
                     } else {
-                        chatSessions.append(sid, ChatMessage("tool", "Selected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last }))
+                        chatSessions.append(sid, ChatMessage("tool", "Selected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last + (it.symbol?.let { s -> " (" + s + ")" } ?: "") }))
                         chatPhase = "Preparing evidence-based answer"
                         LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
                             maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
