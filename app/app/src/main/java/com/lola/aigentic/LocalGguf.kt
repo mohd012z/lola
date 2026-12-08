@@ -83,11 +83,12 @@ object LocalGguf {
             val model = ModelStore(root).get(id) ?: error("Active GGUF not found")
             val file = File(model.path)
             check(file.isFile && file.length() == model.sizeBytes) { "GGUF file incomplete; reimport it" }
-            val signature = file.canonicalPath + ":" + file.length() + ":" + file.lastModified()
+            val context=NativeContextPolicy.choose(profile(root),model.contextLength,model.sizeBytes)
+            val signature = file.canonicalPath + ":" + file.length() + ":" + file.lastModified()+":"+context
             check(!nativeAborted()) { nativeStatus() }
             if (loaded != signature) {
                 loaded = null
-                check(nativeLoadModel(file.absolutePath, threads(root), 2048)) {
+                check(nativeLoadModel(file.absolutePath, threads(root), context)) {
                     if (nativeAborted()) nativeStatus() else "GGUF load failed: unsupported model or insufficient memory"
                 }
                 loaded = signature
@@ -96,7 +97,7 @@ object LocalGguf {
             check(nativeThreads(threads(root))) { if (nativeAborted()) nativeStatus() else "Cannot configure CPU threads" }
             val skillTemplate = SkillMemory.decorate(root, role, template)
             val plan=CompactPrompt.plan(prompt,history,skillTemplate,profile(root),role)
-            val response=nativeGenerate(plan.system.toByteArray(Charsets.UTF_8),plan.body.toByteArray(Charsets.UTF_8),(maxTokensOverride?:plan.maxTokens).coerceIn(1,1024),plan.temperature,prompt.startsWith("Propose one small source replacement. Return ONLY a JSON object")).toString(Charsets.UTF_8)
+            val response=nativeGenerate(plan.system.toByteArray(Charsets.UTF_8),plan.body.removePrefix("User: ").toByteArray(Charsets.UTF_8),(maxTokensOverride?:plan.maxTokens).coerceIn(1,1024),plan.temperature,prompt.startsWith("Propose one small source replacement. Return ONLY a JSON object")).toString(Charsets.UTF_8)
             check(!nativeAborted()) { nativeStatus() }
             check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete · " + nativeStatus()

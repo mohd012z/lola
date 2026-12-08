@@ -790,7 +790,7 @@ class MainActivity : AppCompatActivity() {
             val query=profile?.request?:msg
             val blockedPrivate=!localRoute&&!KnowledgeRouting.isCommand(msg)&&!BrainMemory.isCommand(msg)&&(KnowledgeRouting.privateAttachment(msg)||(useAgent&&requestWork!=null&&FastContext.wantsEvidence(msg)))
             val command=if(blockedPrivate)"[LOCAL access] Select Local Only to inspect or attach private workspace files. No files were sent to the provider." else archiveBrain.command(msg,"chat",sid)?:knowledge.command(msg,requestWork)
-                ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
+                ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}?:ExactCalculator.answer(msg)
             val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching {
                 val old=archiveBrain.context(query,"chat",sid,online=!localRoute,crossOnline=shareOnlineRecall())
                 KnowledgeRouting.merge(old,if(localRoute)knowledge.context(query,requestWork)else "")
@@ -1422,7 +1422,7 @@ class MainActivity : AppCompatActivity() {
                     val profile=invocation.getOrNull()
                     val query=profile?.request?:msg
                     val command=if(!localRoute&&!KnowledgeRouting.isCommand(msg)&&!BrainMemory.isCommand(msg)&&KnowledgeRouting.privateAttachment(msg))"[LOCAL access] Select Local Only for private file excerpts. No files were sent to the provider." else archiveBrain.command(msg,"assistant",sid)?:knowledge.command(msg,null)
-                        ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
+                        ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}?:ExactCalculator.answer(msg)
                     val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching {
                         val old=archiveBrain.context(query,"assistant",sid,online=!localRoute,crossOnline=shareOnlineRecall())
                         KnowledgeRouting.merge(old,if(localRoute)knowledge.context(query,null)else "")

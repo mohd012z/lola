@@ -69,7 +69,7 @@ class ChatRunner(
             val blockedPrivate=!localRoute&&!KnowledgeRouting.isCommand(msg)&&!BrainMemory.isCommand(msg)&&(KnowledgeRouting.privateAttachment(msg)||(useAgent&&scope!=null&&FastContext.wantsEvidence(msg)))
             val command=if(blockedPrivate)"[LOCAL access] Select Local Only to inspect or attach private workspace files. No files were sent to the provider." else archiveBrain.command(msg,"chat",sid)?:knowledge?.command(msg,scope)
                 ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
-                ?:if(KnowledgeRouting.isCommand(msg)&&knowledge==null)"[KNOWLEDGE] Unavailable in this runtime" else null
+                ?:if(KnowledgeRouting.isCommand(msg)&&knowledge==null)"[KNOWLEDGE] Unavailable in this runtime" else ExactCalculator.answer(msg)
             val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching{
                 val old=archiveBrain.context(query,"chat",sid,online=!localRoute,crossOnline=crossOnlineRecall())
                 KnowledgeRouting.merge(old,if(localRoute)knowledge?.context(query,scope).orEmpty()else "")

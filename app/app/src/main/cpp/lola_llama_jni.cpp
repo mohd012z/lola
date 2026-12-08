@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "json_object_stop.h"
 
 #ifdef LOLA_HAS_LLAMA_CPP
 #include "llama.h"
@@ -86,7 +87,8 @@ Java_com_lola_aigentic_LocalGguf_nativeLoadModel(JNIEnv* env, jobject, jstring p
     if (g_model == nullptr || aborted()) { free_runtime(); return JNI_FALSE; }
     g_stage.store(2);
     llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = static_cast<uint32_t>(context_tokens);
+    const int32_t trained=llama_model_n_ctx_train(g_model);
+    cparams.n_ctx=static_cast<uint32_t>(trained>=512 ? std::min<int32_t>(trained,context_tokens) : context_tokens);
     cparams.n_batch = static_cast<uint32_t>(std::min<jint>(256, context_tokens));
     cparams.n_ubatch = cparams.n_batch;
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
@@ -256,14 +258,20 @@ ws ::= [ \t\n\r]*
     g_gen_start.store(clock_ms());
     g_stage.store(4);
     std::string output;
+    JsonObjectStop json_stop;
     bool decode_failed = false;
     for (int32_t i = 0; i < output_budget && !aborted(); ++i) {
         const llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
         // llama_sampler_sample already accepts the selected token.
-        output += token_piece(vocab, token);
+        const auto piece=token_piece(vocab,token);
+        std::size_t keep=piece.size();
+        const bool complete=patch_grammar==JNI_TRUE && json_stop.consume(piece,keep);
+        output.append(piece.data(),keep);
         { std::lock_guard<std::mutex> lock(g_preview_mutex); g_preview = output; }
         g_tokens.store(i + 1);
+        // Do not decode a terminal token; cached KV remains exactly the decoded prefix.
+        if(complete)break;
         llama_token next = token;
         llama_batch next_batch = llama_batch_get_one(&next, 1);
         // No need to decode the last output token if no further sampling is requested.
