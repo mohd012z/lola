@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -66,7 +69,9 @@ class MainActivity : ComponentActivity() {
             ) else lightColorScheme(primary = Color(0xFF006B5B), onPrimary = Color.White)
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize()) {
-                    LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                        LolaLiveChatScreen(bridge, modelLoader, configRepo, secrets, factory)
+                    }
                 }
             }
         }

@@ -28,6 +28,14 @@ class GgufModelStoreTest {
             .import("bad.gguf", ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)))
     }
 
+    @Test fun reportsCopiedBytes() {
+        val root = Files.createTempDirectory("lola-models").toFile()
+        val bytes = byteArrayOf(71, 71, 85, 70, 1, 2, 3)
+        val progress = mutableListOf<Long>()
+        GgufModelStore(root).import("tiny.gguf", ByteArrayInputStream(bytes)) { progress.add(it) }
+        assertEquals(listOf(7L), progress)
+    }
+
     @Test fun missingActiveFileFailsClosed() {
         val root = Files.createTempDirectory("lola-models").toFile()
         root.mkdirs()

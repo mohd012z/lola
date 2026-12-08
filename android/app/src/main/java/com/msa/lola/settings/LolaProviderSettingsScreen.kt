@@ -12,7 +12,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.msa.lola.cloud.MindaProviderDefaults
+import com.msa.lola.cloud.ProviderEntryPolicy
 import com.msa.lola.cloud.ProviderFactory
 import com.msa.lola.cloud.ProviderProbe
 import com.msa.lola.data.ProviderConfig
@@ -38,9 +38,9 @@ fun LolaProviderSettingsScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var id by remember { mutableStateOf(MindaProviderDefaults.ID) }
-    var baseUrl by remember { mutableStateOf(MindaProviderDefaults.BASE_URL) }
-    var model by remember { mutableStateOf(MindaProviderDefaults.MODEL) }
+    var id by remember { mutableStateOf("") }
+    var baseUrl by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Enter a provider to configure cloud injection.") }
@@ -55,7 +55,7 @@ fun LolaProviderSettingsScreen(
         }
         OutlinedTextField(
             value = id, onValueChange = { id = it }, label = { Text("Provider id") },
-            modifier = Modifier.fillMaxWidth(), enabled = id.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Base URL (https)") },
@@ -80,7 +80,8 @@ fun LolaProviderSettingsScreen(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
-                if (id.isBlank() || model.isBlank()) { status = "Provider id and model are required."; return@Button }
+                if (id.isBlank() || model.isBlank() || baseUrl.isBlank()) { status = "Provider id, HTTPS URL and model are required."; return@Button }
+                if (!ProviderEntryPolicy.allowed(id, baseUrl)) { status = "Unsupported provider or invalid HTTPS URL."; return@Button }
                 val cfg = ProviderConfig(id, baseUrl, model, true)
                 status = "Testing…"
                 scope.launch {
@@ -88,7 +89,8 @@ fun LolaProviderSettingsScreen(
                 }
             }) { Text("Test connection") }
             Button(onClick = {
-                if (id.isBlank() || model.isBlank()) { status = "Provider id and model are required."; return@Button }
+                if (id.isBlank() || model.isBlank() || baseUrl.isBlank()) { status = "Provider id, HTTPS URL and model are required."; return@Button }
+                if (!ProviderEntryPolicy.allowed(id, baseUrl)) { status = "Unsupported provider or invalid HTTPS URL."; return@Button }
                 scope.launch {
                     configRepo.save(ProviderConfig(id, baseUrl, model, true))
                     if (token.isNotBlank()) secrets.put(id, token)

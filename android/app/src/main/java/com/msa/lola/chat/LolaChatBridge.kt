@@ -52,7 +52,7 @@ class LolaChatBridge(private val controller: LolaRuntimeController) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return ChatBridgeState.Failed("Enter a message.")
         return try {
-            val answer = controller.submit(clean, mode)
+            val answer = withContext(Dispatchers.IO) { controller.submit(clean, mode) }
             val result = answer.result
             ChatBridgeState.Ready(
                 response = LolaResponseV1(

@@ -8,7 +8,7 @@ class GgufModelStore(private val root: File) {
 
     init { root.mkdirs() }
 
-    fun import(name: String, input: InputStream): StoredModel {
+    fun import(name: String, input: InputStream, onProgress: (Long) -> Unit = {}): StoredModel {
         require(name.endsWith(".gguf", ignoreCase = true)) { "Select a .gguf model" }
         val safeName = name.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
@@ -16,9 +16,27 @@ class GgufModelStore(private val root: File) {
         val tmp = File(root, "$safeName.part")
         val target = File(root, safeName)
         try {
-            input.use { source -> tmp.outputStream().use { source.copyTo(it, 1024 * 1024) } }
+            input.use { source ->
+                tmp.outputStream().use { output ->
+                    val buffer = ByteArray(1024 * 1024)
+                    var copied = 0L
+                    var reported = 0L
+                    while (true) {
+                        val n = source.read(buffer)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        output.write(buffer, 0, n)
+                        copied += n
+                        if (copied - reported >= 4L * 1024 * 1024) {
+                            onProgress(copied)
+                            reported = copied
+                        }
+                    }
+                    onProgress(copied)
+                }
+            }
             require(tmp.length() >= 4) { "GGUF file is empty" }
-            val magic = tmp.inputStream().use { it.readNBytes(4) }
+            val magic = ByteArray(4).also { header -> java.io.DataInputStream(tmp.inputStream()).use { it.readFully(header) } }
             require(magic.contentEquals(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte()))) {
                 "Invalid GGUF header"
             }

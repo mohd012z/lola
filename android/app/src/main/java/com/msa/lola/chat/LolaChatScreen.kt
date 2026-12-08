@@ -9,14 +9,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun LolaChatScreen(response: LolaResponseV1, onAction: (ActionUi) -> Unit = {}) {
+fun LolaChatScreen(response: LolaResponseV1, embedded: Boolean = false, onAction: (ActionUi) -> Unit = {}) {
     var showEvidence by remember { mutableStateOf(false) }
     var showFlow by remember { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+        if (embedded) Modifier.fillMaxWidth().padding(4.dp)
+        else Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("LOLA", style = MaterialTheme.typography.headlineMedium)
+        if (!embedded) Text("LOLA", style = MaterialTheme.typography.headlineMedium)
         val b = response.breadcrumb
         if (b.task.isNotBlank()) {
             Text(listOf(b.project, b.focus, b.task, b.stage).filter { it.isNotBlank() }.joinToString(" › "),
@@ -24,7 +25,7 @@ fun LolaChatScreen(response: LolaResponseV1, onAction: (ActionUi) -> Unit = {}) 
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (response.answer.lead.isNotBlank()) Text(response.answer.lead, style = MaterialTheme.typography.titleMedium)
+                if (response.answer.lead.isNotBlank()) Text(response.answer.lead, style = MaterialTheme.typography.bodyLarge)
                 response.answer.sections.forEach { section ->
                     Text(section.title, style = MaterialTheme.typography.labelLarge)
                     Text(section.text)

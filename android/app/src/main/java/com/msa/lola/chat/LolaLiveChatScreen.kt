@@ -11,6 +11,12 @@ import androidx.compose.ui.Modifier
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import android.content.Intent
+import android.net.Uri
 import com.msa.lola.work.OfflineWorkIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,6 +56,10 @@ fun LolaLiveChatScreen(
     var agentProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    var lastSubmitted by rememberSaveable { mutableStateOf("") }
+    var sendNotice by remember { mutableStateOf("") }
+    val starterUrl = "https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q2_K.gguf?download=true"
     val workIndex = remember { OfflineWorkIndex(context.contentResolver, java.io.File(context.filesDir, "mseepee-work")) }
     var workStatus by remember { mutableStateOf("No offline folder indexed") }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -61,28 +71,32 @@ fun LolaLiveChatScreen(
             } catch (e: Exception) { "Index failed: ${e.message ?: "unknown"}" }
         }
     }
-    var modelStatus by remember { mutableStateOf("No GGUF model loaded") }
+    val modelStatus by modelLoader.status.collectAsState()
+    var modelError by remember { mutableStateOf("") }
     var modelBusy by remember { mutableStateOf(true) }
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null && !modelBusy) {
             modelBusy = true
-            modelStatus = "Loading GGUF…"
-            try {
-                modelStatus = modelLoader.importAndLoad(uri).detail
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                modelStatus = "Model load failed: ${e.message ?: "unknown"}"
-            } finally { modelBusy = false }
+            modelError = ""
+            sendNotice = ""
+            scope.launch {
+                try {
+                    modelLoader.importAndLoad(uri)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    modelError = "Model load failed: ${e.message ?: "unknown"}"
+                } finally { modelBusy = false }
+            }
         }
     }
     LaunchedEffect(Unit) {
         try {
-            modelStatus = modelLoader.restoreActive().detail
+            modelLoader.restoreActive()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            modelStatus = "Model restore failed: ${e.message ?: "unknown"}"
+            modelError = "Model restore failed: ${e.message ?: "unknown"}"
         } finally { modelBusy = false }
     }
 
@@ -107,6 +121,52 @@ fun LolaLiveChatScreen(
     }
 
     val loading = state is ChatBridgeState.Loading
+    val statusText = modelError.ifBlank { modelStatus }
+    fun send() {
+        if (state is ChatBridgeState.Loading || prompt.isBlank()) return
+        if (modelBusy) {
+            sendNotice = "Model operation in progress: $statusText"
+            return
+        }
+        val submitted = prompt.trim()
+        lastSubmitted = submitted
+        sendNotice = ""
+        focus.clearFocus(force = true)
+        stopRequested = false
+        state = ChatBridgeState.Loading
+        agentProgress = if (agentMode || mseepeeMode) "agent • starting" else ""
+        scope.launch {
+            try {
+                if (stopRequested) {
+                    state = ChatBridgeState.Stopped
+                    return@launch
+                }
+                val next = if (mseepeeMode) {
+                    if (submitted.startsWith("/search-work ")) {
+                        val hits = withContext(Dispatchers.IO) {
+                            workIndex.search(submitted.removePrefix("/search-work "))
+                        }
+                        ChatBridgeState.OfflineWorkResults(
+                            if (hits.isEmpty()) "No local indexed matches."
+                            else "OFFLINE WORK RESULTS (not sent to cloud):\n" +
+                                hits.joinToString("\n---\n").take(12000)
+                        )
+                    } else bridge.submitMseepee(submitted)
+                } else if (agentMode) {
+                    bridge.submitAgent(submitted)
+                } else {
+                    bridge.submit(submitted, mode)
+                }
+                state = if (stopRequested) ChatBridgeState.Stopped else next
+                if (state is ChatBridgeState.Ready || state is ChatBridgeState.OfflineWorkResults) prompt = ""
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state = if (stopRequested) ChatBridgeState.Stopped
+                    else ChatBridgeState.Failed(e.message ?: "Request failed. Check model or provider settings.")
+            }
+        }
+    }
     val selectedMode = when {
         mseepeeMode -> "MSEEPEE"
         agentMode -> "Agent"
@@ -125,7 +185,7 @@ fun LolaLiveChatScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Mode: $selectedMode")
-                    Text("Model: $modelStatus")
+                    Text("GGUF: $statusText")
                     Text("Workspace: $workStatus")
                     Text("Local only prevents cloud fallback. Agent, MSEEPEE, Auto and Hybrid may use configured providers.",
                         style = MaterialTheme.typography.bodySmall)
@@ -135,14 +195,14 @@ fun LolaLiveChatScreen(
         )
     }
     Column(
-        Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("MSA.LOLA", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Box {
-                TextButton(onClick = { modeMenu = true }, enabled = !loading && !modelBusy,
+                TextButton(onClick = { modeMenu = true }, enabled = !loading,
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("$selectedMode ▾") }
                 DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                     RoutingMode.entries.forEach { item ->
@@ -164,18 +224,25 @@ fun LolaLiveChatScreen(
                     })
                 }
             }
-            TextButton(onClick = { showSettings = true }, enabled = !loading && !modelBusy,
+            TextButton(onClick = { showSettings = true }, enabled = !loading,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text("Settings") }
         }
         TextButton(onClick = { showStatus = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             contentPadding = PaddingValues(horizontal = 4.dp)) {
-            Text(modelStatus, style = MaterialTheme.typography.labelMedium,
+            Text(statusText, style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("Details")
         }
         HorizontalDivider()
 
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f, fill = true).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (lastSubmitted.isNotBlank()) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.align(Alignment.End)) {
+                    SelectionContainer { Text(lastSubmitted, Modifier.padding(12.dp)) }
+                }
+            }
             when (val current = state) {
                 ChatBridgeState.Idle -> Column(Modifier.fillMaxWidth().padding(top = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -202,14 +269,17 @@ fun LolaLiveChatScreen(
                     SelectionContainer { Text(current.text) }
                 }
                 is ChatBridgeState.Failed -> Card(Modifier.fillMaxWidth()) {
-                    Text(current.message, Modifier.padding(16.dp))
+                    Column(Modifier.padding(12.dp)) {
+                        Text(current.message)
+                        Text("Check GGUF status or configure a provider in Settings.", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 is ChatBridgeState.Ready -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         if (current.local) "LOCAL • ${current.provider}" else "PROVIDER • ${current.provider}",
                         style = MaterialTheme.typography.labelMedium,
                     )
-                    LolaChatScreen(current.response)
+                    LolaChatScreen(current.response, embedded = true)
                     // Phase A: agent provenance card — how the answer was
                     // produced and which lola tools the cloud model ran.
                     val a = current.agent
@@ -235,18 +305,28 @@ fun LolaLiveChatScreen(
         }
 
         HorizontalDivider()
+        if (sendNotice.isNotBlank()) Text(sendNotice, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom) {
             Box {
-                OutlinedButton(onClick = { attachMenu = true }, enabled = !loading && !modelBusy,
+                OutlinedButton(onClick = { attachMenu = true }, enabled = !loading,
                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                     contentPadding = PaddingValues(0.dp)) { Text("+", style = MaterialTheme.typography.titleLarge) }
                 DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
                     DropdownMenuItem(text = { Text("Import Work folder") }, onClick = {
                         attachMenu = false; folderPicker.launch(null)
                     })
-                    DropdownMenuItem(text = { Text("Select GGUF model") }, onClick = {
+                    DropdownMenuItem(text = { Text("Import GGUF model") }, enabled = !modelBusy, onClick = {
                         attachMenu = false; modelPicker.launch(arrayOf("application/octet-stream", "application/*"))
+                    })
+                    DropdownMenuItem(text = { Text("Download small GGUF · 88 MB") }, onClick = {
+                        attachMenu = false
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(starterUrl)))
+                            sendNotice = "Download in browser, then + → Import GGUF model from Downloads."
+                        } catch (e: Exception) {
+                            sendNotice = "Cannot open download link. Use an Android browser."
+                        }
                     })
                     DropdownMenuItem(text = { Text("Workspace & model details") }, onClick = {
                         attachMenu = false; showStatus = true
@@ -255,12 +335,14 @@ fun LolaLiveChatScreen(
             }
             OutlinedTextField(
                 value = prompt,
-                onValueChange = { prompt = it },
+                onValueChange = { prompt = it; sendNotice = "" },
                 modifier = Modifier.weight(1f),
                 label = { Text(if (mseepeeMode) "MSEEPE task" else if (agentMode) "Message (agent)" else "Message") },
                 enabled = !loading,
                 minLines = 1,
                 maxLines = 4,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
             )
             // P45 (thread P19E, §9 Concurrency): Stop mid-generation — the
             // transport aborts the live connection, the session is CANCELLED,
@@ -268,39 +350,12 @@ fun LolaLiveChatScreen(
             if (loading) {
                 Button(onClick = {
                     stopRequested = true
-                    if (!bridge.stopCurrent()) state = ChatBridgeState.Stopped
+                    bridge.stopCurrent() // Keep admission closed until the current coroutine returns.
                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop") }
             } else {
                 Button(
-                    onClick = {
-                        val submitted = prompt
-                        stopRequested = false
-                        state = ChatBridgeState.Loading
-                        agentProgress = if (agentMode || mseepeeMode) "agent • starting" else ""
-                        scope.launch {
-                            val next = if (mseepeeMode) {
-                                if (submitted.startsWith("/search-work ")) {
-                                    val hits = withContext(Dispatchers.IO) {
-                                        workIndex.search(submitted.removePrefix("/search-work "))
-                                    }
-                                    ChatBridgeState.OfflineWorkResults(
-                                        if (hits.isEmpty()) "No local indexed matches."
-                                        else "OFFLINE WORK RESULTS (not sent to cloud):\n" +
-                                            hits.joinToString("\n---\n").take(12000)
-                                    )
-                                } else bridge.submitMseepee(submitted)
-                            } else if (agentMode) {
-                                bridge.submitAgent(submitted)
-                            } else {
-                                bridge.submit(submitted, mode)
-                            }
-                            // P45: a late completion after the user pressed Stop
-                            // updates nothing — Stopped wins (no stale state).
-                            state = if (stopRequested) ChatBridgeState.Stopped else next
-                            if (state is ChatBridgeState.Ready) prompt = ""
-                        }
-                    },
-                    enabled = prompt.isNotBlank() && !modelBusy,
+                    onClick = { send() },
+                    enabled = prompt.isNotBlank(),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(if (agentMode || mseepeeMode) "Run" else "Send") }
             }
