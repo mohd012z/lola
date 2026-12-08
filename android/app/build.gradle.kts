@@ -5,6 +5,9 @@ plugins {
 }
 
 android {
+    // Both Android builds compile the same policy and regression tests.
+    sourceSets.getByName("main").java.srcDir("../../core/src/main/kotlin")
+    sourceSets.getByName("test").java.srcDir("../../core/src/test/kotlin")
     namespace = "com.msa.lola"
     compileSdk = 35
 
