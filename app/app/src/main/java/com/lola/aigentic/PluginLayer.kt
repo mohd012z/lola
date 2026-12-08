@@ -159,7 +159,8 @@ open class ChatClient {
     fun diagnose(p: Provider): String {
         val base = p.baseUrl.trimEnd('/').removeSuffix("/v1")
         val host = URL(base).host
-        val msa = mapOf("mohd012z-msa-hf-chat-turbo.hf.space" to "msa-hf-chat-turbo",
+        val msa = mapOf("mohd012z-msa-ai-hub.hf.space" to "msa-ai-hub",
+                        "mohd012z-msa-hf-chat-turbo.hf.space" to "msa-hf-chat-turbo",
                         "mohd012z-msa-hf-chat.hf.space" to "msa-hf-chat")
         val repo = msa[host]
         fun get(address: String): String {
@@ -195,9 +196,33 @@ open class ChatClient {
      *  https://api.openai.com) — the client appends /v1/chat/completions. */
     open fun complete(p: Provider, messages: List<ChatMessage>): String = request(p,messages,null)
 
-    /** Opt-in SSE for compatible endpoints. No automatic retry or paid fallback. */
+    /** Only the known CPU Space has this explicitly observed JSON-only contract. */
+    internal fun msaCpuSpace(p:Provider):Boolean=runCatching{
+        val u=URL(p.baseUrl)
+        u.protocol=="https"&&u.host.equals("mohd012z-msa-ai-hub.hf.space",true)&&
+            u.userInfo==null&&u.query==null&&u.ref==null&&u.path.trimEnd('/') in listOf("","/v1")&&
+            (u.port==-1||u.port==443)
+    }.getOrDefault(false)
+
+    internal fun prepareMessages(p:Provider,messages:List<ChatMessage>):List<ChatMessage>{
+        if(!msaCpuSpace(p))return messages.takeLast(32)
+        require(messages.isNotEmpty()){"Empty chat"}
+        val first=messages.firstOrNull()?.takeIf{it.role=="system"}
+        val last=messages.last()
+        val pinned=if(first!=null&&messages.size>1)listOf(first,last)else listOf(last)
+        var remaining=6000-pinned.sumOf{it.content.length}
+        require(remaining>=0){"MSA CPU Space: current request and system instructions exceed 6000 characters; shorten the request"}
+        val from=if(first!=null)1 else 0
+        val recent=mutableListOf<ChatMessage>()
+        for(m in messages.subList(from.coerceAtMost(messages.lastIndex),messages.lastIndex).asReversed()){
+            if(recent.size+pinned.size>=24||m.content.length>remaining)break
+            recent.add(0,m);remaining-=m.content.length
+        }
+        return (if(first!=null&&messages.size>1)listOf(first)else emptyList())+recent+last
+    }
+    /** Opt-in SSE only when supported; no automatic retry or paid fallback. */
     fun completeStreaming(p: Provider, messages: List<ChatMessage>, onText: (String) -> Unit): String =
-        request(p,messages,onText)
+        if(msaCpuSpace(p))request(p,messages,null).also(onText)else request(p,messages,onText)
 
     private fun request(p: Provider, messages: List<ChatMessage>, onText: ((String) -> Unit)?): String {
         val base = p.baseUrl.trimEnd('/')
@@ -206,6 +231,7 @@ open class ChatClient {
         require(url.protocol=="https"||url.protocol=="http"){"Only HTTP(S) endpoints supported"}
         require(url.userInfo==null){"Credentials in URL are not supported"}
         require(url.protocol=="https"||p.apiKey.isBlank()){"Use HTTPS for credentials"}
+        val prepared=prepareMessages(p,messages)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             instanceFollowRedirects = false
@@ -228,7 +254,7 @@ open class ChatClient {
             append("\"")
             if (onText != null) append(",\"stream\":true")
             append(",\"messages\":[")
-            messages.takeLast(32).forEachIndexed { i, m ->
+            prepared.forEachIndexed { i, m ->
                 if (i > 0) append(",")
                 append("{\"role\":\"")
                 append(J.esc(m.role.ifBlank { "user" }))
