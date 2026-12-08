@@ -58,6 +58,24 @@ class KnowledgePrivacyTest {
             assertEquals("SECRET_PRIVATE_REQUEST invoiceTotal",sessions.load(r.activeSession!!).first().content)
         }finally{root.deleteRecursively()}
     }
+    @Test fun privateAttachmentDraftIsRejectedBeforeProviderCall(){
+        val root=Files.createTempDirectory("lola-private-attachment").toFile()
+        try{
+            val sessions=ChatSessions(File(root,"chat"))
+            val providers=ProviderStore(File(root,"providers"))
+            providers.save(Provider("stub","stub","https://example.invalid","","model",true))
+            val client=object:ChatClient(){
+                override fun complete(p:Provider,messages:List<ChatMessage>):String=error("No provider call for private attachment")
+            }
+            val runner=ChatRunner(providers,sessions,client,{error("No planner")},{"system"},{""},{""})
+            val draft="Attached file \"private.kt\" (10 bytes):\nSECRET_SOURCE"
+            runner.run(draft,false)
+            val log=sessions.load(runner.activeSession!!)
+            assertTrue(log.first().localOnly)
+            assertTrue(log.last().content.contains("No files were sent"))
+            assertFalse(BrainMemory.safeForOnline(ChatMessage("user",draft)))
+        }finally{root.deleteRecursively()}
+    }
     @Test fun profileUsesLocalModelAndKnowledgeAndNeverCloud(){
         val root=Files.createTempDirectory("lola-profile-routing").toFile()
         try{

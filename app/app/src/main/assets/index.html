@@ -873,6 +873,7 @@ function attachWork(){
   openSheet('sheet-attach');
 }
 function attachFile(f){
+  if(!Lola.localOnly()){alert('Select Local Only in Plugins to attach private files.');return}
   let j;try{j=JSON.parse(Lola.chatState())}catch(e){return}
   let r;try{r=JSON.parse(Lola.readFilePreview(j.active_work,f.file_id))}catch(e){alert('read: '+e.message);return}
   if(r.error){alert(r.error);return}
@@ -888,6 +889,7 @@ function attachFile(f){
   $('statusLine').textContent='File attached to the composer — press Send when ready';
 }
 function attachFolder(f){
+  if(!Lola.localOnly()){alert('Select Local Only in Plugins to use private folders.');return}
   const msg='Folder reference \"'+f.name+'\" is available in the active work (read on demand). Use agent mode (⚡) to list its contents and read specific files.\n\nAsk me about this folder: ';
   const inp=$('chatInput');
   inp.value=(inp.value.trim()?inp.value.trim()+'\n\n':'')+msg;

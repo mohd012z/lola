@@ -788,7 +788,8 @@ class MainActivity : AppCompatActivity() {
             val invocation=runCatching{knowledge.invocation(msg)}
             val profile=invocation.getOrNull()
             val query=profile?.request?:msg
-            val command=archiveBrain.command(msg,"chat",sid)?:knowledge.command(msg,requestWork)
+            val blockedPrivate=!localRoute&&(KnowledgeRouting.privateAttachment(msg)||(useAgent&&requestWork!=null&&FastContext.wantsEvidence(msg)))
+            val command=if(blockedPrivate)"[LOCAL access] Select Local Only to inspect or attach private workspace files. No files were sent to the provider." else archiveBrain.command(msg,"chat",sid)?:knowledge.command(msg,requestWork)
                 ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
             val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching {
                 val old=archiveBrain.context(query,"chat",sid,online=!localRoute,crossOnline=shareOnlineRecall())
@@ -1418,7 +1419,7 @@ class MainActivity : AppCompatActivity() {
                     val invocation=runCatching{knowledge.invocation(msg)}
                     val profile=invocation.getOrNull()
                     val query=profile?.request?:msg
-                    val command=archiveBrain.command(msg,"assistant",sid)?:knowledge.command(msg,null)
+                    val command=if(!localRoute&&KnowledgeRouting.privateAttachment(msg))"[LOCAL access] Select Local Only for private file excerpts. No files were sent to the provider." else archiveBrain.command(msg,"assistant",sid)?:knowledge.command(msg,null)
                         ?:invocation.exceptionOrNull()?.let{"[AGENT PROFILE] "+it.message}
                     val memory=if(command==null&&(localRoute||provider!=null)&&(profile==null||localRoute))runCatching {
                         val old=archiveBrain.context(query,"assistant",sid,online=!localRoute,crossOnline=shareOnlineRecall())
