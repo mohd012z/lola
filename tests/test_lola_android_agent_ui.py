@@ -213,3 +213,36 @@ def test_screen_without_agent_toggle_fails(tmp_path):
     assert r["passed"] is False
     by = {c["check"]: c["ok"] for c in r["checks"]}
     assert by["screen_agent_toggle"] is False
+
+
+COMPACT_SCREEN_KT = SCREEN_KT.replace(
+    "var agentMode by remember { mutableStateOf(false) }",
+    "var agentMode by rememberSaveable { mutableStateOf(false) }",
+).replace(
+    'FilterChip(selected = agentMode, onClick = { agentMode = !agentMode }, label = { Text("Agent") })',
+    '''TextButton(onClick = { modeMenu = true }) { Text("Mode") }
+    DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+        DropdownMenuItem(text = { Text("Agent · cloud capable") }, onClick = {
+            agentMode = true; mseepeeMode = false; modeMenu = false
+        })
+        DropdownMenuItem(text = { Text("Auto") }, onClick = {
+            mode = item; agentMode = false; mseepeeMode = false; modeMenu = false
+        })
+    }''',
+)
+
+
+def test_compact_menu_exposes_agent_and_preserves_routing(tmp_path):
+    root = _synthetic_root(tmp_path)
+    p = root / "android/app/src/main/java/com/msa/lola/chat/LolaLiveChatScreen.kt"
+    p.write_text(COMPACT_SCREEN_KT, encoding="utf-8")
+    assert run_android_agent_ui_smoke(root)["passed"] is True
+
+
+def test_compact_menu_without_agent_activation_fails(tmp_path):
+    root = _synthetic_root(tmp_path)
+    p = root / "android/app/src/main/java/com/msa/lola/chat/LolaLiveChatScreen.kt"
+    p.write_text(COMPACT_SCREEN_KT.replace("agentMode = true;", "agentMode = false;"), encoding="utf-8")
+    r = run_android_agent_ui_smoke(root)
+    assert r["passed"] is False
+    assert {c["check"]: c["ok"] for c in r["checks"]}["screen_agent_toggle"] is False
