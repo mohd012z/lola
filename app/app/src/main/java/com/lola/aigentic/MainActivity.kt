@@ -79,6 +79,8 @@ class MainActivity : AppCompatActivity() {
         val callback=authCompletion
         authCompletion=null
         callback?.invoke(ok,detail)
+        if(AppSecurity.enabled(this)&&!appLocked&&!isFinishing&&!isDestroyed&&
+            !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))showLocked()
     }
     private fun authenticate(callback:(Boolean,String)->Unit){
         if(authInFlight)return
@@ -925,7 +927,8 @@ class MainActivity : AppCompatActivity() {
                         else "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
                 }
             }
-            chatSessions.append(sid, ChatMessage("assistant", reply))
+            val archivedReply=if(localRoute&&command==null)KnowledgeRouting.localReply(reply) else reply
+            chatSessions.append(sid, ChatMessage("assistant", archivedReply))
           } catch (e: Exception) {
             chatError = "chat failed: " + (e.message ?: e.javaClass.simpleName)
           } catch (e: LinkageError) {
@@ -1050,7 +1053,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun envelopeJson(): String = guarded { 
+        fun envelopeJson(): String = guarded {
             Envelope.build(
                 runtime = Envelope.RUNTIME_ANDROID,
                 models = modelStore.listModels().associate { it.modelId to it.totalParams },
@@ -1434,7 +1437,8 @@ class MainActivity : AppCompatActivity() {
                             add(ChatMessage("user", msg))
                         })
                     } else "[L0] Select an active GGUF or enable a cloud provider."
-                    assistantSessions.append(sid, ChatMessage("assistant", reply))
+                    val archivedReply=if(localRoute&&command==null)KnowledgeRouting.localReply(reply) else reply
+                    assistantSessions.append(sid, ChatMessage("assistant", archivedReply))
                 } catch (e: Exception) {
                     assistantError = e.message ?: e.javaClass.simpleName
                     runCatching { assistantSessions.append(sid, ChatMessage("assistant", "[AI error] " + assistantError)) }
@@ -1826,7 +1830,7 @@ class MainActivity : AppCompatActivity() {
         fun skillNote(role: String): String = guarded { runCatching { SkillMemory.note(File(filesDir, "models"), role) }.getOrDefault("") }
 
         @android.webkit.JavascriptInterface
-        fun saveSkillNote(role: String, note: String): Boolean = guarded { 
+        fun saveSkillNote(role: String, note: String): Boolean = guarded {
             runCatching { SkillMemory.save(File(filesDir, "models"), role, note); true }.getOrDefault(false) }
 
         @android.webkit.JavascriptInterface

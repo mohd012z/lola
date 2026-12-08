@@ -22,7 +22,7 @@ class BrainMemory(private val archives:List<Archive>,private val works:WorksStor
         fun reuseIntent(text:String):Boolean=reuse.containsMatchIn(text)
         fun isCommand(text:String):Boolean = text.trim().let { it=="/memory"||it.startsWith("/memory ")||it=="/recall"||it.startsWith("/recall ")||it=="/reuse"||it.startsWith("/reuse ") }
         fun usable(m:ChatMessage):Boolean = (m.role=="user"||m.role=="assistant") && !KnowledgeRouting.privateMessage(m) && !isCommand(m.content) && !(m.role=="assistant"&&failure.any{m.content.startsWith(it)})
-        fun safeForOnline(m:ChatMessage):Boolean = usable(m)&&!credentials.containsMatchIn(m.content)
+        fun safeForOnline(m:ChatMessage):Boolean = usable(m)&&!KnowledgeRouting.localOnlyMessage(m)&&!credentials.containsMatchIn(m.content)
         private fun priorFailure(m:ChatMessage):Boolean=m.role=="assistant"&&!m.content.startsWith("[MEMORY]")&&failure.any{m.content.startsWith(it)}
         private fun observed(m:ChatMessage):Boolean=m.role=="tool"&&(m.content.contains("E1 observed:")||m.content.contains("E2 cited-local:")||m.content.startsWith("Saved separate copy:")||m.content.contains("Selected sources:"))
         private fun lesson(m:ChatMessage):Boolean=(priorFailure(m)||observed(m))&&!credentials.containsMatchIn(m.content)

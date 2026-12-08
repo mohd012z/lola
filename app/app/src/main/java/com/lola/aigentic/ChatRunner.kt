@@ -131,7 +131,8 @@ class ChatRunner(
                         "model in the drawer → Plugins. The message was stored; retry when fixed."
                 }
             }
-            sessions.append(sid, ChatMessage("assistant", reply))
+            val archivedReply=if(localRoute&&command==null&&knowledge!=null)KnowledgeRouting.localReply(reply)else reply
+            sessions.append(sid, ChatMessage("assistant", archivedReply))
             onReply(reply)
         } finally {
             busy = false
