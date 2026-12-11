@@ -122,6 +122,7 @@ class ChatOverlayService : Service() {
         val sessions = ChatSessions(File2(ctx, "overlay-chat"))
         val worksStore = WorksStore(File2(ctx, "works"))
         val client = ChatClient()
+        val memory = KnowledgeMemory(ctx)
         runner = ChatRunner(
             store = providerStore,
             sessions = sessions,
@@ -139,11 +140,18 @@ class ChatOverlayService : Service() {
             },
             template = { "You are LOLA (portable Android runtime, mini chat overlay). Be concise." },
             workContext = { "overlay mini chat" },
-            statusLine = { "" },
+            statusLine = { LocalGguf.readiness(File2(ctx, "models")) },
             onReply = {},
-            localOnly = { LocalGguf.offline(File2(ctx, "models")) },
+            localOnly = { true },
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },
-            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template) }
+            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template, "overlay:" + (runner?.activeSession ?: "default")) },
+            directAnswer = { msg, history, template -> FrugalChat.answer(File2(ctx,"models"),msg,history,template,"overlay:"+(runner?.activeSession?:"default"),0L) },
+            cognition = { sid,msg,history,status ->
+                try { memory.answer("overlay:"+sid,msg,history,status) } catch(e:Exception) {
+                    if(msg.trim().startsWith("/remember",true) || msg.trim().startsWith("/knowledge",true) || msg.trim().startsWith("/recall",true)) LocalCognition.Result("L0","Local knowledge storage unavailable; no write confirmed.")
+                    else LocalCognition.answer(msg,history,status)
+                }
+            }
         )
         runner?.activeSession = sessions.list().firstOrNull()?.id
     }
@@ -205,6 +213,18 @@ class ChatOverlayService : Service() {
         header.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         })
+        val stop=TextView(this).apply { text="■";textSize=16f;setTextColor(Color.LTGRAY);setPadding(dp(10f),0,dp(8f),0) }
+        stop.setOnClickListener { runner?.activeSession?.let { LocalGguf.stop("overlay:" + it) } }
+        val test=TextView(this).apply { text="TEST"; textSize=12f;setTextColor(Color.LTGRAY);setPadding(dp(8f),dp(6f),dp(8f),dp(6f)) }
+        test.setOnClickListener {
+            val menu=android.widget.PopupMenu(this,test)
+            val commands=listOf("Runtime status" to "/status","Local logic (no GGUF)" to "/test-local","GGUF inference" to "/model-test")
+            commands.forEachIndexed { index,pair -> menu.menu.add(0,index, index,pair.first) }
+            menu.setOnMenuItemClickListener { item -> sendCommand(commands[item.itemId].second,false);true }
+            menu.show()
+        }
+        header.addView(test)
+        header.addView(stop)
         header.addView(close)
 
         msgsView = TextView(this).apply {
@@ -294,14 +314,19 @@ class ChatOverlayService : Service() {
 
     private fun sendInput() {
         val text = input?.text?.toString()?.trim() ?: return
+        sendCommand(text,true)
+    }
+
+    private fun sendCommand(text:String,clearDraft:Boolean) {
         if (text.isEmpty()) return
         val r=runner ?: return
-        if(r.busy || input?.isEnabled==false)return
-        input?.setText("");input?.isEnabled=false
+        if(r.busy || input?.isEnabled==false){ android.widget.Toast.makeText(this,"Chat Bubble busy; use STOP first",android.widget.Toast.LENGTH_SHORT).show();return }
+        if(clearDraft)input?.setText("")
+        input?.isEnabled=false
         thread(name="lola-mini-send"){
             try {
                 val daily=DailyAndroid.command(this,text)
-                if(daily==null)r.run(text,false) else {val sid=r.ensureSession();r.sessions.append(sid,ChatMessage("local_user",text));r.sessions.append(sid,ChatMessage("local_assistant",daily))}
+                if(daily==null)r.run(text,text.startsWith("/auto ",true)) else {val sid=r.ensureSession();r.sessions.append(sid,ChatMessage("local_user",text));r.sessions.append(sid,ChatMessage("local_assistant",daily))}
             } finally {mainHandler.post{input?.isEnabled=true}}
         }
     }

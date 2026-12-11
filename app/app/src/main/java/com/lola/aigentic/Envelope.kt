@@ -95,7 +95,10 @@ object Envelope {
             RUNTIME_WEB -> BASE_BUDGET_WEB
             RUNTIME_DESKTOP -> BASE_BUDGET_DESKTOP
             else -> BASE_BUDGET_ANDROID
-        }
+        },
+        runtimeStrict: Boolean = false,
+        externalEligible: Boolean = hasNetwork,
+        internalExecutors: Set<String> = emptySet()
     ): Envelope {
         val tiers = mutableListOf<ModelTier>()
         val excluded = mutableSetOf<String>()
@@ -104,7 +107,7 @@ object Envelope {
         val scoped: Map<String, Long?> =
             if (activeModelId != null && models.containsKey(activeModelId))
                 mapOf(activeModelId to models[activeModelId])
-            else models
+            else if (runtimeStrict) emptyMap() else models
 
         if (activeModelId != null && models.containsKey(activeModelId)) {
             reasons += "binding: active model $activeModelId"
@@ -135,12 +138,12 @@ object Envelope {
             reasons += "L5/L6 excluded: no GGUF imported into this runtime's store"
         }
 
-        if (hasNetwork) {
+        if (hasNetwork && externalEligible) {
             tiers += ModelTier("remote_optional", "L7", REMOTE_COST_RANK, "remote")
             reasons += "L7 available: network present"
         } else {
             excluded += "L7"
-            reasons += "L7 excluded: no network"
+            reasons += if (hasNetwork) "L7 excluded: no eligible external route" else "L7 excluded: no network"
         }
 
         if (!humanAvailable) {
@@ -148,11 +151,14 @@ object Envelope {
             reasons += "L8 excluded: human escalation disabled"
         }
 
+        if (runtimeStrict) excluded.addAll(listOf("L1","L2","L3","L4").filter { it !in internalExecutors })
+        if (runtimeStrict) reasons += "L1-L4: only registered bounded executors; not full governed kernel"
         val order = listOf("L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8")
         val reachable = order.filter { lvl ->
             when (lvl) {
                 "L5", "L6", "L7" -> tiers.any { it.ladderLevel == lvl }
                 "L8" -> humanAvailable
+                "L1", "L2", "L3", "L4" -> !runtimeStrict || lvl in internalExecutors
                 else -> true
             }
         }

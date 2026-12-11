@@ -166,7 +166,7 @@ def run_loop(
         "evidence_available": True,
         "human_required": False,
     }
-    stopped = stop_condition(state) or "ANSWERED_WITH_EVIDENCE"
+    stopped = stop_condition(state) or "UNRESOLVED"
     return LoopReport(
         question=question, route=triage.route, stopped_by=stopped,
         evidence_ids=ev, confidence=conf, agents_used=0,
@@ -199,6 +199,8 @@ def learning_governor(report: LoopReport) -> str:
     if report.quarantined or report.confidence == "CONTRADICTED":
         return "REJECT"
     if (report.stopped_by == "ANSWERED_WITH_EVIDENCE"
+            and report.confidence == "SUPPORTED"
+            and report.evidence_ids
             and not report.violations
             and report.transfer_passed and report.regression_passed):
         return "PROMOTE"

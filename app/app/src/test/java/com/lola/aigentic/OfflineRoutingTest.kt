@@ -23,9 +23,12 @@ class OfflineRoutingTest {
                 localAnswer={_,_,_->"local test answer"})
             val sid = runner.ensureSession()
             sessions.bindProvider(sid,"cloud")
-            runner.run("hello",false)
+            runner.run("Explain photosynthesis",false)
             assertEquals(0,calls)
             assertEquals("local test answer",sessions.load(sid).last().content)
+            runner.run("hi",false)
+            assertEquals(0,calls)
+            assertEquals("Hello! How can I help?",sessions.load(sid).last().content)
         } finally { root.deleteRecursively() }
     }
 
@@ -61,12 +64,12 @@ class OfflineRoutingTest {
                 })
             val sid = runner.ensureSession()
             sessions.bindProvider(sid, "cloud")
-            runner.run("check status", true)
+            runner.run("audit source", true)
             assertEquals(1, agentCalls)
             assertEquals(2, localCalls)
             assertEquals(0, cloudCalls)
             assertEquals("(GGUF:local) local answer", sessions.load(sid).last().content)
-            runner.run("check again", true)
+            runner.run("audit source again", true)
             assertEquals(2, agentCalls)
             assertEquals(3, localCalls)
             assertEquals(0, cloudCalls)

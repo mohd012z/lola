@@ -12,7 +12,7 @@ package com.lola.aigentic
  *   - one request at a time ([busy]); state surfaced through @Volatile fields
  *     that the UIs poll.
  */
-class ChatRunner(
+internal class ChatRunner(
     val store: ProviderStore,
     val sessions: ChatSessions,
     val client: ChatClient,
@@ -23,7 +23,9 @@ class ChatRunner(
     val onReply: (String) -> Unit = {},
     val localOnly: () -> Boolean = { false },
     val localSelected: () -> Boolean = { false },
-    val localAnswer: ((String, List<ChatMessage>, String) -> String)? = null
+    val localAnswer: ((String, List<ChatMessage>, String) -> String)? = null,
+    val directAnswer: ((String, List<ChatMessage>, String) -> String)? = null,
+    internal val cognition: ((String, String, List<ChatMessage>, () -> String) -> LocalCognition.Result?)? = null
 ) {
     class ChatError(msg: String) : Exception(msg)
 
@@ -38,7 +40,7 @@ class ChatRunner(
             sessions.get(sid)?.providerId
                 ?.takeIf { it.isNotBlank() }
                 ?.takeIf { pid -> store.get(pid) != null }
-                ?.let { pid -> return store.get(pid) }
+                ?.let { pid -> return store.get(pid)?.takeIf { it.enabled } }
         }
         return store.active
     }
@@ -59,9 +61,15 @@ class ChatRunner(
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
             val localRoute = offline || (provider == null && localSelected())
-            if (!useAgent && localRoute) {
+            val status = { statusLine().ifBlank { "[L0] Local runtime available; model readiness not tested." } }
+            val fast = if(cognition!=null) cognition.invoke(sid,msg,history,status) else LocalCognition.answer(msg,history,status)
+            if (PublicWebSearch.query(msg) != null) {
+                reply = "[L7] Use public Chat for explicit web search."
+            } else if (fast != null) {
+                reply = LocalCognition.format(fast)
+            } else if ((!useAgent || !FastContext.wantsEvidence(msg)) && localRoute) {
                 reply = try {
-                    localAnswer?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")
+                    (directAnswer ?: localAnswer)?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")
                 } catch (e: Exception) {
                     lastError = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
@@ -96,7 +104,7 @@ class ChatRunner(
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", template()))
-                    addAll(history)
+                    // Legacy history is not implicitly exported.
                     add(ChatMessage("user", msg))
                 }
                 try {

@@ -50,14 +50,14 @@ class ChatRunnerTest {
         val client = CapturingClient()
         val runner = makeRunner(dir, store, sessions, client)
 
-        runner.run("hello", false)
+        runner.run("Explain photosynthesis", false)
         assertFalse(runner.busy)
         val sid = runner.activeSession
         assertNotNull(sid)
         val log = sessions.load(sid!!)
         assertEquals(2, log.size)
         assertEquals("user", log[0].role)
-        assertEquals("hello", log[0].content)
+        assertEquals("Explain photosynthesis", log[0].content)
         assertEquals("assistant", log[1].role)
         assertTrue(log[1].content.contains("L0"))
         assertTrue(log[1].content.contains("no provider enabled", true))
@@ -73,18 +73,18 @@ class ChatRunnerTest {
         val client = CapturingClient("real reply")
         val runner = makeRunner(dir, store, sessions, client)
 
-        runner.run("hi", false)
+        runner.run("Explain photosynthesis", false)
         val sid = runner.activeSession!!
         val log = sessions.load(sid)
         assertEquals("real reply", log.last().content)
         assertEquals("p1", client.lastProvider?.id)
         val msgs = client.lastMessages!!
         assertEquals("tpl", msgs.first().content)
-        assertEquals("hi", msgs.last().content)
+        assertEquals("Explain photosynthesis", msgs.last().content)
     }
 
     @Test
-    fun `session bound provider wins over global active`() {
+    fun `disabled session bound provider cannot be used`() {
         val dir = tmp()
         val store = ProviderStore(File(dir, "prov"))
         store.save(prov("global", "g", enabled = true))
@@ -96,8 +96,8 @@ class ChatRunnerTest {
         sessions.bindProvider(sid, "bound")
         runner.activeSession = sid
 
-        runner.run("hi", false)
-        assertEquals("bound", client.lastProvider?.id)
+        runner.run("Explain photosynthesis", false)
+        assertNull(client.lastProvider)
     }
 
     @Test
@@ -183,7 +183,7 @@ class ChatRunnerTest {
                 calls++
                 if (calls == 1) """[{"tool":"status","args":{},"rationale":"check"}]""" else "offline answer"
             })
-        runner.run("check status", true)
+        runner.run("audit source", true)
         assertEquals(2, calls)
         assertNull(client.lastMessages)
         assertTrue(sessions.load(runner.activeSession!!).last().content.contains("GGUF:local"))

@@ -56,6 +56,7 @@ class LadderDecision:
 def smallest_capability(
     *,
     gap_type: str,
+    deterministic_available: bool = False,
     knowledge_available: bool = False,
     experience_available: bool = False,
     derivable: bool = False,
@@ -78,6 +79,8 @@ def smallest_capability(
         return LadderDecision("L8", "none", "human_required")
 
     # Cheapest useful internal cognition first — always zero LLM calls.
+    if deterministic_available:
+        return LadderDecision("L0", "none", "deterministic_available")
     if knowledge_available:
         return LadderDecision("L1", "none", "verified_knowledge_available")
     if experience_available:

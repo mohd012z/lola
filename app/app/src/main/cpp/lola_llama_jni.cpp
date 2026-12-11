@@ -27,12 +27,21 @@ std::atomic<int64_t> g_phase_timeout_ms{120000};
 std::atomic<int> g_stage{0}, g_progress{0}, g_tokens{0};
 std::atomic<int> g_prompt_tokens{0}, g_reused{0}, g_prefilled{0};
 std::atomic<int64_t> g_gen_start{0};
+std::atomic<int64_t> g_decode_deadline{0}, g_decode_start{0};
+std::atomic<int> g_decode_tokens{0};
 int64_t clock_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-bool aborted() { const auto d = g_deadline.load(); return g_cancel.load() || (d > 0 && clock_ms() >= d); }
+bool aborted() {
+    const auto now = clock_ms(), d = g_deadline.load(), stall = g_decode_deadline.load();
+    return g_cancel.load() || (d > 0 && now >= d) || (stall > 0 && now >= stall);
+}
 // A cold load must not spend the entire prefill/generation allowance.
 // Renew only after the previous phase completed, never reset cancellation.
 void renew_phase_deadline() { g_deadline.store(clock_ms() + g_phase_timeout_ms.load()); }
-const char* abort_reason() { return g_cancel.load() ? "Local inference cancelled by user" : "Local inference deadline exceeded"; }
+const char* abort_reason() {
+    if (g_cancel.load()) return "Local inference cancelled by user";
+    if (g_decode_deadline.load() > 0 && clock_ms() >= g_decode_deadline.load()) return "Native prefill batch exceeded 45s; try a smaller instruction GGUF or different thread setting";
+    return "Local inference deadline exceeded";
+}
 bool load_progress(float p, void*) { g_progress.store(static_cast<int>(p*100)); return !aborted(); }
 bool decode_abort(void*) { return aborted(); }
 #ifdef LOLA_HAS_LLAMA_CPP
@@ -183,10 +192,11 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
     g_prompt_tokens.store(count);
     g_reused.store(static_cast<int>(reuse));
     g_prefilled.store(static_cast<int>(reuse));
-    auto batch = llama_batch_init(256, 0, 1);
+    // Smaller initial decode makes progress visible and bounds each cooperative prefill step.
+    auto batch = llama_batch_init(64, 0, 1);
     bool prefill_failed = false;
     for (int pos = static_cast<int>(reuse); pos < count && !aborted(); ) {
-        const int len = std::min(256, count - pos);
+        const int len = std::min(pos == static_cast<int>(reuse) ? 16 : 64, count - pos);
         batch.n_tokens = len;
         for (int j = 0; j < len; ++j) {
             batch.token[j] = tokens[pos+j];
@@ -195,7 +205,13 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
             batch.seq_id[j][0] = 0;
             batch.logits[j] = (pos+j == count-1);
         }
-        if (llama_decode(g_ctx, batch) != 0) { prefill_failed = true; break; }
+        g_decode_tokens.store(len);
+        g_decode_start.store(clock_ms());
+        g_decode_deadline.store(clock_ms() + 45000);
+        if (llama_decode(g_ctx, batch) != 0 || aborted()) { prefill_failed = true; break; }
+        g_decode_deadline.store(0);
+        g_decode_start.store(0);
+        g_decode_tokens.store(0);
         g_cached.insert(g_cached.end(), tokens.begin()+pos, tokens.begin()+pos+len);
         pos += len;
         g_prefilled.store(pos);
@@ -209,6 +225,7 @@ Java_com_lola_aigentic_LocalGguf_nativeGenerate(JNIEnv* env, jobject, jbyteArray
         return nullptr;
     }
 
+    g_decode_deadline.store(0); g_decode_start.store(0); g_decode_tokens.store(0);
     llama_sampler* sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.95f, 1));
@@ -259,6 +276,7 @@ Java_com_lola_aigentic_LocalGguf_nativeBegin(JNIEnv*, jobject, jint timeout) {
     { std::lock_guard<std::mutex> lock(g_preview_mutex); g_preview.clear(); }
     g_cancel.store(false); g_stage.store(0); g_progress.store(0); g_tokens.store(0);
     g_prompt_tokens.store(0); g_reused.store(0); g_prefilled.store(0); g_gen_start.store(0);
+    g_decode_deadline.store(0); g_decode_start.store(0); g_decode_tokens.store(0);
     g_phase_timeout_ms.store(static_cast<int64_t>(timeout) * 1000);
     renew_phase_deadline();
 }
@@ -267,7 +285,7 @@ Java_com_lola_aigentic_LocalGguf_nativeCancel(JNIEnv*, jobject) { g_cancel.store
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_lola_aigentic_LocalGguf_nativeAborted(JNIEnv*, jobject) { return aborted() ? JNI_TRUE : JNI_FALSE; }
 extern "C" JNIEXPORT void JNICALL
-Java_com_lola_aigentic_LocalGguf_nativeEnd(JNIEnv*, jobject) { g_deadline.store(0); g_stage.store(0); }
+Java_com_lola_aigentic_LocalGguf_nativeEnd(JNIEnv*, jobject) { g_deadline.store(0); g_decode_deadline.store(0); g_decode_start.store(0); g_decode_tokens.store(0); g_stage.store(0); }
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_lola_aigentic_LocalGguf_nativeStatus(JNIEnv* env, jobject) {
     std::string s;
@@ -275,7 +293,12 @@ Java_com_lola_aigentic_LocalGguf_nativeStatus(JNIEnv* env, jobject) {
     else switch (g_stage.load()) {
         case 1: s = "Loading GGUF " + std::to_string(g_progress.load()) + "%"; break;
         case 2: s = "Creating inference context"; break;
-        case 3: s = "Prompt " + std::to_string(g_prefilled.load()) + "/" + std::to_string(g_prompt_tokens.load()) + " tokens (cached " + std::to_string(g_reused.load()) + ")"; break;
+        case 3: {
+            s = "Prefill " + std::to_string(g_prefilled.load()) + "/" + std::to_string(g_prompt_tokens.load()) + " tokens (cached " + std::to_string(g_reused.load()) + ")";
+            const auto start = g_decode_start.load();
+            if (start > 0) s += " | decoding " + std::to_string(g_decode_tokens.load()) + " tokens for " + std::to_string(std::max<int64_t>(0, clock_ms()-start)/1000) + "s";
+            break;
+        }
         case 4: {
             auto ms = std::max<int64_t>(1, clock_ms() - g_gen_start.load());
             int speed10 = static_cast<int>(10000LL * g_tokens.load() / ms);

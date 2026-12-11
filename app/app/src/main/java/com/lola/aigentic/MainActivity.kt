@@ -61,6 +61,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var worksStore: WorksStore
     private lateinit var chatSessions: ChatSessions
     private val chatClient = ChatClient()
+    private val knowledgeMemory by lazy { KnowledgeMemory(applicationContext) }
+    private fun localCognition(scope:String,msg:String,history:List<ChatMessage>,status:()->String):LocalCognition.Result? =
+        try { knowledgeMemory.answer(scope,msg,history,status) } catch(e:Exception) {
+            if(msg.trim().startsWith("/remember",true) || msg.trim().startsWith("/knowledge",true) || msg.trim().startsWith("/recall",true))
+                LocalCognition.Result("L0","Local knowledge storage unavailable; no knowledge write confirmed.")
+            else LocalCognition.answer(msg,history,status)
+        }
     private val chatAgent: ChatAgent by lazy {
         val tools: AgentTools = agentTools()
         ChatAgent(chatClient, tools)
@@ -76,14 +83,19 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var activeModelId: String? = null
     @Volatile private var activeWork: String? = null
     @Volatile private var activeSession: String? = null
-    private var lastChat = 0L
 
     @Volatile private var importState: String? = null   // null=done, else phase text
     @Volatile private var importPct = -1
-    @Volatile private var chatPending = false
-    @Volatile private var pendingSession: String? = null
-    @Volatile private var chatPhase = "Idle"
-    @Volatile private var onlinePreview = ""
+    private val sessionJobs = SessionJobs(4)
+    private val chatPending: Boolean get() = sessionJobs.any()
+    private fun specialId(mode: String): String? = getSharedPreferences("runtime_sessions",MODE_PRIVATE).getString(mode,null)
+    private fun isSpecial(id: String?): Boolean = id != null && listOf("daily","bubble").any { specialId(it)==id }
+    @Synchronized private fun specialSession(mode: String): String {
+        specialId(mode)?.let { if(chatSessions.get(it)!=null)return it }
+        val id=chatSessions.create(if(mode=="daily")"Daily Assistant" else "Quick Bubble",null)
+        getSharedPreferences("runtime_sessions",MODE_PRIVATE).edit().putString(mode,id).apply()
+        return id
+    }
 
     // -- HuggingFace recommended GGUF catalog + download ----------------------
     data class RecModel(val id: String, val name: String, val repo: String,
@@ -132,7 +144,6 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var bundledState: String? = null
     @Volatile private var bundledPct = -1
     @Volatile private var bundledBytes = 0L
-    @Volatile private var chatError: String? = null
     private var splashOnLoad: (() -> Unit)? = null
 
     private val pickGguf = registerForActivityResult(
@@ -210,7 +221,7 @@ class MainActivity : AppCompatActivity() {
         providerStore = ProviderStore(File(filesDir, "providers"))
         worksStore = WorksStore(File(filesDir, "works"))
         chatSessions = ChatSessions(File(filesDir, "chat"))
-        activeSession = chatSessions.list().firstOrNull()?.id
+        activeSession = chatSessions.list().firstOrNull { it.workId == null && !isSpecial(it.id) }?.id
         prefs = loadPrefs()
         // API 33+: ask once for the notification the overlay service shows.
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -618,66 +629,91 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Synchronized
-    private fun runChat(text: String, useAgent: Boolean): Boolean {
-        if (chatPending) { toast("A chat is already running; stop local inference or wait for completion"); return false }
+    private fun localFallbackBytes(): Long = runCatching {
+        val am = getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        if (info.lowMemory) 0L else ((info.availMem - info.threshold).coerceAtLeast(0L) / 3L)
+    }.getOrDefault(0L)
+
+    private fun budgetAuthorizedRemoteProvider(): Provider? = null // Fail closed until verified free-quota enforcement exists.
+
+    private fun runChat(text: String, requestedAgent: Boolean, targetId: String? = null): Boolean {
         val msg = text.trim()
         if (msg.isEmpty()) return false
-        val sid = ensureSession()
-        chatPending = true
-        pendingSession = sid
-        chatError = null
-        chatPhase = "Routing request"
-        onlinePreview = ""
+        val sid = targetId ?: ensureSession()
+        val job = sessionJobs.begin(sid) ?: run { toast("This session is busy or four main jobs are active"); return false }
         val requestWork = chatSessions.get(sid)?.workId
-        lastChat = System.currentTimeMillis()
+        val privateMode = requestWork != null || isSpecial(sid)
+        val useAgent = requestedAgent || requestWork != null
         Thread {
           try {
-            val bound = chatSessions.get(sid)?.providerId
-                ?.takeIf { it != null && it.isNotBlank() }
-                ?.takeIf { pid -> providerStore.get(pid) != null }
+            check(!job.cancelled) { "Request cancelled" }
+            val bound = chatSessions.get(sid)?.providerId?.takeIf { it.isNotBlank() }
             val offline = LocalGguf.offline(File(filesDir, "models"))
-            val provider = if (offline || requestWork != null || useAgent) null else bound?.let { providerStore.get(it) } ?: providerStore.active
+            val provider = budgetAuthorizedRemoteProvider()
             val history = chatSessions.load(sid).filter { it.role == "user" || it.role == "assistant" }.takeLast(31)
-            val privateDaily = requestWork == null && DailyAndroid.isCommand(msg)
+            val privateDaily = DailyAndroid.isCommand(msg)
             val daily = if(privateDaily) DailyAndroid.command(this,msg) else null
-            chatSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
+            val webQuery = PublicWebSearch.query(msg)
+            val fast = if (!privateDaily && webQuery == null) localCognition("main:"+sid,msg,history) { LocalGguf.readiness(File(filesDir, "models")) } else null
+            chatSessions.append(sid, ChatMessage(if(privateDaily || webQuery != null) "local_user" else "user", msg))
             var reply: String
             val root = File(filesDir, "models")
-            val localRoute = requestWork != null || offline || (provider == null && LocalGguf.selected(root))
+            val localRoute = privateMode || offline || (provider == null && FrugalChat.canAnswer(root,msg))
             if (daily != null) {
                 reply = daily
                 if(msg.equals("/daily",true)){
                     val unresolved=history.filter{it.role=="user" && LocalDaily.candidate(it.content)}.map{it.content.take(240)}.distinct().takeLast(5)
                     if(unresolved.isNotEmpty())reply+="\nPossible unresolved issues (confirm current status):\n"+unresolved.joinToString("\n")
                 }
+            } else if (webQuery != null) {
+                job.phase = "L7 public search"
+                reply = if (!PublicWebSearch.allowed(privateMode,offline,isNetworkAvailable())) "[L7] Public search is blocked in private/offline sessions or without internet." else try {
+                    PublicWebSearch.search(webQuery) { job.cancelled }
+                } catch (e: Exception) { "[L7] Search failed: " + (e.message ?: "network error") }
+            } else if (FastLocal.isModelProbe(msg)) {
+                job.phase = "Native GGUF probe"
+                reply = try { LocalGguf.probe(root,"main:"+sid) { job.cancelled } } catch(e:Exception) { "[Native GGUF probe · FAIL] "+(e.message ?: e.javaClass.simpleName) }
+            } else if (fast != null) {
+                job.phase = fast.level + " local cognition"
+                reply = LocalCognition.format(fast)
             } else if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
                 reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
             } else if (useAgent && localRoute && requestWork != null && !LocalWebsiteProject.matches(msg)) {
-                chatPhase = "Searching selected workspace"
+                job.phase = "Searching selected workspace"
                 reply = try {
                     val candidates = mutableListOf<FastContext.Candidate>()
+                    var unavailableFolders=0
                     for (f in worksStore.files(requestWork)) {
                         val source = File(f.path)
                         val revision = requestWork + ":" + f.fileId + ":" + source.length() + ":" + source.lastModified()
                         candidates += FastContext.Candidate(f.filename,revision) { FastContext.readBounded(source) }
                     }
-                    for (folder in worksStore.folders(requestWork).take(4)) {
-                        val resolver = docRoot(folder) ?: continue
-                        for (node in FolderRef.list(resolver)) {
+                    for (folder in worksStore.folders(requestWork)) {
+                        check(!job.cancelled) { "Request cancelled" }
+                        val resolver = runCatching { docRoot(folder) }.getOrNull()
+                        if(resolver==null){ unavailableFolders++; continue }
+                        val nodes=runCatching { FolderRef.list(resolver) }.getOrElse { unavailableFolders++; emptyList() }
+                        for (node in nodes) {
                             candidates += FastContext.Candidate(folder.name + "/" + node.path) {
                                 val uri = FolderRef.resolve(resolver,node.path).uri ?: error("Missing file URI")
                                 contentResolver.openInputStream(Uri.parse(uri))?.use { FastContext.readBounded(it) }.orEmpty()
                             }
                         }
                     }
-                    val found = FastContext.search(msg,candidates)
-                    if (found.explicitMissing.isNotEmpty()) {
+                    val found = if(WorkspaceStatus.requested(msg)) FastContext.Result(emptyList(),emptyList()) else FastContext.search(msg,candidates)
+                    if (WorkspaceStatus.requested(msg)) {
+                        WorkspaceStatus.report(candidates.map{it.path},unavailableFolders)
+                    } else if (found.explicitMissing.isNotEmpty()) {
                         "Cannot uniquely locate: " + found.explicitMissing.joinToString(", ") + ". Select the correct workspace or specify the relative path."
                     } else if (found.hits.isEmpty()) {
-                        "No relevant readable source located in this workspace. Specify a filename or symbol, or use Chat mode for a general coding question."
+                        if (FastContext.requiresWorkspace(msg) || !FrugalChat.canAnswer(root,msg))
+                            WorkspaceStatus.report(candidates.map{it.path},unavailableFolders)+"\nNo relevant readable source located. Select a source file or symbol for code analysis."
+                        else "[General answer · no workspace evidence]\n" + FrugalChat.answer(root,msg,history,prefs.template,"main:" + sid,localFallbackBytes()) { job.cancelled }
                     } else {
                         chatSessions.append(sid, ChatMessage("tool", "Selected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last + (it.symbol?.let { s -> " (" + s + ")" } ?: "") }))
-                        chatPhase = "Preparing evidence-based answer"
+                        job.phase = "Preparing evidence-based answer"
                         if (PatchPreview.requested(msg)) {
                             val hit = found.hits.singleOrNull() ?: error("Specify one exact source filename for a patch preview")
                             require(FastContext.requestedNames(msg).size == 1) { "Specify one exact source filename" }
@@ -686,24 +722,25 @@ class MainActivity : AppCompatActivity() {
                             val file = File(source.path)
                             val snapshot = PatchPreview.snapshot(hit.path,file)
                             val raw = LocalGguf.answer(root, PatchPreview.prompt(msg,hit), emptyList(), prefs.template, "main:" + sid,
-                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE")
-                            chatPhase = "Verifying patch anchor"
+                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE", cancelled = { job.cancelled })
+                            job.phase = "Verifying patch anchor"
                             require(PatchPreview.snapshot(hit.path,file).sha256 == snapshot.sha256) { "Source changed during generation; retry" }
                             PatchPreview.render(snapshot,PatchPreview.parse(raw))
                         } else {
-                            LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
-                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
+                            if (!FrugalChat.canAnswer(root,msg)) "[Local source excerpts · no model inference]\n" + found.context()
+                            else LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
+                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg), cancelled = { job.cancelled })
                         }
                     }
                 } catch (e: Exception) {
-                    chatError = "workspace inference: " + e.message
+                    job.error = "workspace inference: " + e.message
                     "[LOCAL error] " + e.message
                 }
-            } else if (localRoute && (!useAgent || (FastContext.direct(msg) && !LocalWebsiteProject.matches(msg)))) {
+            } else if (localRoute && (!useAgent || (!FastContext.requiresTools(msg) && !LocalWebsiteProject.matches(msg)))) {
                 reply = try {
-                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid)
+                    FrugalChat.answer(root,msg,history,prefs.template,"main:" + sid,localFallbackBytes()) { job.cancelled }
                 } catch (e: Exception) {
-                    chatError = "local GGUF: " + e.message
+                    job.error = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
                 }
             } else if (useAgent && localRoute && LocalWebsiteProject.matches(msg)) {
@@ -711,24 +748,23 @@ class MainActivity : AppCompatActivity() {
                 reply = try {
                     val html = LocalWebsiteProject.generate(msg) { prompt ->
                         LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
-                            maxTokensOverride = 1024, timeoutSeconds = 300, roleOverride = "CODE")
+                            maxTokensOverride = 1024, timeoutSeconds = 300, roleOverride = "CODE", cancelled = { job.cancelled })
                     }
+                    check(!job.cancelled) { "Request cancelled" }
                     val (wid, file) = worksStore.createGeneratedWebsite(html)
-                    activeWork = wid
-                    saveActiveWork(wid)
                     chatSessions.append(sid, ChatMessage("tool", "E1 observed: created workspace " + wid + " / " + file.filename + " (" + file.sizeBytes + " bytes)"))
                     "(GGUF:local) Created " + file.filename + " in Work → Generated website. File read-back verified; browser rendering and code correctness not tested."
                 } catch (e: Exception) {
-                    chatError = "local website: " + e.message
+                    job.error = "local website: " + e.message
                     "[LOCAL project error] " + e.message
                 }
             } else if (useAgent && !FastContext.direct(msg)) {
-                chatPhase = "Planning and checking tools"
+                job.phase = "Planning and checking tools"
                 chatSessions.append(sid, ChatMessage("agent", "agent run started (${if (localRoute) "GGUF local" else if (provider == null) "L0 local" else "L7 " + provider.id})"))
                 try {
                     val localModel: ((String) -> String)? = if (localRoute) { prompt ->
                         LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
-                            maxTokensOverride = 384, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
+                            maxTokensOverride = 384, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg), cancelled = { job.cancelled })
                     } else null
                     val res = ChatAgent(chatClient, agentTools(requestWork)).run(msg, workContext(requestWork), provider, localModel)
                     res.plan.forEach { s ->
@@ -741,41 +777,39 @@ class MainActivity : AppCompatActivity() {
                         reply += "\n\n[agent: " + res.rejected.size + " step(s) rejected: " +
                             res.rejected.joinToString("; ") + "]"
                 } catch (e: Exception) {
-                    chatError = "agent error: " + e.message
+                    job.error = "agent error: " + e.message
                     reply = "[agent failed] " + e.message
                 }
             } else if (provider == null) {
                 reply = "[L0 · no model bound — honest fallback] No provider enabled and no active GGUF model selected. " +
-                    "Add an OpenAI-compatible provider in the Plugins tab (L7-external) for model replies. " +
-                    "Your message is stored in this session and used as context once a provider is enabled."
+                    "Select a local GGUF. Remote inference is held by RM0 policy; use /search for public web leads. " +
+                    "Your message is stored locally; prior history is not automatically sent to providers."
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", prefs.template))
-                    addAll(history.filter { it.role in listOf("user","assistant") }.takeLast(12))
+                    // Legacy rows have no reliable privacy provenance: never export history implicitly.
                     add(ChatMessage("user", msg))
                 }
                 try {
-                    chatPhase = "Waiting for provider"
+                    job.phase = "Waiting for provider"
                     reply = if (provider.format == "openai") chatClient.completeStreaming(provider,messages) { text ->
-                        onlinePreview = text
-                        chatPhase = "Streaming answer"
+                        job.preview = text
+                        job.phase = "Streaming answer"
                     } else chatClient.complete(provider, messages)
                 } catch (e: Exception) {
-                    chatError = "provider error: " + e.message
-                    reply = if (onlinePreview.isNotBlank()) onlinePreview + "\n\n[Incomplete response: " + e.message + "]"
+                    job.error = "provider error: " + e.message
+                    reply = if (job.preview.isNotBlank()) job.preview + "\n\n[Incomplete response: " + e.message + "]"
                         else "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
                 }
             }
-            chatSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
+            if (!job.cancelled) chatSessions.append(sid, ChatMessage(if(privateDaily || webQuery != null) "local_assistant" else "assistant", reply))
+            else job.error = "Request cancelled"
           } catch (e: Exception) {
-            chatError = "chat failed: " + (e.message ?: e.javaClass.simpleName)
+            job.error = "chat failed: " + (e.message ?: e.javaClass.simpleName)
           } catch (e: LinkageError) {
-            chatError = "native linkage failed: " + e.javaClass.simpleName
+            job.error = "native linkage failed: " + e.javaClass.simpleName
           } finally {
-            chatPhase = "Idle"
-            onlinePreview = ""
-            pendingSession = null
-            chatPending = false
+            sessionJobs.finish(job)
           }
         }.start()
         return true
@@ -791,15 +825,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         fun worksSummary(): String {
-            val ws = worksStore.works()
-            if (ws.isEmpty()) return "E1 observed: 0 works (file workspaces)"
+            val ws = worksStore.works().filter { it["id"] == workId }
+            if (ws.isEmpty()) return "E1 observed: no workspace bound"
             return "E1 observed: " + ws.joinToString("; ") {
                 "\"${it["name"]}\" (${(it["files"] as List<WorkFile>).size} files)${if (it["id"] == activeWork) " [ACTIVE]" else ""}"
             }
         }
         fun sessionsSummary(): String {
-            val ss = chatSessions.list()
-            if (ss.isEmpty()) return "E1 observed: 0 chat sessions"
+            val ss = chatSessions.list().filter { it.workId == workId && !isSpecial(it.id) }
+            if (ss.isEmpty()) return "E1 observed: no sessions in this scope"
             return "E1 observed: " + ss.take(10).joinToString("; ") {
                 "\"${it.title}\" (${chatSessions.load(it.id).size} msgs)${if (it.id == activeSession) " [ACTIVE]" else ""}"
             }
@@ -814,12 +848,15 @@ class MainActivity : AppCompatActivity() {
                     models = modelStore.listModels().associate { it.modelId to it.totalParams },
                     hasNetwork = isNetworkAvailable(),
                     humanAvailable = true,
-                    activeModelId = activeModelId
+                    activeModelId = activeModelId,
+                    runtimeStrict = true,
+                    externalEligible = false,
+                    internalExecutors = setOf("L1","L2","L3","L4")
                 )
                 val prov = providerStore.active
                 "E1 observed: reachable ${env.reachableLevels.joinToString("")}; " +
                     "active_model=${activeModelId ?: "none"}; provider=${prov?.let { "\"${it.name}\"(" + it.model + ")" } ?: "none"}; " +
-                    "session=${activeSession ?: "none"}; work=${activeWork ?: "none"}"
+                    "work=${workId ?: "none"}"
             },
             readFile = { fileId ->
                 val wid = workId ?: throw AgentTools.AgentToolsError("no active work")
@@ -848,6 +885,8 @@ class MainActivity : AppCompatActivity() {
     // thread-safe shared prefs). UI-thread-only side effects go through [ui].
 
     inner class Bridge {
+        @android.webkit.JavascriptInterface
+        fun appVersion(): String = runCatching { packageManager.getPackageInfo(packageName,0).versionName ?: "unknown" }.getOrDefault("unknown")
 
         @android.webkit.JavascriptInterface
         fun hasNetwork(): Boolean = isNetworkAvailable()
@@ -881,7 +920,12 @@ class MainActivity : AppCompatActivity() {
                 models = modelStore.listModels().associate { it.modelId to it.totalParams },
                 hasNetwork = isNetworkAvailable(),
                 humanAvailable = true,
-                activeModelId = activeModelId
+                activeModelId = activeModelId,
+                runtimeStrict = true,
+                internalExecutors = setOf("L1","L2","L3","L4"),
+                externalEligible = !LocalGguf.offline(File(filesDir, "models")) && activeSession?.let { sid ->
+                    chatSessions.get(sid)?.let { it.workId == null && !isSpecial(sid) } == true
+                } == true
             ).toJson()
 
         @android.webkit.JavascriptInterface
@@ -1107,8 +1151,14 @@ class MainActivity : AppCompatActivity() {
 
         /** Polled by the UI: current session log + import/chat pending state. */
         @android.webkit.JavascriptInterface
-        fun chatState(): String {
-            val sid = activeSession
+        fun chatState(): String = sessionState(activeSession)
+
+        @android.webkit.JavascriptInterface
+        fun bubbleState(): String = sessionState(specialId("bubble"))
+
+        private fun sessionState(sid: String?): String {
+            val job = sessionJobs.get(sid)
+            val pending = job?.running == true
             val arr = JSONArray()
             if (sid != null) chatSessions.load(sid).takeLast(80).forEach {
                 arr.put(JSONObject().put("role", it.role.removePrefix("local_")).put("content", it.content))
@@ -1119,14 +1169,15 @@ class MainActivity : AppCompatActivity() {
                 .put("active_work", activeWork ?: JSONObject.NULL)
                 .put("import_state", importState ?: "idle")
                 .put("import_pct", importPct)
-                .put("chat_pending", chatPending)
-                .put("chat_phase", chatPhase)
-                .put("pending_session", pendingSession ?: JSONObject.NULL)
-                .put("local_preview", if (sid != null && sid == pendingSession) (onlinePreview.ifEmpty { LocalGguf.preview("main:" + sid) }) else "")
-                .put("local_status", LocalGguf.status())
-                .put("local_busy", LocalGguf.isBusy())
-                .put("chat_elapsed", if (chatPending) ((System.currentTimeMillis()-lastChat)/1000).coerceAtLeast(0) else 0)
-                .put("chat_error", chatError ?: JSONObject.NULL)
+                .put("chat_pending", pending)
+                .put("active_jobs", sessionJobs.count())
+                .put("chat_phase", job?.phase ?: "Idle")
+                .put("pending_session", if (pending) sid else JSONObject.NULL)
+                .put("local_preview", if (pending && sid != null) (job?.preview.orEmpty().ifEmpty { LocalGguf.preview("main:" + sid) }) else "")
+                .put("local_status", if (sid != null) LocalGguf.ownerStatus("main:" + sid) else "Idle")
+                .put("local_busy", sid != null && LocalGguf.requestState("main:" + sid) != "Idle")
+                .put("chat_elapsed", if (pending && job != null) ((System.currentTimeMillis()-job.start)/1000).coerceAtLeast(0) else 0)
+                .put("chat_error", job?.error ?: JSONObject.NULL)
                 .toString()
         }
 
@@ -1166,13 +1217,14 @@ class MainActivity : AppCompatActivity() {
         // -- AI assistant panel (separate session + provider binding) ------------
         private val assistantSessions = ChatSessions(File(filesDir, "assistant"))
         private val assistantProviders = ProviderStore(File(filesDir, "providers"))
-        @Volatile private var assistantSession: String? = null
+        @Volatile private var assistantSession: String? = assistantSessions.list().firstOrNull()?.id
         @Volatile private var assistantPending = false
+        @Volatile private var assistantCancelled = false
         @Volatile private var assistantError: String? = null
 
         private fun assistantEnsure(): String {
             assistantSession?.let { if (assistantSessions.get(it) != null) return it }
-            val sid = assistantSessions.create("AI assistant", null)
+            val sid = assistantSessions.create("Layla", null)
             assistantSession = sid
             return sid
         }
@@ -1182,15 +1234,15 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantSession
             val arr = JSONArray()
             if (sid != null) assistantSessions.load(sid).takeLast(60).forEach {
-                arr.put(JSONObject().put("role", it.role).put("content", it.content))
+                arr.put(JSONObject().put("role", it.role.removePrefix("local_")).put("content", it.content))
             }
             val prov = if (sid != null) assistantSessions.get(sid)?.providerId else null
             return JSONObject()
                 .put("messages", arr)
                 .put("pending", assistantPending)
                 .put("local_preview", if (sid != null && assistantPending) LocalGguf.preview("assistant:" + sid) else "")
-                .put("local_status", LocalGguf.status())
-                .put("local_busy", LocalGguf.isBusy())
+                .put("local_status", if (sid != null) LocalGguf.ownerStatus("assistant:" + sid) else "Idle")
+                .put("local_busy", sid != null && LocalGguf.requestState("assistant:" + sid) != "Idle")
                 .put("error", assistantError ?: JSONObject.NULL)
                 .put("provider", prov ?: JSONObject.NULL)
                 .toString()
@@ -1204,27 +1256,40 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantEnsure()
             val root = File(filesDir, "models")
             val offline = LocalGguf.offline(root)
-            val provider = if (offline) null else assistantSessions.get(sid)?.providerId
-                ?.let { assistantProviders.get(it) } ?: assistantProviders.active
+            val agent = msg.startsWith("/auto ",true)
+            val provider = budgetAuthorizedRemoteProvider()
+            assistantCancelled = false
             assistantPending = true
             assistantError = null
             Thread {
                 try {
-                    val history = assistantSessions.load(sid).takeLast(31)
-                    assistantSessions.append(sid, ChatMessage("user", msg))
-                    val reply = if (offline || (provider == null && LocalGguf.selected(root))) {
-                        LocalGguf.answer(root, msg, history, prefs.template, "assistant:" + sid)
+                    val history = assistantSessions.load(sid).filter { it.role == "user" || it.role == "assistant" }.takeLast(31)
+                    val privateDaily = DailyAndroid.isCommand(msg)
+                    val daily = if (privateDaily) DailyAndroid.command(this@MainActivity,msg) else null
+                    assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
+                    val fast = if (!privateDaily) localCognition("assistant:"+sid,msg,history) { LocalGguf.readiness(root) } else null
+                    val reply = if (daily != null) daily else if (PublicWebSearch.query(msg) != null) "[L7] Use public Chat for explicit web search." else if (FastLocal.isModelProbe(msg)) {
+                        try { LocalGguf.probe(root,"assistant:"+sid) { assistantCancelled } } catch(e:Exception) { "[Native GGUF probe · FAIL] "+(e.message ?: e.javaClass.simpleName) }
+                    } else if (fast != null) LocalCognition.format(fast) else if (agent && FrugalChat.canAnswer(root,msg)) {
+                        val res = ChatAgent(chatClient,agentTools(null)).run(msg,"Private assistant; no workspace bound",null) { prompt ->
+                            LocalGguf.answer(root,prompt,emptyList(),prefs.template,"assistant:" + sid,maxTokensOverride=384,timeoutSeconds=240,roleOverride=ModelRoles.classify(msg),cancelled={assistantCancelled})
+                        }
+                        res.observations.forEach { assistantSessions.append(sid,ChatMessage("local_tool",it)) }
+                        res.answer
+                    } else if (offline || (provider == null && FrugalChat.canAnswer(root,msg))) {
+                        FrugalChat.answer(root,msg,history,prefs.template,"assistant:" + sid,localFallbackBytes()) { assistantCancelled }
                     } else if (provider != null) {
                         chatClient.complete(provider, buildList {
                             add(ChatMessage("system", prefs.template))
-                            addAll(history)
+                            // Never implicitly export local or legacy assistant history.
                             add(ChatMessage("user", msg))
                         })
-                    } else "[L0] Select an active GGUF or enable a cloud provider."
-                    assistantSessions.append(sid, ChatMessage("assistant", reply))
+                    } else "[L0] Select an active GGUF. Remote inference is held by RM0 policy."
+                    if (!assistantCancelled) assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
+                    else assistantError = "Request cancelled"
                 } catch (e: Exception) {
                     assistantError = e.message ?: e.javaClass.simpleName
-                    runCatching { assistantSessions.append(sid, ChatMessage("assistant", "[AI error] " + assistantError)) }
+                    if (!assistantCancelled) runCatching { assistantSessions.append(sid, ChatMessage("assistant", "[AI error] " + assistantError)) }
                 } catch (e: LinkageError) {
                     assistantError = "Native linkage failed: " + e.javaClass.simpleName
                 } finally {
@@ -1239,17 +1304,16 @@ class MainActivity : AppCompatActivity() {
             val sid = assistantEnsure()
             val id = pid.ifBlank { null }?.takeIf { assistantProviders.get(it) != null }
             assistantSessions.bindProvider(sid, id)
-            if (id != null) {
-                assistantProviders.list().filter { it.enabled }.forEach { p ->
-                    if (p.id != id) assistantProviders.save(p.copy(enabled = false))
-                }
-            }
+            // Session binding must not modify global provider state.
         }
 
         @android.webkit.JavascriptInterface
         fun assistantClear() {
             if (assistantPending) { toast("Assistant is busy; stop local inference first"); return }
-            assistantSession?.let { assistantSessions.delete(it) }
+            assistantSession?.let { sid ->
+                try { knowledgeMemory.clear("assistant:"+sid) } catch(e:Exception) { toast("Cannot clear local knowledge"); return }
+                assistantSessions.delete(sid)
+            }
             assistantSession = null
             assistantPending = false
         }
@@ -1290,6 +1354,7 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun removeWork(id: String): Boolean {
+            if(chatSessions.list().any{it.workId==id && sessionJobs.get(it.id)?.running==true}) {toast("Workspace busy");return false}
             val ok: Boolean = worksStore.removeWork(id)
             if (ok && activeWork == id) {
                 activeWork = worksStore.works().firstOrNull()?.let { it["id"] as String }
@@ -1308,6 +1373,7 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun enterMode(mode: String): String {
             val current = activeSession?.let { chatSessions.get(it) }
+            if(mode=="daily"){activeWork=null;saveActiveWork(null);return specialSession("daily").also{activeSession=it}}
             if (mode == "work") {
                 val ws=worksStore.works()
                 if (current?.workId != null && ws.any { it["id"] == current.workId }) return current.id
@@ -1315,8 +1381,8 @@ class MainActivity : AppCompatActivity() {
                 return workChat(wid)
             }
             activeWork=null;saveActiveWork(null)
-            if(current!=null && current.workId==null)return current.id
-            val sid=chatSessions.list().firstOrNull{it.workId==null}?.id ?: chatSessions.create("Chat",null)
+            if(current!=null && current.workId==null && !isSpecial(current.id))return current.id
+            val sid=chatSessions.list().firstOrNull{it.workId==null && !isSpecial(it.id)}?.id ?: chatSessions.create("Chat",null)
             activeSession=sid;return sid
         }
 
@@ -1386,7 +1452,25 @@ class MainActivity : AppCompatActivity() {
         fun sendChat(text: String, useAgent: Boolean): Boolean = runChat(text, useAgent)
 
         @android.webkit.JavascriptInterface
-        fun stopLocal(): Boolean = LocalGguf.stop()
+        fun stopLocal(): Boolean = activeSession?.let { sid ->
+            val cancelled = sessionJobs.cancel(sid)
+            LocalGguf.stop("main:" + sid) || cancelled
+        } ?: false
+
+        @android.webkit.JavascriptInterface
+        fun stopAssistant(): Boolean {
+            if (!assistantPending) return false
+            assistantCancelled = true
+            assistantSession?.let { LocalGguf.stop("assistant:" + it) }
+            return true
+        }
+        @android.webkit.JavascriptInterface
+        fun stopBubble(): Boolean = specialId("bubble")?.let { sid ->
+            val cancelled = sessionJobs.cancel(sid)
+            LocalGguf.stop("main:" + sid) || cancelled
+        } ?: false
+        @android.webkit.JavascriptInterface
+        fun sendBubble(text: String, agent: Boolean): Boolean = runChat(text,agent,specialSession("bubble"))
 
         @android.webkit.JavascriptInterface
         fun newChat(title: String): String {
@@ -1413,10 +1497,12 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun deleteSession(id: String): Boolean {
-            if (chatPending && pendingSession == id) return false
+            if (sessionJobs.get(id)?.running == true) return false
             val old=chatSessions.get(id) ?: return false
+            try { knowledgeMemory.clear("main:"+id) } catch(e:Exception) { toast("Cannot clear local knowledge"); return false }
             val ok=chatSessions.delete(id)
-            if(ok && activeSession==id){activeSession=chatSessions.list().firstOrNull{it.workId==old.workId}?.id;if(activeSession==null && old.workId!=null)workChat(old.workId)}
+            if (ok) sessionJobs.forget(id)
+            if(ok && activeSession==id){activeSession=chatSessions.list().firstOrNull{it.workId==old.workId && !isSpecial(it.id)}?.id;if(activeSession==null && old.workId!=null)workChat(old.workId)}
             return ok
         }
 
@@ -1434,11 +1520,14 @@ class MainActivity : AppCompatActivity() {
         fun clearChat() {
             val sid = activeSession
             if (sid != null) {
+                if (sessionJobs.get(sid)?.running == true) { toast("This session is busy"); return }
+                sessionJobs.forget(sid)
+                try { knowledgeMemory.clear("main:"+sid) } catch(e:Exception) { toast("Cannot clear local knowledge"); return }
                 chatSessions.clear(sid)
-                val fresh = chatSessions.create("Chat", activeWork)
+                val mode = listOf("daily","bubble").firstOrNull{specialId(it)==sid}
+                val fresh = if(mode!=null) specialSession(mode) else chatSessions.create("Chat", activeWork)
                 activeSession = fresh
             }
-            chatError = null
         }
 
         /** Bind the active session to a provider ("" or null = follow the
@@ -1446,6 +1535,7 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun bindProviderForSession(providerId: String): Boolean {
             val sid = activeSession ?: return false
+            if(isSpecial(sid)||chatSessions.get(sid)?.workId!=null)return false
             return runCatching {
                 chatSessions.bindProvider(sid, providerId.ifBlank { null })
             }.isSuccess
@@ -1526,7 +1616,7 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun shareChat(): Boolean {
             val sid = activeSession ?: return false
-            if(chatSessions.get(sid)?.workId!=null){toast("Private Work cannot be shared");return false}
+            if(chatSessions.get(sid)?.workId!=null || isSpecial(sid)){toast("Private session cannot be shared");return false}
             val text = runCatching { chatSessions.exportText(sid) }.getOrNull() ?: return false
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -1589,7 +1679,7 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun sessionsJson(): String {
             val arr = JSONArray()
-            chatSessions.list().take(40).forEach { s ->
+            chatSessions.list().filter{!isSpecial(it.id)}.take(40).forEach { s ->
                 arr.put(JSONObject().put("id", s.id).put("title", s.title)
                     .put("work_id", s.workId ?: JSONObject.NULL)
                     .put("provider_id", s.providerId ?: JSONObject.NULL)

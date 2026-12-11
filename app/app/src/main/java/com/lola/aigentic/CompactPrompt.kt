@@ -5,7 +5,7 @@ object CompactPrompt {
     enum class Profile { TURBO, BALANCED, DETAIL }
     data class Plan(val text: String, val maxTokens: Int)
     private val standalone = Regex("^(hi|hello|hey|test|what capability (u|you) have|what can you do|who are you|what is 2 \\+ 2)[?!. ]*$", RegexOption.IGNORE_CASE)
-    private val detailed = Regex("\\b(detail(ed)?|explain|code|write|implement|compare|analy[sz]e|steps|why|how)\\b", RegexOption.IGNORE_CASE)
+    private val detailed = Regex("\\b(detail(ed)?|explain|code|write|implement|compare|analy[sz]e|steps|why|how|terangkan|jelaskan|huraikan|kenapa|bagaimana|analisis|bandingkan|fungsi|kod|baiki|semak)\\b", RegexOption.IGNORE_CASE)
     fun plan(prompt: String, history: List<ChatMessage>, template: String, profile: Profile = Profile.TURBO): Plan {
         val msg = prompt.trim()
         require(msg.isNotEmpty()) { "Empty prompt" }
@@ -33,7 +33,7 @@ object CompactPrompt {
             Profile.DETAIL -> base * 4
         }
         val input = buildString {
-            append(system).append("\nAnswer directly; omit unnecessary repetition.\n")
+            append(system).append("\nAnswer directly in the user’s language (Bahasa Melayu Malaysia for Malay). Admit missing evidence; omit repetition.\n")
             for (m in kept) append(m.role).append(": ").append(m.content).append("\n")
             append("User: ").append(msg)
         }

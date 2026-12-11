@@ -4,6 +4,11 @@ project(lola_llama LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Debug APK is our real-device staging build: retain debug symbols but optimize inference kernels.
+# No architecture-specific ISA assumption; keep baseline ARM64/x86_64 compatibility.
+set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -O3")
+set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O3")
+
 # LOLA's JNI boundary. llama.cpp is linked when its source tree is provisioned
 # at android/third_party/llama.cpp by CI/developer setup.
 add_library(lola_llama SHARED lola_llama_jni.cpp)
