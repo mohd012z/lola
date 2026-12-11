@@ -24,7 +24,13 @@ internal object LocalCognition {
     private val conversion = Regex("""^(?:convert\s+|tukar\s+)?(-?\d{1,18}(?:\.\d{1,10})?)\s*(mm|cm|m|km|mg|g|kg|s|min|h)\s*(?:to|ke|dalam|=)\s*(mm|cm|m|km|mg|g|kg|s|min|h)$""")
     private fun norm(s:String)=s.trim().lowercase(Locale.ROOT).trimEnd('?','!','.',' ').replace(Regex("\\s+")," ")
     private fun fact(q:String)=facts[q]?.let{Result("L1",it+"\nReference: "+SI)}
+    private val percentage=Regex("""^(-?\d{1,18}(?:\.\d{1,10})?)\s*%\s*(?:of|daripada|dari)\s*(-?\d{1,18}(?:\.\d{1,10})?)$""")
     private fun derive(q:String):Result? {
+        percentage.matchEntire(q)?.let { m ->
+            val rate=BigDecimal(m.groupValues[1]); val base=BigDecimal(m.groupValues[2])
+            val output=rate.multiply(base).movePointLeft(2).stripTrailingZeros().toPlainString()
+            return Result("L3",output+"\nDerivation: "+rate.toPlainString()+" ÷ 100 × "+base.toPlainString())
+        }
         val m=conversion.matchEntire(q) ?: return null
         val a=units.getValue(m.groupValues[2]); val b=units.getValue(m.groupValues[3])
         if(a.dimension!=b.dimension) return Result("L3","Unit dimensions differ; conversion is not defined.")
@@ -32,6 +38,7 @@ internal object LocalCognition {
         val output=input.multiply(a.factor).divide(b.factor,MathContext.DECIMAL128).stripTrailingZeros().toPlainString()
         return Result("L3",input.toPlainString()+" "+m.groupValues[2]+" = "+output+" "+m.groupValues[3]+"\nDerivation: value × "+a.factor+" ÷ "+b.factor+".\nReference: "+SI)
     }
+    internal fun reproducible(text:String):Result? = fact(norm(text)) ?: derive(norm(text))
     fun answer(text:String,history:List<ChatMessage>,status:()->String):Result? {
         val q=norm(text)
         FastLocal.answer(text,status)?.let{return Result("L0",it)}

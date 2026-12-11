@@ -10,6 +10,28 @@ import java.io.File
 /** Real native inference, NOT a mocked callback. Fixture is staged by CI. */
 @RunWith(AndroidJUnit4::class)
 class AigenticRealOfflineTest {
+    @Test fun persistentKnowledgeIsolationAndReproduction() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val db="knowledge-test-"+System.nanoTime()+".db"
+        try {
+            KnowledgeMemory(ctx,db).use { m ->
+                assertEquals("L3",m.answer("main:a","15% daripada 200",emptyList()){""}!!.level)
+                assertTrue(m.answer("main:a","/remember test fact | candidate claim | user reference",emptyList()){""}!!.text.contains("CANDIDATE"))
+                assertNull(m.answer("main:a","test fact",emptyList()){""})
+            }
+            KnowledgeMemory(ctx,db).use { m ->
+                assertTrue(m.answer("main:a","/recall 15% daripada 200",emptyList()){""}!!.text.contains("persistent result"))
+                assertEquals("L2",m.answer("main:a","15% daripada 200",emptyList()){""}!!.level)
+                assertFalse(m.answer("main:b","/recall 15% daripada 200",emptyList()){""}!!.text.contains("persistent result"))
+                assertTrue(m.answer("main:a","/knowledge test fact",emptyList()){""}!!.text.contains("not verified"))
+                assertTrue(m.answer("assistant:a","/knowledge test fact",emptyList()){""}!!.text.contains("No matching"))
+                m.clear("main:a")
+                assertTrue(m.answer("main:a","/knowledge test fact",emptyList()){""}!!.text.contains("No matching"))
+                assertFalse(m.answer("main:a","/recall 15% daripada 200",emptyList()){""}!!.text.contains("persistent result"))
+            }
+        } finally { ctx.deleteDatabase(db) }
+    }
+
     @Test fun realModelAnswersTwoOfflineRequests() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals("com.lola.aigentic", ctx.packageName)

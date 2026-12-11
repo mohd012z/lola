@@ -10,7 +10,8 @@ internal object FrugalChat {
     private val think=Regex("""<think>[\s\S]*?</think>""",RegexOption.IGNORE_CASE)
     internal fun visible(raw:String):String {
         val text=think.replace(raw,"").trim()
-        return if(text.contains("<think>",true)) text.substringBefore("<think>").trim() else text
+        val open=text.indexOf("<think>",ignoreCase=true)
+        return if(open>=0)text.substring(0,open).trim() else text
     }
     internal fun issue(raw:String):String? {
         val text=visible(raw)

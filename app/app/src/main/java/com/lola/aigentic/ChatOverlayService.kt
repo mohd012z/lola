@@ -122,6 +122,7 @@ class ChatOverlayService : Service() {
         val sessions = ChatSessions(File2(ctx, "overlay-chat"))
         val worksStore = WorksStore(File2(ctx, "works"))
         val client = ChatClient()
+        val memory = KnowledgeMemory(ctx)
         runner = ChatRunner(
             store = providerStore,
             sessions = sessions,
@@ -143,7 +144,14 @@ class ChatOverlayService : Service() {
             onReply = {},
             localOnly = { true },
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },
-            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template, "overlay:" + (runner?.activeSession ?: "default")) }
+            localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template, "overlay:" + (runner?.activeSession ?: "default")) },
+            directAnswer = { msg, history, template -> FrugalChat.answer(File2(ctx,"models"),msg,history,template,"overlay:"+(runner?.activeSession?:"default"),0L) },
+            cognition = { sid,msg,history,status ->
+                try { memory.answer("overlay:"+sid,msg,history,status) } catch(e:Exception) {
+                    if(msg.trim().startsWith("/remember",true) || msg.trim().startsWith("/knowledge",true) || msg.trim().startsWith("/recall",true)) LocalCognition.Result("L0","Local knowledge storage unavailable; no write confirmed.")
+                    else LocalCognition.answer(msg,history,status)
+                }
+            }
         )
         runner?.activeSession = sessions.list().firstOrNull()?.id
     }

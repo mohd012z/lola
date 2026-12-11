@@ -88,7 +88,7 @@ jobs:
             adb shell svc wifi disable
             adb shell svc data disable
             adb shell am instrument -w -r -e class com.lola.aigentic.AigenticRealOfflineTest com.lola.aigentic.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/lola-offline-proof.txt
-            grep -F 'OK (1 test)' /tmp/lola-offline-proof.txt
+            grep -F 'OK (2 tests)' /tmp/lola-offline-proof.txt
             adb logcat -d -s LOLA_OFFLINE_PROOF:I | tee /tmp/lola-offline-native.txt
             grep -F 'Native GGUF generated two responses' /tmp/lola-offline-native.txt
       - name: Upload real inference evidence

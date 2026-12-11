@@ -61,6 +61,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var worksStore: WorksStore
     private lateinit var chatSessions: ChatSessions
     private val chatClient = ChatClient()
+    private val knowledgeMemory by lazy { KnowledgeMemory(applicationContext) }
+    private fun localCognition(scope:String,msg:String,history:List<ChatMessage>,status:()->String):LocalCognition.Result? =
+        try { knowledgeMemory.answer(scope,msg,history,status) } catch(e:Exception) {
+            if(msg.trim().startsWith("/remember",true) || msg.trim().startsWith("/knowledge",true) || msg.trim().startsWith("/recall",true))
+                LocalCognition.Result("L0","Local knowledge storage unavailable; no knowledge write confirmed.")
+            else LocalCognition.answer(msg,history,status)
+        }
     private val chatAgent: ChatAgent by lazy {
         val tools: AgentTools = agentTools()
         ChatAgent(chatClient, tools)
@@ -649,7 +656,7 @@ class MainActivity : AppCompatActivity() {
             val privateDaily = DailyAndroid.isCommand(msg)
             val daily = if(privateDaily) DailyAndroid.command(this,msg) else null
             val webQuery = PublicWebSearch.query(msg)
-            val fast = if (!privateDaily && webQuery == null) LocalCognition.answer(msg,history) { LocalGguf.readiness(File(filesDir, "models")) } else null
+            val fast = if (!privateDaily && webQuery == null) localCognition("main:"+sid,msg,history) { LocalGguf.readiness(File(filesDir, "models")) } else null
             chatSessions.append(sid, ChatMessage(if(privateDaily || webQuery != null) "local_user" else "user", msg))
             var reply: String
             val root = File(filesDir, "models")
@@ -1249,7 +1256,7 @@ class MainActivity : AppCompatActivity() {
                     val privateDaily = DailyAndroid.isCommand(msg)
                     val daily = if (privateDaily) DailyAndroid.command(this@MainActivity,msg) else null
                     assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
-                    val fast = if (!privateDaily) LocalCognition.answer(msg,history) { LocalGguf.readiness(root) } else null
+                    val fast = if (!privateDaily) localCognition("assistant:"+sid,msg,history) { LocalGguf.readiness(root) } else null
                     val reply = if (daily != null) daily else if (PublicWebSearch.query(msg) != null) "[L7] Use public Chat for explicit web search." else if (fast != null) LocalCognition.format(fast) else if (agent && FrugalChat.canAnswer(root,msg)) {
                         val res = ChatAgent(chatClient,agentTools(null)).run(msg,"Private assistant; no workspace bound",null) { prompt ->
                             LocalGguf.answer(root,prompt,emptyList(),prefs.template,"assistant:" + sid,maxTokensOverride=384,timeoutSeconds=240,roleOverride=ModelRoles.classify(msg),cancelled={assistantCancelled})
@@ -1290,7 +1297,10 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun assistantClear() {
             if (assistantPending) { toast("Assistant is busy; stop local inference first"); return }
-            assistantSession?.let { assistantSessions.delete(it) }
+            assistantSession?.let { sid ->
+                try { knowledgeMemory.clear("assistant:"+sid) } catch(e:Exception) { toast("Cannot clear local knowledge"); return }
+                assistantSessions.delete(sid)
+            }
             assistantSession = null
             assistantPending = false
         }
@@ -1476,6 +1486,7 @@ class MainActivity : AppCompatActivity() {
         fun deleteSession(id: String): Boolean {
             if (sessionJobs.get(id)?.running == true) return false
             val old=chatSessions.get(id) ?: return false
+            try { knowledgeMemory.clear("main:"+id) } catch(e:Exception) { toast("Cannot clear local knowledge"); return false }
             val ok=chatSessions.delete(id)
             if (ok) sessionJobs.forget(id)
             if(ok && activeSession==id){activeSession=chatSessions.list().firstOrNull{it.workId==old.workId && !isSpecial(it.id)}?.id;if(activeSession==null && old.workId!=null)workChat(old.workId)}
@@ -1498,6 +1509,7 @@ class MainActivity : AppCompatActivity() {
             if (sid != null) {
                 if (sessionJobs.get(sid)?.running == true) { toast("This session is busy"); return }
                 sessionJobs.forget(sid)
+                try { knowledgeMemory.clear("main:"+sid) } catch(e:Exception) { toast("Cannot clear local knowledge"); return }
                 chatSessions.clear(sid)
                 val mode = listOf("daily","bubble").firstOrNull{specialId(it)==sid}
                 val fresh = if(mode!=null) specialSession(mode) else chatSessions.create("Chat", activeWork)
