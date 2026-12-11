@@ -7,8 +7,9 @@ import java.util.Locale
 /** Exact, bounded L0 operations. Unrecognised input must reach the model, never a fake answer. */
 internal object FastLocal {
     private val greetings = setOf("hi","hello","hey","hai","helo","salam","assalamualaikum","hai apa khabar","apa khabar")
-    private val status = setOf("test","test jadi tak","test boleh tak","test jalan tak","lola berfungsi tak","model ready","status model")
+    private val status = setOf("test","test jadi tak","test boleh tak","test jalan tak","lola berfungsi tak","model ready","status model","/status","test daily chat","test chat bubble","test chat assistant","test chat asisstan")
     private val math = Regex("""^(?:kira\s+|calculate\s+)?(-?\d{1,18}(?:\.\d{1,10})?)\s*([+×x*÷/-])\s*(-?\d{1,18}(?:\.\d{1,10})?)$""")
+    fun isModelProbe(text:String):Boolean = text.trim().lowercase(Locale.ROOT).trimEnd('?','!','.',' ') in setOf("/model-test","test after load gguf")
     fun answer(text: String, observedStatus: () -> String): String? {
         val q = text.trim().lowercase(Locale.ROOT).trimEnd('?','!','.',' ')
         if (q in greetings) return if (q in setOf("hi","hello","hey")) "Hello! How can I help?" else if(q == "assalamualaikum" || q == "salam") "Waalaikumussalam. Apa yang boleh saya bantu?" else "Hai! Apa yang boleh saya bantu?"

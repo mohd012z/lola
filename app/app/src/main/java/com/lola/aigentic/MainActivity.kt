@@ -672,6 +672,9 @@ class MainActivity : AppCompatActivity() {
                 reply = if (!PublicWebSearch.allowed(privateMode,offline,isNetworkAvailable())) "[L7] Public search is blocked in private/offline sessions or without internet." else try {
                     PublicWebSearch.search(webQuery) { job.cancelled }
                 } catch (e: Exception) { "[L7] Search failed: " + (e.message ?: "network error") }
+            } else if (FastLocal.isModelProbe(msg)) {
+                job.phase = "Native GGUF probe"
+                reply = LocalGguf.probe(root,"main:"+sid) { job.cancelled }
             } else if (fast != null) {
                 job.phase = fast.level + " local cognition"
                 reply = LocalCognition.format(fast)
@@ -681,26 +684,32 @@ class MainActivity : AppCompatActivity() {
                 job.phase = "Searching selected workspace"
                 reply = try {
                     val candidates = mutableListOf<FastContext.Candidate>()
+                    var unavailableFolders=0
                     for (f in worksStore.files(requestWork)) {
                         val source = File(f.path)
                         val revision = requestWork + ":" + f.fileId + ":" + source.length() + ":" + source.lastModified()
                         candidates += FastContext.Candidate(f.filename,revision) { FastContext.readBounded(source) }
                     }
                     for (folder in worksStore.folders(requestWork)) {
-                        val resolver = docRoot(folder) ?: continue
-                        for (node in FolderRef.list(resolver)) {
+                        check(!job.cancelled) { "Request cancelled" }
+                        val resolver = runCatching { docRoot(folder) }.getOrNull()
+                        if(resolver==null){ unavailableFolders++; continue }
+                        val nodes=runCatching { FolderRef.list(resolver) }.getOrElse { unavailableFolders++; emptyList() }
+                        for (node in nodes) {
                             candidates += FastContext.Candidate(folder.name + "/" + node.path) {
                                 val uri = FolderRef.resolve(resolver,node.path).uri ?: error("Missing file URI")
                                 contentResolver.openInputStream(Uri.parse(uri))?.use { FastContext.readBounded(it) }.orEmpty()
                             }
                         }
                     }
-                    val found = FastContext.search(msg,candidates)
-                    if (found.explicitMissing.isNotEmpty()) {
+                    val found = if(WorkspaceStatus.requested(msg)) FastContext.Result(emptyList(),emptyList()) else FastContext.search(msg,candidates)
+                    if (WorkspaceStatus.requested(msg)) {
+                        WorkspaceStatus.report(candidates.map{it.path},unavailableFolders)
+                    } else if (found.explicitMissing.isNotEmpty()) {
                         "Cannot uniquely locate: " + found.explicitMissing.joinToString(", ") + ". Select the correct workspace or specify the relative path."
                     } else if (found.hits.isEmpty()) {
                         if (FastContext.requiresWorkspace(msg) || !FrugalChat.canAnswer(root,msg))
-                            "No relevant readable source located in this workspace. Specify a filename or symbol; no source evidence was found."
+                            WorkspaceStatus.report(candidates.map{it.path},unavailableFolders)+"\nNo relevant readable source located. Select a source file or symbol for code analysis."
                         else "[General answer · no workspace evidence]\n" + FrugalChat.answer(root,msg,history,prefs.template,"main:" + sid,localFallbackBytes()) { job.cancelled }
                     } else {
                         chatSessions.append(sid, ChatMessage("tool", "Selected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last + (it.symbol?.let { s -> " (" + s + ")" } ?: "") }))
@@ -876,6 +885,8 @@ class MainActivity : AppCompatActivity() {
     // thread-safe shared prefs). UI-thread-only side effects go through [ui].
 
     inner class Bridge {
+        @android.webkit.JavascriptInterface
+        fun appVersion(): String = runCatching { packageManager.getPackageInfo(packageName,0).versionName ?: "unknown" }.getOrDefault("unknown")
 
         @android.webkit.JavascriptInterface
         fun hasNetwork(): Boolean = isNetworkAvailable()

@@ -29,6 +29,7 @@ object FastContext {
     fun direct(request: String) = general.containsMatchIn(request.trim()) && !wantsEvidence(request)
     fun requiresWorkspace(request: String): Boolean = requestedNames(request).isNotEmpty() || requestFile.containsMatchIn(request) || overview.matches(request.trim()) || PatchPreview.requested(request)
     fun requiresTools(request: String): Boolean = requiresWorkspace(request) || request.trim().startsWith("/auto ",true) || Regex("""\b(list|senarai)\s+(?:my\s+)?(models|sessions|folders|workspaces|model|fail)\b""",RegexOption.IGNORE_CASE).containsMatchIn(request)
+    internal fun isReadableSourcePath(path:String):Boolean = safe(path)
     private fun safe(path: String): Boolean {
         val p = path.lowercase(Locale.ROOT)
         val parts = p.split('/')
@@ -71,7 +72,7 @@ object FastContext {
             if (doc.lines.isEmpty() || doc.lines.all { it.isBlank() }) return@mapNotNull null
             val symbol = doc.symbols.firstOrNull { it.name.lowercase(Locale.ROOT) in q }
             val best = symbol?.let { it.line-1 } ?: doc.lines.indices.maxByOrNull { doc.words[it].intersect(q).size } ?: 0
-            val score = (if(broad && doc.symbols.isNotEmpty()) 1 else 0) + (if(wanted.isNotEmpty()) 100 else 0) + words(c.path).intersect(q).size*10 +
+            val score = (if(broad) 1 else 0) + (if(wanted.isNotEmpty()) 100 else 0) + words(c.path).intersect(q).size*10 +
                 doc.words[best].intersect(q).size*3 + if(symbol!=null) 50 else 0
             if(score == 0) return@mapNotNull null
             Triple(c.path,score,Triple(doc,best,symbol))

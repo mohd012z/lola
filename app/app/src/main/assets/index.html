@@ -514,7 +514,7 @@ function refreshEnvelope(){
   let j;try{j=JSON.parse(Lola.envelopeJson())}catch(e){return}
   const dot=$('netDot');dot.classList.toggle('on',!!j.has_network);
   $('netTxt').textContent=j.has_network?'online':'offline';
-  $('drawerRuntime').textContent='Portable · Android · '+(j.has_network?'network ON':'offline')+(j.active_model?' · ⚡'+j.active_model:'');
+  $('drawerRuntime').textContent='LOLA '+Lola.appVersion()+' · Android · '+(j.has_network?'network ON':'offline')+(j.active_model?' · ⚡'+j.active_model:'');
   const c=$('envChips');c.innerHTML='';
   (j.reachable_levels||[]).forEach(l=>{const s=document.createElement('span');s.className='chip ok';s.textContent=l;c.appendChild(s)});
   (j.excluded||[]).forEach(l=>{const s=document.createElement('span');s.className='chip dim';s.textContent=l;c.appendChild(s)});

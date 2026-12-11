@@ -39,9 +39,18 @@ object LocalGguf {
         val id = ModelStore.loadActiveModelId(root)
         val model = id?.let { ModelStore(root).get(it) }
         val valid = model?.let { val f = File(it.path); f.isFile && f.length() == it.sizeBytes } == true
+        val imported = ModelStore(root).listModels().size
+        val routed = ModelRoles.resolve(root,"CHAT")
         return "[L0 · runtime status] Native engine: " + (if (available) "available" else "unavailable") +
-            "; selected GGUF: " + (id ?: "none") + "; file: " + (if (valid) "present (size matched)" else "not ready") +
+            "; imported GGUFs: " + imported + "; selected GGUF: " + (id ?: "none") + "; CHAT route: " + (routed ?: "none") + "; selected file: " + (if (valid) "present (size matched)" else "not ready") +
             "; inference: " + (if (queue.isBusy()) "busy" else "idle") + ". Model execution has not been tested by this status check."
+    }
+    fun probe(root:File,requestOwner:String,cancelled:()->Boolean={false}):String {
+        val start=System.nanoTime()
+        val raw=answer(root,"Reply with exactly OK.",emptyList(),"Answer briefly without explanation.",requestOwner,maxTokensOverride=12,timeoutSeconds=60,roleOverride="CHAT",cancelled=cancelled)
+        val visible=FrugalChat.visible(raw)
+        val ms=(System.nanoTime()-start)/1_000_000L
+        return "[Native GGUF probe · elapsed "+ms+" ms including queue]\n"+(if(visible.trim().trimEnd('.').equals("OK",true)) "PASS: returned OK" else "Inference returned output, exact OK check did not pass.")+"\nOutput: "+visible.take(160)
     }
     fun status(): String = if (!available) "Native library unavailable" else if (running)
         runCatching { nativeStatus() + if (routedModel.isNotEmpty()) " · " + routedModel else "" }.getOrDefault(phase) else phase
@@ -122,6 +131,8 @@ object LocalGguf {
             phase = "Local reply complete · " + nativeStatus()
             return response
         } catch (e: Exception) {
+            // A failed/aborted decode may leave the hybrid model state unusable; reload next request.
+            loaded = null
             phase = "Local request ended: " + (e.message ?: e.javaClass.simpleName)
             throw e
         } finally {

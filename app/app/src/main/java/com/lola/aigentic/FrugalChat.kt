@@ -55,6 +55,7 @@ internal object FrugalChat {
     }
     fun answer(root:File,prompt:String,history:List<ChatMessage>,template:String,owner:String,maxBytes:Long,
                cancelled:()->Boolean={false}):String {
+        if(FastLocal.isModelProbe(prompt)) return LocalGguf.probe(root,owner,cancelled)
         val role=ModelRoles.classify(prompt)
         val id=ModelRoles.resolve(root,role) ?: error("Select an imported instruction GGUF model")
         val models=available(root)
