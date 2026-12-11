@@ -622,6 +622,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Synchronized
+    private fun budgetAuthorizedRemoteProvider(): Provider? = null // Fail closed until verified free-quota enforcement exists.
+
     private fun runChat(text: String, requestedAgent: Boolean, targetId: String? = null): Boolean {
         val msg = text.trim()
         if (msg.isEmpty()) return false
@@ -635,7 +637,7 @@ class MainActivity : AppCompatActivity() {
             check(!job.cancelled) { "Request cancelled" }
             val bound = chatSessions.get(sid)?.providerId?.takeIf { it.isNotBlank() }
             val offline = LocalGguf.offline(File(filesDir, "models"))
-            val provider: Provider? = null // RM0: no verified free-quota enforcement for remote inference
+            val provider = budgetAuthorizedRemoteProvider()
             val history = chatSessions.load(sid).filter { it.role == "user" || it.role == "assistant" }.takeLast(31)
             val privateDaily = DailyAndroid.isCommand(msg)
             val daily = if(privateDaily) DailyAndroid.command(this,msg) else null
@@ -1226,7 +1228,7 @@ class MainActivity : AppCompatActivity() {
             val root = File(filesDir, "models")
             val offline = LocalGguf.offline(root)
             val agent = msg.startsWith("/auto ",true)
-            val provider: Provider? = null // RM0: remote inference not budget-authorized
+            val provider = budgetAuthorizedRemoteProvider()
             assistantPending = true
             assistantError = null
             Thread {

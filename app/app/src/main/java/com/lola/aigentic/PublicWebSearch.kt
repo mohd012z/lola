@@ -49,6 +49,7 @@ internal object PublicWebSearch {
     }
     fun search(query:String,cancelled:()->Boolean):String {
         val address=url(query)
+        val deadline=System.nanoTime()+20_000_000_000L
         check(!cancelled()){"Request cancelled"}
         val c=(URL(address).openConnection() as HttpURLConnection).apply{
             instanceFollowRedirects=false;connectTimeout=8000;readTimeout=8000
@@ -64,6 +65,7 @@ internal object PublicWebSearch {
             c.inputStream.use{stream->
                 while(out.size()<524288){
                     check(!cancelled()){"Request cancelled"}
+                    check(System.nanoTime()<deadline){"Search deadline exceeded"}
                     val n=stream.read(buf,0,minOf(buf.size,524288-out.size()))
                     if(n<0)break
                     out.write(buf,0,n)
