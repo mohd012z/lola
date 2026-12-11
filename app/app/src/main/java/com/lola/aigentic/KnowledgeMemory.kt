@@ -14,7 +14,9 @@ internal class KnowledgeMemory(context:Context, name:String="local-cognition-v1.
     SQLiteOpenHelper(context.applicationContext,name,null,1) {
     override fun onConfigure(db:SQLiteDatabase) {
         super.onConfigure(db)
-        db.execSQL("PRAGMA secure_delete=ON")
+        db.rawQuery("PRAGMA secure_delete=ON", null).use { cursor ->
+            check(cursor.moveToFirst() && cursor.getInt(0) == 1) { "Cannot enable SQLite secure_delete" }
+        }
     }
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE memory (scope TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('CANDIDATE','REPRODUCIBLE')), revision INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(scope,question,state))")
