@@ -139,7 +139,7 @@ class ChatOverlayService : Service() {
             },
             template = { "You are LOLA (portable Android runtime, mini chat overlay). Be concise." },
             workContext = { "overlay mini chat" },
-            statusLine = { "" },
+            statusLine = { LocalGguf.readiness(File2(ctx, "models")) },
             onReply = {},
             localOnly = { true },
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },

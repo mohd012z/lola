@@ -59,9 +59,11 @@ class ChatRunner(
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
             val localRoute = offline || (provider == null && localSelected())
-            val fast = FastLocal.answer(msg) { statusLine().ifBlank { "[L0] Local runtime available; model readiness not tested." } }
-            if (fast != null) {
-                reply = fast
+            val fast = LocalCognition.answer(msg,history) { statusLine().ifBlank { "[L0] Local runtime available; model readiness not tested." } }
+            if (PublicWebSearch.query(msg) != null) {
+                reply = "[L7] Use public Chat for explicit web search."
+            } else if (fast != null) {
+                reply = LocalCognition.format(fast)
             } else if ((!useAgent || !FastContext.wantsEvidence(msg)) && localRoute) {
                 reply = try {
                     localAnswer?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")

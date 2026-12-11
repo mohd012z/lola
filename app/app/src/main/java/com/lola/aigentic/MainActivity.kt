@@ -635,12 +635,13 @@ class MainActivity : AppCompatActivity() {
             check(!job.cancelled) { "Request cancelled" }
             val bound = chatSessions.get(sid)?.providerId?.takeIf { it.isNotBlank() }
             val offline = LocalGguf.offline(File(filesDir, "models"))
-            val provider = if (offline || privateMode || useAgent || !isNetworkAvailable()) null else bound?.let { providerStore.get(it) }?.takeIf { it.enabled }
+            val provider: Provider? = null // RM0: no verified free-quota enforcement for remote inference
             val history = chatSessions.load(sid).filter { it.role == "user" || it.role == "assistant" }.takeLast(31)
             val privateDaily = DailyAndroid.isCommand(msg)
             val daily = if(privateDaily) DailyAndroid.command(this,msg) else null
-            val fast = if (!privateDaily) FastLocal.answer(msg) { LocalGguf.readiness(File(filesDir, "models")) } else null
-            chatSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
+            val webQuery = PublicWebSearch.query(msg)
+            val fast = if (!privateDaily && webQuery == null) LocalCognition.answer(msg,history) { LocalGguf.readiness(File(filesDir, "models")) } else null
+            chatSessions.append(sid, ChatMessage(if(privateDaily || webQuery != null) "local_user" else "user", msg))
             var reply: String
             val root = File(filesDir, "models")
             val localRoute = privateMode || offline || (provider == null && LocalGguf.selected(root))
@@ -650,9 +651,14 @@ class MainActivity : AppCompatActivity() {
                     val unresolved=history.filter{it.role=="user" && LocalDaily.candidate(it.content)}.map{it.content.take(240)}.distinct().takeLast(5)
                     if(unresolved.isNotEmpty())reply+="\nPossible unresolved issues (confirm current status):\n"+unresolved.joinToString("\n")
                 }
+            } else if (webQuery != null) {
+                job.phase = "L7 public search"
+                reply = if (!PublicWebSearch.allowed(privateMode,offline,isNetworkAvailable())) "[L7] Public search is blocked in private/offline sessions or without internet." else try {
+                    PublicWebSearch.search(webQuery) { job.cancelled }
+                } catch (e: Exception) { "[L7] Search failed: " + (e.message ?: "network error") }
             } else if (fast != null) {
-                job.phase = "L0 deterministic"
-                reply = fast
+                job.phase = fast.level + " local cognition"
+                reply = LocalCognition.format(fast)
             } else if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
                 reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
             } else if (useAgent && localRoute && requestWork != null && !LocalWebsiteProject.matches(msg)) {
@@ -748,7 +754,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } else if (provider == null) {
                 reply = "[L0 · no model bound — honest fallback] No provider enabled and no active GGUF model selected. " +
-                    "Select a local GGUF, or explicitly bind an enabled provider to this Chat session. " +
+                    "Select a local GGUF. Remote inference is held by RM0 policy; use /search for public web leads. " +
                     "Your message is stored locally; prior history is not automatically sent to providers."
             } else {
                 val messages = buildList {
@@ -768,7 +774,7 @@ class MainActivity : AppCompatActivity() {
                         else "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
                 }
             }
-            if (!job.cancelled) chatSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
+            if (!job.cancelled) chatSessions.append(sid, ChatMessage(if(privateDaily || webQuery != null) "local_assistant" else "assistant", reply))
             else job.error = "Request cancelled"
           } catch (e: Exception) {
             job.error = "chat failed: " + (e.message ?: e.javaClass.simpleName)
@@ -816,7 +822,8 @@ class MainActivity : AppCompatActivity() {
                     humanAvailable = true,
                     activeModelId = activeModelId,
                     runtimeStrict = true,
-                    externalEligible = false
+                    externalEligible = false,
+                    internalExecutors = setOf("L1","L2","L3","L4")
                 )
                 val prov = providerStore.active
                 "E1 observed: reachable ${env.reachableLevels.joinToString("")}; " +
@@ -885,8 +892,9 @@ class MainActivity : AppCompatActivity() {
                 humanAvailable = true,
                 activeModelId = activeModelId,
                 runtimeStrict = true,
+                internalExecutors = setOf("L1","L2","L3","L4"),
                 externalEligible = !LocalGguf.offline(File(filesDir, "models")) && activeSession?.let { sid ->
-                    chatSessions.get(sid)?.let { it.workId == null && !isSpecial(sid) && it.providerId?.let { pid -> providerStore.get(pid)?.enabled == true } == true }
+                    chatSessions.get(sid)?.let { it.workId == null && !isSpecial(sid) } == true
                 } == true
             ).toJson()
 
@@ -1218,7 +1226,7 @@ class MainActivity : AppCompatActivity() {
             val root = File(filesDir, "models")
             val offline = LocalGguf.offline(root)
             val agent = msg.startsWith("/auto ",true)
-            val provider = if (offline || agent || !isNetworkAvailable()) null else assistantSessions.get(sid)?.providerId?.let { assistantProviders.get(it) }?.takeIf { it.enabled }
+            val provider: Provider? = null // RM0: remote inference not budget-authorized
             assistantPending = true
             assistantError = null
             Thread {
@@ -1227,8 +1235,8 @@ class MainActivity : AppCompatActivity() {
                     val privateDaily = DailyAndroid.isCommand(msg)
                     val daily = if (privateDaily) DailyAndroid.command(this@MainActivity,msg) else null
                     assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
-                    val fast = if (!privateDaily) FastLocal.answer(msg) { LocalGguf.readiness(root) } else null
-                    val reply = if (daily != null) daily else if (fast != null) fast else if (agent && LocalGguf.selected(root)) {
+                    val fast = if (!privateDaily) LocalCognition.answer(msg,history) { LocalGguf.readiness(root) } else null
+                    val reply = if (daily != null) daily else if (PublicWebSearch.query(msg) != null) "[L7] Use public Chat for explicit web search." else if (fast != null) LocalCognition.format(fast) else if (agent && LocalGguf.selected(root)) {
                         val res = ChatAgent(chatClient,agentTools(null)).run(msg,"Private assistant; no workspace bound",null) { prompt ->
                             LocalGguf.answer(root,prompt,emptyList(),prefs.template,"assistant:" + sid,maxTokensOverride=384,timeoutSeconds=240)
                         }
@@ -1242,7 +1250,7 @@ class MainActivity : AppCompatActivity() {
                             // Never implicitly export local or legacy assistant history.
                             add(ChatMessage("user", msg))
                         })
-                    } else "[L0] Select an active GGUF or enable a cloud provider."
+                    } else "[L0] Select an active GGUF. Remote inference is held by RM0 policy."
                     assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
                 } catch (e: Exception) {
                     assistantError = e.message ?: e.javaClass.simpleName
