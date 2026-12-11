@@ -201,6 +201,15 @@ body.in-work #msgsWrap{min-height:0}
 #workManagerOpen{display:none}
 body.in-work #workManagerOpen{display:inline-flex}
 
+#empty .guidedCard{margin:14px auto 0;text-align:left;max-width:480px}
+.guidedCard{padding:10px;border:1px solid var(--line);background:var(--panel);border-radius:12px;font-size:.78rem}
+.guidedCard strong{display:block;font-size:.9rem;margin-bottom:6px}
+.guidedRow{display:flex;flex-wrap:wrap;gap:5px;margin:5px 0}
+.guidedRow button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-height:36px;cursor:pointer}
+.guidedRow button[aria-pressed=true]{border-color:var(--accent);color:var(--ok)}
+.guidedCard small{display:block;color:var(--muted);margin-top:5px}
+.guidedCompact{padding:3px 8px;flex:0 0 auto;max-height:36%;overflow:auto;font-size:.78rem}
+.guidedCompact summary{cursor:pointer;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -227,6 +236,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <div class="mark">🤖</div>
       <h2>LOLA Aigentic</h2>
       <div class="sub">Portable runtime · native GGUF · compact prompts · optional cloud</div>
+      <div class="guidedCard" id="mainGuided"></div>
       <div id="chips">
         <button onclick="chipSend('List my models and the current capability envelope')">🧠 Models + envelope</button>
         <button onclick="chipSend('What works and files do I have?')">🗂 My works</button>
@@ -411,6 +421,7 @@ body.in-work #workManagerOpen{display:inline-flex}
     <button onclick="toggleAssistant(false)" title="close">✕</button>
   </div>
   <div class="testStrip"><button class="testToggle" id="assTest" onclick="toggleTestMenu('layla')" aria-expanded="false">✓ TEST Layla</button><div id="laylaTestMenu" class="testMenu" hidden></div></div>
+  <details class="guidedCompact"><summary>Quick actions · Bahasa</summary><div class="guidedCard" id="laylaGuided"></div></details>
   <div id="assMsgs"></div>
   <div id="assFoot">
     <input id="assInput" placeholder="Ask Layla…">
@@ -435,6 +446,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div id="miniResize" title="Drag to resize">◢</div>
   <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button id="miniStop" title="Stop Bubble" onclick="Lola.stopBubble()" style="display:none">■</button><button onclick="toggleAssistant(true)" title="Layla">🤖 Layla</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
   <div class="testStrip"><button class="testToggle" id="bubbleTest" onclick="toggleTestMenu('bubble')" aria-expanded="false">✓ TEST Bubble</button><div id="bubbleTestMenu" class="testMenu" hidden></div></div>
+  <details class="guidedCompact"><summary>Quick actions · Bahasa</summary><div class="guidedCard" id="bubbleGuided"></div></details>
   <div id="miniMsgs"></div>
   <div id="miniFoot">
     <input id="miniInput" placeholder="Quick message…">
@@ -442,6 +454,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   </div>
 </div>
 
+<script src="guided-chat.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 function fmtParams(n){if(n==null)return'?';if(n>=1e9)return(n/1e9).toFixed(n<1e10?1:0)+'B';if(n>=1e6)return Math.round(n/1e6)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(n)}
@@ -500,6 +513,7 @@ function seg(v){
   // Work mode keeps full-height chat. Open manager only when requested.
   $('workCol').classList.remove('on');
   document.body.classList.toggle('in-work', inWork);
+  refreshGuided('main');
   $('topTitleTxt').style.display = 'none';
   if(inWork){refreshWorks();if(!sid)$('workCol').classList.add('on')}
   tickImport();
@@ -844,6 +858,16 @@ function attachFolder(f){
   $('statusLine').textContent='Folder context attached — agent mode ON (it can list/read folder files)';
 }
 /* Diagnostics target the current session directly; never replace a user's draft. */
+function refreshGuided(target){
+  const mode=target==='main'?testMode():target;
+  const inputId=target==='main'?'chatInput':target==='layla'?'assInput':'miniInput';
+  let storage;try{storage=localStorage}catch(_){storage=null}
+  LolaGuided.render($(target+'Guided'),mode,storage,a=>{
+    if(target==='main'&&testMode()!==mode)return false;
+    if(a.command){runTestCommand(target,a.command,mode);return true}
+    return LolaGuided.insert($(inputId),a.prompt);
+  });
+}
 function testMode(){return document.body.classList.contains('in-work')?'work':$('segDaily').classList.contains('on')?'daily':'chat'}
 function toggleTestMenu(target){
   const box=$(target+'TestMenu'),toggle=$(target==='main'?'ctxTest':target==='layla'?'assTest':'bubbleTest');
@@ -1243,7 +1267,7 @@ function tick(){
 setInterval(tick,1500);
 setInterval(()=>{if($('typing').classList.contains('on')){const j=tickImport();if(j)renderMsgs(j)}},350);
 setInterval(overlayStateNow,4000);
-loadPrefs();seg('chat');refreshEnvelope();refreshSessions();
+loadPrefs();seg('chat');refreshGuided('layla');refreshGuided('bubble');refreshEnvelope();refreshSessions();
 </script>
 </body>
 </html>

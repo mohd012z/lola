@@ -37,6 +37,8 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git app/third_party/llama.cpp
           git -C app/third_party/llama.cpp checkout d81235049384534c167caea52b85a694f6103d14
           test "$(git -C app/third_party/llama.cpp rev-parse HEAD)" = d81235049384534c167caea52b85a694f6103d14
+      - name: Guided chat routing and draft regression
+        run: node --test app/app/src/test/js/guided-chat.test.cjs
       - name: JVM unit tests (incl. real-artifact GGUF cross-language test)
         working-directory: app
         run: ./gradlew testDebugUnitTest --no-daemon
