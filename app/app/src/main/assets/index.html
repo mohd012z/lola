@@ -68,6 +68,12 @@ button{font:inherit;color:inherit}
 #composerZone{flex:0 0 auto;padding:4px 12px 10px}
 #contextBar{max-width:760px;margin:0 auto 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #contextBar .ctx{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:.72rem;color:var(--muted);cursor:pointer;display:inline-flex;gap:5px;align-items:center}
+.testStrip{padding:4px 8px;border-bottom:1px solid var(--line);flex:0 0 auto}
+.testToggle,.testMenu button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:.72rem;cursor:pointer}
+.testToggle{color:var(--accent)}
+.testMenu{display:flex;flex-wrap:wrap;gap:5px;padding:4px 8px;max-height:100px;overflow:auto}
+.testMenu[hidden]{display:none}
+.testMenu button:active{border-color:var(--accent)}
 #contextBar .ctx.on{border-color:var(--accent);color:var(--accent)}
 #contextBar .ctx.warn{border-color:var(--warn);color:var(--warn)}
 #composer{max-width:760px;margin:0 auto;display:flex;align-items:flex-end;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:28px;padding:7px 8px 7px 14px}
@@ -209,7 +215,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   </div>
   <div id="topRight">
     <span id="netDot" title="network"><i></i><span id="netTxt">…</span></span>
-    <button id="assBtn" title="AI assistant" onclick="toggleAssistant()">🧩</button>
+    <button id="assBtn" title="Layla · AI assistant" onclick="toggleAssistant()">🧩</button>
   </div>
 </div>
 <div id="topTitleTxt">New chat</div>
@@ -234,6 +240,7 @@ body.in-work #workManagerOpen{display:inline-flex}
   <div id="composerZone">
     <button id="workManagerOpen" class="btn tiny" onclick="openWorkManager()" style="margin:0 0 6px 12px">🗂 Work folders</button>
     <div id="contextBar">
+      <button class="ctx on" id="ctxTest" onclick="toggleTestMenu('main')" title="Test this session" aria-expanded="false">✓ TEST</button>
       <span class="ctx" id="ctxAgent" onclick="toggleAgent()">⚡ Agent</span>
       <span class="ctx" id="ctxModel" onclick="openSheet('sheet-plugins')">🧠 model</span>
       <span class="ctx" id="ctxWork" onclick="openWorkManager()">🗂 no work</span>
@@ -241,6 +248,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <span class="ctx" onclick="seg('daily');$('chatInput').value='/daily';send()">☀ Daily</span>
       <span class="ctx" onclick="openDrawer()">🕗 History</span>
     </div>
+    <div id="mainTestMenu" class="testMenu" hidden></div>
     <div id="composer">
       <button class="cbtn" title="Attach a work file" onclick="attachWork()">＋</button>
       <textarea id="chatInput" rows="1" placeholder="Message LOLA"></textarea>
@@ -396,15 +404,16 @@ body.in-work #workManagerOpen{display:inline-flex}
 <!-- ================= AI ASSISTANT PANEL ================= -->
 <div id="assPanel">
   <div id="assHead">
-    <b>🧩 AI assistant</b>
+    <b>🧩 Layla</b>
     <select id="assProv" onchange="assBind(this.value)" title="model for this assistant"></select>
     <button id="assStop" onclick="Lola.stopAssistant()" title="Stop assistant inference" style="display:none">■</button>
     <button onclick="assClear()" title="clear this assistant chat">↺</button>
     <button onclick="toggleAssistant(false)" title="close">✕</button>
   </div>
+  <div class="testStrip"><button class="testToggle" id="assTest" onclick="toggleTestMenu('layla')" aria-expanded="false">✓ TEST Layla</button><div id="laylaTestMenu" class="testMenu" hidden></div></div>
   <div id="assMsgs"></div>
   <div id="assFoot">
-    <input id="assInput" placeholder="Ask the assistant…">
+    <input id="assInput" placeholder="Ask Layla…">
     <button class="cbtn" style="background:var(--accent);color:#fff" onclick="assSend()">➤</button>
   </div>
 </div>
@@ -424,7 +433,8 @@ body.in-work #workManagerOpen{display:inline-flex}
 <div id="miniBubble" title="Mini chat">💬</div>
 <div id="miniPanel">
   <div id="miniResize" title="Drag to resize">◢</div>
-  <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button id="miniStop" title="Stop Bubble" onclick="Lola.stopBubble()" style="display:none">■</button><button onclick="toggleAssistant(true)" title="AI Assistant">🤖 AI</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
+  <div id="miniHead"><span>💬 LOLA chat · drag to move</span><span id="miniTools"><button onclick="miniAgentToggle()" title="Use Agent">⚡ Agent</button><button onclick="miniOpenFull()" title="Open full Chat">⤢ Full</button><button id="miniStop" title="Stop Bubble" onclick="Lola.stopBubble()" style="display:none">■</button><button onclick="toggleAssistant(true)" title="Layla">🤖 Layla</button><button onclick="toggleMini(false)" title="Close">✕</button></span></div>
+  <div class="testStrip"><button class="testToggle" id="bubbleTest" onclick="toggleTestMenu('bubble')" aria-expanded="false">✓ TEST Bubble</button><div id="bubbleTestMenu" class="testMenu" hidden></div></div>
   <div id="miniMsgs"></div>
   <div id="miniFoot">
     <input id="miniInput" placeholder="Quick message…">
@@ -477,6 +487,7 @@ function syncComposer(sid){
   input.style.height='auto';input.style.height=Math.min(input.scrollHeight,120)+'px';
 }
 function seg(v){
+  $('mainTestMenu').hidden=true;$('ctxTest').setAttribute('aria-expanded','false');
   const inWork = v === 'work';
   $('segChat').classList.toggle('on',v==='chat');
   $('segDaily').classList.toggle('on',v==='daily');
@@ -832,6 +843,32 @@ function attachFolder(f){
   closeSheets();
   $('statusLine').textContent='Folder context attached — agent mode ON (it can list/read folder files)';
 }
+/* Diagnostics target the current session directly; never replace a user's draft. */
+function testMode(){return document.body.classList.contains('in-work')?'work':$('segDaily').classList.contains('on')?'daily':'chat'}
+function toggleTestMenu(target){
+  const box=$(target+'TestMenu'),toggle=$(target==='main'?'ctxTest':target==='layla'?'assTest':'bubbleTest');
+  if(!box.hidden){box.hidden=true;toggle.setAttribute('aria-expanded','false');return}
+  const mode=target==='main'?testMode():target;
+  const options=[['Status','/status'],['No GGUF','/test-local'],['GGUF inference','/model-test']];
+  if(mode==='work')options.push(['Folder check','/work-status'],['Source analysis','code analysis']);
+  if(mode==='daily')options.push(['Daily tasks','/daily']);
+  box.replaceChildren(...options.map(([label,cmd])=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.title=cmd;b.onclick=()=>runTestCommand(target,cmd,mode);return b}));
+  box.hidden=false;toggle.setAttribute('aria-expanded','true');
+}
+function runTestCommand(target,cmd,mode){
+  let ok=false;
+  try{
+    if(target==='layla'){ok=Lola.assistantChat(cmd);pollAssistant()}
+    else if(target==='bubble'){ok=Lola.sendBubble(cmd,false);pollBubble()}
+    else{
+      if(testMode()!==mode){$('mainTestMenu').hidden=true;$('ctxTest').setAttribute('aria-expanded','false');alert('Session mode changed. Open TEST again.');return}
+      const sid=Lola.enterMode(mode);if(!sid){if(mode==='work')openWorkManager();return}
+      syncComposer(sid);ok=Lola.sendChat(cmd,false);tickImport()
+    }
+    if(!ok){alert('This session is busy or unavailable. Use STOP or select the workspace.');return}
+    $(target+'TestMenu').hidden=true;$(target==='main'?'ctxTest':target==='layla'?'assTest':'bubbleTest').setAttribute('aria-expanded','false');
+  }catch(e){alert('Test failed: '+(e&&e.message?e.message:e))}
+}
 function send(){
   try{
     const work=document.body.classList.contains('in-work');
@@ -1162,12 +1199,12 @@ function pollAssistant(){
   const msgs=(st.messages||[]).slice();
   if(st.local_preview)msgs.push({role:'assistant',content:st.local_preview});
   $('assInput').disabled=!!st.pending;
-  $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Assistant is thinking…'):'Ask the assistant…';
+  $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Layla is thinking…'):'Ask Layla…';
   $('assStop').style.display=st.pending?'inline-block':'none';
   const key=JSON.stringify(msgs);if(key===assLast)return;
   assLast=key;
   const root=$('assMsgs');root.innerHTML='';
-  if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Separate AI assistant thread.<br>Local GGUF by default. Use /auto for local agent tools.<br>Its history is independent of your main chats.</div>'}
+  if(!msgs.length){root.innerHTML='<div class="sub" style="text-align:center;margin-top:20px">Layla · separate local assistant thread.<br>Local GGUF by default. Use /auto for local agent tools.<br>Its history is independent of your main chats.</div>'}
   msgs.forEach(m=>{
     const d=document.createElement('div');d.className='m '+(m.role==='user'?'user':'assistant');
     if(m.role==='user'){const b=document.createElement('div');b.className='bub';b.textContent=m.content;d.appendChild(b)}

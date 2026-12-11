@@ -674,7 +674,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) { "[L7] Search failed: " + (e.message ?: "network error") }
             } else if (FastLocal.isModelProbe(msg)) {
                 job.phase = "Native GGUF probe"
-                reply = LocalGguf.probe(root,"main:"+sid) { job.cancelled }
+                reply = try { LocalGguf.probe(root,"main:"+sid) { job.cancelled } } catch(e:Exception) { "[Native GGUF probe · FAIL] "+(e.message ?: e.javaClass.simpleName) }
             } else if (fast != null) {
                 job.phase = fast.level + " local cognition"
                 reply = LocalCognition.format(fast)
@@ -1224,7 +1224,7 @@ class MainActivity : AppCompatActivity() {
 
         private fun assistantEnsure(): String {
             assistantSession?.let { if (assistantSessions.get(it) != null) return it }
-            val sid = assistantSessions.create("AI assistant", null)
+            val sid = assistantSessions.create("Layla", null)
             assistantSession = sid
             return sid
         }
@@ -1268,7 +1268,9 @@ class MainActivity : AppCompatActivity() {
                     val daily = if (privateDaily) DailyAndroid.command(this@MainActivity,msg) else null
                     assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
                     val fast = if (!privateDaily) localCognition("assistant:"+sid,msg,history) { LocalGguf.readiness(root) } else null
-                    val reply = if (daily != null) daily else if (PublicWebSearch.query(msg) != null) "[L7] Use public Chat for explicit web search." else if (fast != null) LocalCognition.format(fast) else if (agent && FrugalChat.canAnswer(root,msg)) {
+                    val reply = if (daily != null) daily else if (PublicWebSearch.query(msg) != null) "[L7] Use public Chat for explicit web search." else if (FastLocal.isModelProbe(msg)) {
+                        try { LocalGguf.probe(root,"assistant:"+sid) { assistantCancelled } } catch(e:Exception) { "[Native GGUF probe · FAIL] "+(e.message ?: e.javaClass.simpleName) }
+                    } else if (fast != null) LocalCognition.format(fast) else if (agent && FrugalChat.canAnswer(root,msg)) {
                         val res = ChatAgent(chatClient,agentTools(null)).run(msg,"Private assistant; no workspace bound",null) { prompt ->
                             LocalGguf.answer(root,prompt,emptyList(),prefs.template,"assistant:" + sid,maxTokensOverride=384,timeoutSeconds=240,roleOverride=ModelRoles.classify(msg),cancelled={assistantCancelled})
                         }

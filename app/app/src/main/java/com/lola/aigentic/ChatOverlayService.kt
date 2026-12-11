@@ -215,6 +215,15 @@ class ChatOverlayService : Service() {
         })
         val stop=TextView(this).apply { text="■";textSize=16f;setTextColor(Color.LTGRAY);setPadding(dp(10f),0,dp(8f),0) }
         stop.setOnClickListener { runner?.activeSession?.let { LocalGguf.stop("overlay:" + it) } }
+        val test=TextView(this).apply { text="TEST"; textSize=12f;setTextColor(Color.LTGRAY);setPadding(dp(8f),dp(6f),dp(8f),dp(6f)) }
+        test.setOnClickListener {
+            val menu=android.widget.PopupMenu(this,test)
+            val commands=listOf("Runtime status" to "/status","Local logic (no GGUF)" to "/test-local","GGUF inference" to "/model-test")
+            commands.forEachIndexed { index,pair -> menu.menu.add(0,index, index,pair.first) }
+            menu.setOnMenuItemClickListener { item -> sendCommand(commands[item.itemId].second,false);true }
+            menu.show()
+        }
+        header.addView(test)
         header.addView(stop)
         header.addView(close)
 
@@ -305,10 +314,15 @@ class ChatOverlayService : Service() {
 
     private fun sendInput() {
         val text = input?.text?.toString()?.trim() ?: return
+        sendCommand(text,true)
+    }
+
+    private fun sendCommand(text:String,clearDraft:Boolean) {
         if (text.isEmpty()) return
         val r=runner ?: return
-        if(r.busy || input?.isEnabled==false)return
-        input?.setText("");input?.isEnabled=false
+        if(r.busy || input?.isEnabled==false){ android.widget.Toast.makeText(this,"Chat Bubble busy; use STOP first",android.widget.Toast.LENGTH_SHORT).show();return }
+        if(clearDraft)input?.setText("")
+        input?.isEnabled=false
         thread(name="lola-mini-send"){
             try {
                 val daily=DailyAndroid.command(this,text)

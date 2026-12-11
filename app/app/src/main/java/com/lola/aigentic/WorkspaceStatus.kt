@@ -5,7 +5,7 @@ import java.util.Locale
 /** Inspect inventory only. No GGUF loading, binary parsing, or inferred source contents. */
 internal object WorkspaceStatus {
     fun requested(text:String):Boolean = text.trim().lowercase(Locale.ROOT).trimEnd('?','!','.',' ') in
-        setOf("/work-status","test work","test work after load folder gguf","check workspace","semak workspace")
+        setOf("/work-status","test work","test work after load folder gguf","test work with gguf folder","check workspace","semak workspace")
     fun report(paths:List<String>,unavailableFolders:Int):String {
         val source=paths.filter{FastContext.isReadableSourcePath(it)}
         val models=paths.count{it.endsWith(".gguf",true)}

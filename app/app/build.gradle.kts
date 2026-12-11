@@ -13,8 +13,8 @@ android {
         applicationId = "com.lola.aigentic"
         minSdk = 24
         targetSdk = 34
-        versionCode = 22
-        versionName = "0.3.8-prefill-staging"
+        versionCode = 23
+        versionName = "0.3.9-test-staging"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
