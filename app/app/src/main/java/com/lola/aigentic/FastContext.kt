@@ -27,6 +27,8 @@ object FastContext {
         .distinct().toList()
     fun wantsEvidence(request: String) = requestedNames(request).isNotEmpty() || requestFile.containsMatchIn(request) || coding.containsMatchIn(request)
     fun direct(request: String) = general.containsMatchIn(request.trim()) && !wantsEvidence(request)
+    fun requiresWorkspace(request: String): Boolean = requestedNames(request).isNotEmpty() || requestFile.containsMatchIn(request) || overview.matches(request.trim()) || PatchPreview.requested(request)
+    fun requiresTools(request: String): Boolean = requiresWorkspace(request) || request.trim().startsWith("/auto ",true) || Regex("""\b(list|senarai)\s+(?:my\s+)?(models|sessions|folders|workspaces|model|fail)\b""",RegexOption.IGNORE_CASE).containsMatchIn(request)
     private fun safe(path: String): Boolean {
         val p = path.lowercase(Locale.ROOT)
         val parts = p.split('/')

@@ -82,7 +82,7 @@ object LocalGguf {
         runCatching { nativePreview().toString(Charsets.UTF_8).trimEnd('\uFFFD') }.getOrDefault("")
     }
 
-    fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String, requestOwner: String? = null, maxTokensOverride: Int? = null, timeoutSeconds: Int = 180, roleOverride: String? = null, cancelled: () -> Boolean = { false }): String {
+    fun answer(root: File, prompt: String, history: List<ChatMessage>, template: String, requestOwner: String? = null, maxTokensOverride: Int? = null, timeoutSeconds: Int = 180, roleOverride: String? = null, modelOverride: String? = null, allowEmpty: Boolean = false, cancelled: () -> Boolean = { false }): String {
         check(!cancelled()) { "Request cancelled" }
         check(available) { "Native llama.cpp unavailable in this APK" }
         val ticket = queue.acquire(requestOwner ?: "legacy:" + Thread.currentThread().id)
@@ -98,9 +98,9 @@ object LocalGguf {
                 running = true
             }
             val role = roleOverride ?: ModelRoles.classify(prompt)
-            val id = ModelRoles.resolve(root, role) ?: error("Select an imported instruction GGUF model")
-            routedModel = "$role: $id"
+            val id = modelOverride ?: ModelRoles.resolve(root, role) ?: error("Select an imported instruction GGUF model")
             val model = ModelStore(root).get(id) ?: error("Active GGUF not found")
+            routedModel = (model.totalParams?.let { if (it < Envelope.TINY_PARAM_CUTOFF) "L5" else "L6" } ?: "LOCAL") + " · $role: $id"
             val file = File(model.path)
             check(file.isFile && file.length() == model.sizeBytes) { "GGUF file incomplete; reimport it" }
             val signature = file.canonicalPath + ":" + file.length() + ":" + file.lastModified()
@@ -118,7 +118,7 @@ object LocalGguf {
             val plan = CompactPrompt.plan(prompt, history, skillTemplate, profile(root))
             val response = nativeGenerate(plan.text.toByteArray(Charsets.UTF_8), (maxTokensOverride ?: plan.maxTokens).coerceIn(1, 1024)).toString(Charsets.UTF_8)
             check(!ticket.cancelled && !cancelled() && !nativeAborted()) { "Request cancelled or timed out" }
-            check(response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
+            check(allowEmpty || response.isNotBlank()) { "Model generated no text; try a shorter prompt" }
             phase = "Local reply complete · " + nativeStatus()
             return response
         } catch (e: Exception) {

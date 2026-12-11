@@ -622,6 +622,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Synchronized
+    private fun localFallbackBytes(): Long = runCatching {
+        val am = getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        if (info.lowMemory) 0L else ((info.availMem - info.threshold).coerceAtLeast(0L) / 3L)
+    }.getOrDefault(0L)
+
     private fun budgetAuthorizedRemoteProvider(): Provider? = null // Fail closed until verified free-quota enforcement exists.
 
     private fun runChat(text: String, requestedAgent: Boolean, targetId: String? = null): Boolean {
@@ -646,7 +653,7 @@ class MainActivity : AppCompatActivity() {
             chatSessions.append(sid, ChatMessage(if(privateDaily || webQuery != null) "local_user" else "user", msg))
             var reply: String
             val root = File(filesDir, "models")
-            val localRoute = privateMode || offline || (provider == null && LocalGguf.selected(root))
+            val localRoute = privateMode || offline || (provider == null && FrugalChat.canAnswer(root,msg))
             if (daily != null) {
                 reply = daily
                 if(msg.equals("/daily",true)){
@@ -685,7 +692,9 @@ class MainActivity : AppCompatActivity() {
                     if (found.explicitMissing.isNotEmpty()) {
                         "Cannot uniquely locate: " + found.explicitMissing.joinToString(", ") + ". Select the correct workspace or specify the relative path."
                     } else if (found.hits.isEmpty()) {
-                        "No relevant readable source located in this workspace. Specify a filename or symbol, or use Chat mode for a general coding question."
+                        if (FastContext.requiresWorkspace(msg) || !FrugalChat.canAnswer(root,msg))
+                            "No relevant readable source located in this workspace. Specify a filename or symbol; no source evidence was found."
+                        else "[General answer · no workspace evidence]\n" + FrugalChat.answer(root,msg,history,prefs.template,"main:" + sid,localFallbackBytes()) { job.cancelled }
                     } else {
                         chatSessions.append(sid, ChatMessage("tool", "Selected sources: " + found.hits.joinToString("; ") { it.path + ":" + it.first + "-" + it.last + (it.symbol?.let { s -> " (" + s + ")" } ?: "") }))
                         job.phase = "Preparing evidence-based answer"
@@ -702,7 +711,8 @@ class MainActivity : AppCompatActivity() {
                             require(PatchPreview.snapshot(hit.path,file).sha256 == snapshot.sha256) { "Source changed during generation; retry" }
                             PatchPreview.render(snapshot,PatchPreview.parse(raw))
                         } else {
-                            LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
+                            if (!FrugalChat.canAnswer(root,msg)) "[Local source excerpts · no model inference]\n" + found.context()
+                            else LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
                                 maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg), cancelled = { job.cancelled })
                         }
                     }
@@ -710,9 +720,9 @@ class MainActivity : AppCompatActivity() {
                     job.error = "workspace inference: " + e.message
                     "[LOCAL error] " + e.message
                 }
-            } else if (localRoute && (!useAgent || (!FastContext.wantsEvidence(msg) && !LocalWebsiteProject.matches(msg)))) {
+            } else if (localRoute && (!useAgent || (!FastContext.requiresTools(msg) && !LocalWebsiteProject.matches(msg)))) {
                 reply = try {
-                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid, cancelled = { job.cancelled })
+                    FrugalChat.answer(root,msg,history,prefs.template,"main:" + sid,localFallbackBytes()) { job.cancelled }
                 } catch (e: Exception) {
                     job.error = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
@@ -1191,6 +1201,7 @@ class MainActivity : AppCompatActivity() {
         private val assistantProviders = ProviderStore(File(filesDir, "providers"))
         @Volatile private var assistantSession: String? = assistantSessions.list().firstOrNull()?.id
         @Volatile private var assistantPending = false
+        @Volatile private var assistantCancelled = false
         @Volatile private var assistantError: String? = null
 
         private fun assistantEnsure(): String {
@@ -1229,6 +1240,7 @@ class MainActivity : AppCompatActivity() {
             val offline = LocalGguf.offline(root)
             val agent = msg.startsWith("/auto ",true)
             val provider = budgetAuthorizedRemoteProvider()
+            assistantCancelled = false
             assistantPending = true
             assistantError = null
             Thread {
@@ -1238,14 +1250,14 @@ class MainActivity : AppCompatActivity() {
                     val daily = if (privateDaily) DailyAndroid.command(this@MainActivity,msg) else null
                     assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
                     val fast = if (!privateDaily) LocalCognition.answer(msg,history) { LocalGguf.readiness(root) } else null
-                    val reply = if (daily != null) daily else if (PublicWebSearch.query(msg) != null) "[L7] Use public Chat for explicit web search." else if (fast != null) LocalCognition.format(fast) else if (agent && LocalGguf.selected(root)) {
+                    val reply = if (daily != null) daily else if (PublicWebSearch.query(msg) != null) "[L7] Use public Chat for explicit web search." else if (fast != null) LocalCognition.format(fast) else if (agent && FrugalChat.canAnswer(root,msg)) {
                         val res = ChatAgent(chatClient,agentTools(null)).run(msg,"Private assistant; no workspace bound",null) { prompt ->
-                            LocalGguf.answer(root,prompt,emptyList(),prefs.template,"assistant:" + sid,maxTokensOverride=384,timeoutSeconds=240)
+                            LocalGguf.answer(root,prompt,emptyList(),prefs.template,"assistant:" + sid,maxTokensOverride=384,timeoutSeconds=240,roleOverride=ModelRoles.classify(msg),cancelled={assistantCancelled})
                         }
                         res.observations.forEach { assistantSessions.append(sid,ChatMessage("local_tool",it)) }
                         res.answer
-                    } else if (offline || (provider == null && LocalGguf.selected(root))) {
-                        LocalGguf.answer(root, msg, history, prefs.template, "assistant:" + sid)
+                    } else if (offline || (provider == null && FrugalChat.canAnswer(root,msg))) {
+                        FrugalChat.answer(root,msg,history,prefs.template,"assistant:" + sid,localFallbackBytes()) { assistantCancelled }
                     } else if (provider != null) {
                         chatClient.complete(provider, buildList {
                             add(ChatMessage("system", prefs.template))
@@ -1253,10 +1265,11 @@ class MainActivity : AppCompatActivity() {
                             add(ChatMessage("user", msg))
                         })
                     } else "[L0] Select an active GGUF. Remote inference is held by RM0 policy."
-                    assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
+                    if (!assistantCancelled) assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
+                    else assistantError = "Request cancelled"
                 } catch (e: Exception) {
                     assistantError = e.message ?: e.javaClass.simpleName
-                    runCatching { assistantSessions.append(sid, ChatMessage("assistant", "[AI error] " + assistantError)) }
+                    if (!assistantCancelled) runCatching { assistantSessions.append(sid, ChatMessage("assistant", "[AI error] " + assistantError)) }
                 } catch (e: LinkageError) {
                     assistantError = "Native linkage failed: " + e.javaClass.simpleName
                 } finally {
@@ -1422,7 +1435,12 @@ class MainActivity : AppCompatActivity() {
         } ?: false
 
         @android.webkit.JavascriptInterface
-        fun stopAssistant(): Boolean = assistantSession?.let { LocalGguf.stop("assistant:" + it) } ?: false
+        fun stopAssistant(): Boolean {
+            if (!assistantPending) return false
+            assistantCancelled = true
+            assistantSession?.let { LocalGguf.stop("assistant:" + it) }
+            return true
+        }
         @android.webkit.JavascriptInterface
         fun stopBubble(): Boolean = specialId("bubble")?.let { sid ->
             val cancelled = sessionJobs.cancel(sid)

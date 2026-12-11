@@ -248,7 +248,7 @@ body.in-work #workManagerOpen{display:inline-flex}
       <button class="cbtn" id="sendBtn" title="Send" onclick="send()">➤</button>
     </div>
     <div id="statusLine"></div>
-    <button id="stopLocalBtn" class="btn danger tiny" style="display:none;margin:4px 12px" onclick="Lola.stopLocal()">■ STOP local inference</button>
+    <button id="stopLocalBtn" class="btn danger tiny" style="display:none;margin:4px 12px" onclick="Lola.stopLocal()">■ STOP request</button>
   </div>
 </div>
 
@@ -638,10 +638,10 @@ function tickImport(){
   }else{bar.style.display='none';line.textContent=''}
   const sl=$('statusLine');
   let t='';
-  if(j.chat_pending)t+='⏳ '+(j.local_busy?j.local_status:'Chat processing')+' · '+j.chat_elapsed+'s ';
+  if(j.chat_pending)t+='⏳ '+(j.local_busy?j.local_status:(j.chat_phase||'Chat processing'))+' · '+j.chat_elapsed+'s ';
   if(j.local_busy&&!j.chat_pending)t+=j.local_status;
   if((j.active_jobs||0)>(j.chat_pending?1:0))t+=' · '+(j.active_jobs-(j.chat_pending?1:0))+' other job(s)';
-  $('stopLocalBtn').style.display=j.local_busy?'inline-block':'none';
+  $('stopLocalBtn').style.display=j.chat_pending?'inline-block':'none';
   $('sendBtn').disabled=!!j.chat_pending;
   $('typing').textContent=j.chat_pending?(j.pending_session!==j.active_session?'Another conversation: ':'')+(j.local_busy?j.local_status:(j.chat_phase||'Processing request')):'LOLA is thinking…';
   if(j.chat_error)t+='⚠ '+j.chat_error;
@@ -1120,7 +1120,7 @@ function pollBubble(){
   let st;try{st=JSON.parse(Lola.bubbleState())}catch(_){return}
   $('miniInput').disabled=!!st.chat_pending;
   $('miniInput').placeholder=st.chat_pending?(st.local_busy?st.local_status:st.chat_phase):'Quick message…';
-  $('miniStop').style.display=st.local_busy?'inline-block':'none';
+  $('miniStop').style.display=st.chat_pending?'inline-block':'none';
   const messages=(st.messages||[]).slice(-12);
   if(st.local_preview)messages.push({role:'assistant',content:st.local_preview});
   const key=JSON.stringify(messages);if(key===bubbleKey)return;bubbleKey=key;
@@ -1163,7 +1163,7 @@ function pollAssistant(){
   if(st.local_preview)msgs.push({role:'assistant',content:st.local_preview});
   $('assInput').disabled=!!st.pending;
   $('assInput').placeholder=st.pending?(st.local_busy?st.local_status:'Assistant is thinking…'):'Ask the assistant…';
-  $('assStop').style.display=st.local_busy?'inline-block':'none';
+  $('assStop').style.display=st.pending?'inline-block':'none';
   const key=JSON.stringify(msgs);if(key===assLast)return;
   assLast=key;
   const root=$('assMsgs');root.innerHTML='';
