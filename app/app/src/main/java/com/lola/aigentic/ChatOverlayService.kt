@@ -141,7 +141,7 @@ class ChatOverlayService : Service() {
             workContext = { "overlay mini chat" },
             statusLine = { "" },
             onReply = {},
-            localOnly = { LocalGguf.offline(File2(ctx, "models")) },
+            localOnly = { true },
             localSelected = { LocalGguf.selected(File2(ctx, "models")) },
             localAnswer = { msg, history, template -> LocalGguf.answer(File2(ctx, "models"), msg, history, template, "overlay:" + (runner?.activeSession ?: "default")) }
         )

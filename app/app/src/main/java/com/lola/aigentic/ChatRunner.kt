@@ -38,7 +38,7 @@ class ChatRunner(
             sessions.get(sid)?.providerId
                 ?.takeIf { it.isNotBlank() }
                 ?.takeIf { pid -> store.get(pid) != null }
-                ?.let { pid -> return store.get(pid) }
+                ?.let { pid -> return store.get(pid)?.takeIf { it.enabled } }
         }
         return store.active
     }
@@ -59,7 +59,10 @@ class ChatRunner(
             sessions.append(sid, ChatMessage("user", msg))
             var reply: String
             val localRoute = offline || (provider == null && localSelected())
-            if (!useAgent && localRoute) {
+            val fast = FastLocal.answer(msg) { statusLine().ifBlank { "[L0] Local runtime available; model readiness not tested." } }
+            if (fast != null) {
+                reply = fast
+            } else if ((!useAgent || !FastContext.wantsEvidence(msg)) && localRoute) {
                 reply = try {
                     localAnswer?.invoke(msg, history, template()) ?: error("Local GGUF engine unavailable")
                 } catch (e: Exception) {
@@ -96,7 +99,7 @@ class ChatRunner(
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", template()))
-                    addAll(history)
+                    // Legacy history is not implicitly exported.
                     add(ChatMessage("user", msg))
                 }
                 try {

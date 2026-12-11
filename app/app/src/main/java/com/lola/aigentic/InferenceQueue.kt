@@ -63,6 +63,7 @@ internal class SessionJobs(private val maxActive: Int = 4, private val retained:
         @Volatile var preview = ""
         @Volatile var error: String? = null
         @Volatile var running = true
+        @Volatile var cancelled = false
     }
     private val jobs = LinkedHashMap<String, Job>()
     @Synchronized fun begin(id: String): Job? {
@@ -71,6 +72,12 @@ internal class SessionJobs(private val maxActive: Int = 4, private val retained:
         return Job(id).also { jobs[id] = it; prune() }
     }
     @Synchronized fun get(id: String?): Job? = jobs[id]
+    @Synchronized fun cancel(id: String): Boolean {
+        val job = jobs[id]?.takeIf { it.running } ?: return false
+        job.cancelled = true
+        job.phase = "Cancelling"
+        return true
+    }
     @Synchronized fun any(): Boolean = jobs.values.any { it.running }
     @Synchronized fun count(): Int = jobs.values.count { it.running }
     @Synchronized fun finish(job: Job) { if(jobs[job.id] === job) { job.running = false; job.preview = ""; job.phase = "Idle"; prune() } }

@@ -632,14 +632,14 @@ class MainActivity : AppCompatActivity() {
         val useAgent = requestedAgent || requestWork != null
         Thread {
           try {
-            val bound = chatSessions.get(sid)?.providerId
-                ?.takeIf { it != null && it.isNotBlank() }
-                ?.takeIf { pid -> providerStore.get(pid) != null }
+            check(!job.cancelled) { "Request cancelled" }
+            val bound = chatSessions.get(sid)?.providerId?.takeIf { it.isNotBlank() }
             val offline = LocalGguf.offline(File(filesDir, "models"))
-            val provider = if (offline || privateMode || useAgent) null else bound?.let { providerStore.get(it) } ?: providerStore.active
+            val provider = if (offline || privateMode || useAgent || !isNetworkAvailable()) null else bound?.let { providerStore.get(it) }?.takeIf { it.enabled }
             val history = chatSessions.load(sid).filter { it.role == "user" || it.role == "assistant" }.takeLast(31)
             val privateDaily = DailyAndroid.isCommand(msg)
             val daily = if(privateDaily) DailyAndroid.command(this,msg) else null
+            val fast = if (!privateDaily) FastLocal.answer(msg) { LocalGguf.readiness(File(filesDir, "models")) } else null
             chatSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
             var reply: String
             val root = File(filesDir, "models")
@@ -650,6 +650,9 @@ class MainActivity : AppCompatActivity() {
                     val unresolved=history.filter{it.role=="user" && LocalDaily.candidate(it.content)}.map{it.content.take(240)}.distinct().takeLast(5)
                     if(unresolved.isNotEmpty())reply+="\nPossible unresolved issues (confirm current status):\n"+unresolved.joinToString("\n")
                 }
+            } else if (fast != null) {
+                job.phase = "L0 deterministic"
+                reply = fast
             } else if (useAgent && PatchPreview.requested(msg) && (!localRoute || requestWork == null)) {
                 reply = "Patch preview requires Local Only mode and a Work chat with an imported source file."
             } else if (useAgent && localRoute && requestWork != null && !LocalWebsiteProject.matches(msg)) {
@@ -686,22 +689,22 @@ class MainActivity : AppCompatActivity() {
                             val file = File(source.path)
                             val snapshot = PatchPreview.snapshot(hit.path,file)
                             val raw = LocalGguf.answer(root, PatchPreview.prompt(msg,hit), emptyList(), prefs.template, "main:" + sid,
-                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE")
+                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = "CODE", cancelled = { job.cancelled })
                             job.phase = "Verifying patch anchor"
                             require(PatchPreview.snapshot(hit.path,file).sha256 == snapshot.sha256) { "Source changed during generation; retry" }
                             PatchPreview.render(snapshot,PatchPreview.parse(raw))
                         } else {
                             LocalGguf.answer(root, FastContext.prompt(msg,found), emptyList(), prefs.template, "main:" + sid,
-                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
+                                maxTokensOverride = 512, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg), cancelled = { job.cancelled })
                         }
                     }
                 } catch (e: Exception) {
                     job.error = "workspace inference: " + e.message
                     "[LOCAL error] " + e.message
                 }
-            } else if (localRoute && (!useAgent || (FastContext.direct(msg) && !LocalWebsiteProject.matches(msg)))) {
+            } else if (localRoute && (!useAgent || (!FastContext.wantsEvidence(msg) && !LocalWebsiteProject.matches(msg)))) {
                 reply = try {
-                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid)
+                    LocalGguf.answer(File(filesDir, "models"), msg, history, prefs.template, "main:" + sid, cancelled = { job.cancelled })
                 } catch (e: Exception) {
                     job.error = "local GGUF: " + e.message
                     "[LOCAL error] " + e.message
@@ -711,8 +714,9 @@ class MainActivity : AppCompatActivity() {
                 reply = try {
                     val html = LocalWebsiteProject.generate(msg) { prompt ->
                         LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
-                            maxTokensOverride = 1024, timeoutSeconds = 300, roleOverride = "CODE")
+                            maxTokensOverride = 1024, timeoutSeconds = 300, roleOverride = "CODE", cancelled = { job.cancelled })
                     }
+                    check(!job.cancelled) { "Request cancelled" }
                     val (wid, file) = worksStore.createGeneratedWebsite(html)
                     chatSessions.append(sid, ChatMessage("tool", "E1 observed: created workspace " + wid + " / " + file.filename + " (" + file.sizeBytes + " bytes)"))
                     "(GGUF:local) Created " + file.filename + " in Work → Generated website. File read-back verified; browser rendering and code correctness not tested."
@@ -726,7 +730,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val localModel: ((String) -> String)? = if (localRoute) { prompt ->
                         LocalGguf.answer(root, prompt, emptyList(), prefs.template, "main:" + sid,
-                            maxTokensOverride = 384, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg))
+                            maxTokensOverride = 384, timeoutSeconds = 240, roleOverride = ModelRoles.classify(msg), cancelled = { job.cancelled })
                     } else null
                     val res = ChatAgent(chatClient, agentTools(requestWork)).run(msg, workContext(requestWork), provider, localModel)
                     res.plan.forEach { s ->
@@ -744,12 +748,12 @@ class MainActivity : AppCompatActivity() {
                 }
             } else if (provider == null) {
                 reply = "[L0 · no model bound — honest fallback] No provider enabled and no active GGUF model selected. " +
-                    "Add an OpenAI-compatible provider in the Plugins tab (L7-external) for model replies. " +
-                    "Your message is stored in this session and used as context once a provider is enabled."
+                    "Select a local GGUF, or explicitly bind an enabled provider to this Chat session. " +
+                    "Your message is stored locally; prior history is not automatically sent to providers."
             } else {
                 val messages = buildList {
                     add(ChatMessage("system", prefs.template))
-                    addAll(history.filter { it.role in listOf("user","assistant") }.takeLast(12))
+                    // Legacy rows have no reliable privacy provenance: never export history implicitly.
                     add(ChatMessage("user", msg))
                 }
                 try {
@@ -764,7 +768,8 @@ class MainActivity : AppCompatActivity() {
                         else "[L7 attempt failed] " + e.message + " — check the provider base URL / key / model in the Plugins tab. The message was stored; retry when fixed."
                 }
             }
-            chatSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
+            if (!job.cancelled) chatSessions.append(sid, ChatMessage(if(privateDaily) "local_assistant" else "assistant", reply))
+            else job.error = "Request cancelled"
           } catch (e: Exception) {
             job.error = "chat failed: " + (e.message ?: e.javaClass.simpleName)
           } catch (e: LinkageError) {
@@ -809,7 +814,9 @@ class MainActivity : AppCompatActivity() {
                     models = modelStore.listModels().associate { it.modelId to it.totalParams },
                     hasNetwork = isNetworkAvailable(),
                     humanAvailable = true,
-                    activeModelId = activeModelId
+                    activeModelId = activeModelId,
+                    runtimeStrict = true,
+                    externalEligible = false
                 )
                 val prov = providerStore.active
                 "E1 observed: reachable ${env.reachableLevels.joinToString("")}; " +
@@ -876,7 +883,11 @@ class MainActivity : AppCompatActivity() {
                 models = modelStore.listModels().associate { it.modelId to it.totalParams },
                 hasNetwork = isNetworkAvailable(),
                 humanAvailable = true,
-                activeModelId = activeModelId
+                activeModelId = activeModelId,
+                runtimeStrict = true,
+                externalEligible = !LocalGguf.offline(File(filesDir, "models")) && activeSession?.let { sid ->
+                    chatSessions.get(sid)?.let { it.workId == null && !isSpecial(sid) && it.providerId?.let { pid -> providerStore.get(pid)?.enabled == true } == true }
+                } == true
             ).toJson()
 
         @android.webkit.JavascriptInterface
@@ -1125,7 +1136,7 @@ class MainActivity : AppCompatActivity() {
                 .put("chat_phase", job?.phase ?: "Idle")
                 .put("pending_session", if (pending) sid else JSONObject.NULL)
                 .put("local_preview", if (pending && sid != null) (job?.preview.orEmpty().ifEmpty { LocalGguf.preview("main:" + sid) }) else "")
-                .put("local_status", if (sid != null) LocalGguf.requestState("main:" + sid) else "Idle")
+                .put("local_status", if (sid != null) LocalGguf.ownerStatus("main:" + sid) else "Idle")
                 .put("local_busy", sid != null && LocalGguf.requestState("main:" + sid) != "Idle")
                 .put("chat_elapsed", if (pending && job != null) ((System.currentTimeMillis()-job.start)/1000).coerceAtLeast(0) else 0)
                 .put("chat_error", job?.error ?: JSONObject.NULL)
@@ -1191,7 +1202,7 @@ class MainActivity : AppCompatActivity() {
                 .put("messages", arr)
                 .put("pending", assistantPending)
                 .put("local_preview", if (sid != null && assistantPending) LocalGguf.preview("assistant:" + sid) else "")
-                .put("local_status", if (sid != null) LocalGguf.requestState("assistant:" + sid) else "Idle")
+                .put("local_status", if (sid != null) LocalGguf.ownerStatus("assistant:" + sid) else "Idle")
                 .put("local_busy", sid != null && LocalGguf.requestState("assistant:" + sid) != "Idle")
                 .put("error", assistantError ?: JSONObject.NULL)
                 .put("provider", prov ?: JSONObject.NULL)
@@ -1207,7 +1218,7 @@ class MainActivity : AppCompatActivity() {
             val root = File(filesDir, "models")
             val offline = LocalGguf.offline(root)
             val agent = msg.startsWith("/auto ",true)
-            val provider = if (offline || agent) null else assistantSessions.get(sid)?.providerId?.let { assistantProviders.get(it) }
+            val provider = if (offline || agent || !isNetworkAvailable()) null else assistantSessions.get(sid)?.providerId?.let { assistantProviders.get(it) }?.takeIf { it.enabled }
             assistantPending = true
             assistantError = null
             Thread {
@@ -1216,7 +1227,8 @@ class MainActivity : AppCompatActivity() {
                     val privateDaily = DailyAndroid.isCommand(msg)
                     val daily = if (privateDaily) DailyAndroid.command(this@MainActivity,msg) else null
                     assistantSessions.append(sid, ChatMessage(if(privateDaily) "local_user" else "user", msg))
-                    val reply = if (daily != null) daily else if (agent && LocalGguf.selected(root)) {
+                    val fast = if (!privateDaily) FastLocal.answer(msg) { LocalGguf.readiness(root) } else null
+                    val reply = if (daily != null) daily else if (fast != null) fast else if (agent && LocalGguf.selected(root)) {
                         val res = ChatAgent(chatClient,agentTools(null)).run(msg,"Private assistant; no workspace bound",null) { prompt ->
                             LocalGguf.answer(root,prompt,emptyList(),prefs.template,"assistant:" + sid,maxTokensOverride=384,timeoutSeconds=240)
                         }
@@ -1227,7 +1239,7 @@ class MainActivity : AppCompatActivity() {
                     } else if (provider != null) {
                         chatClient.complete(provider, buildList {
                             add(ChatMessage("system", prefs.template))
-                            addAll(history)
+                            // Never implicitly export local or legacy assistant history.
                             add(ChatMessage("user", msg))
                         })
                     } else "[L0] Select an active GGUF or enable a cloud provider."
@@ -1394,12 +1406,18 @@ class MainActivity : AppCompatActivity() {
         fun sendChat(text: String, useAgent: Boolean): Boolean = runChat(text, useAgent)
 
         @android.webkit.JavascriptInterface
-        fun stopLocal(): Boolean = activeSession?.let { LocalGguf.stop("main:" + it) } ?: false
+        fun stopLocal(): Boolean = activeSession?.let { sid ->
+            val cancelled = sessionJobs.cancel(sid)
+            LocalGguf.stop("main:" + sid) || cancelled
+        } ?: false
 
         @android.webkit.JavascriptInterface
         fun stopAssistant(): Boolean = assistantSession?.let { LocalGguf.stop("assistant:" + it) } ?: false
         @android.webkit.JavascriptInterface
-        fun stopBubble(): Boolean = specialId("bubble")?.let { LocalGguf.stop("main:" + it) } ?: false
+        fun stopBubble(): Boolean = specialId("bubble")?.let { sid ->
+            val cancelled = sessionJobs.cancel(sid)
+            LocalGguf.stop("main:" + sid) || cancelled
+        } ?: false
         @android.webkit.JavascriptInterface
         fun sendBubble(text: String, agent: Boolean): Boolean = runChat(text,agent,specialSession("bubble"))
 
